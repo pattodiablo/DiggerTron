@@ -1,6 +1,6 @@
 // Upgrades — progreso guardado entre partidas: monedas, mejoras de stats y piezas estéticas.
 //
-// · Todo vive en localStorage (SAVE_KEY). Las monedas del juego son las mismas de la tienda.
+// · Todo vive en el almacenamiento del jugador (Store.ts, clave SAVE_KEY). Las monedas del juego son las mismas de la tienda.
 // · MEJORAS (niveles 0..max): se leen con upg.* desde DigTest.
 //     power → daño al moler rocas   · tank → duración del combustible
 //     heat  → menos calor con jefes · luck → probabilidad de gema doble (carga ×2)
@@ -9,6 +9,7 @@
 //   Para usar arte propio más adelante basta con cargar texturas con la clave que devuelve vehicleKey.
 
 import Phaser from "phaser";
+import { store } from "./Store";
 
 const SAVE_KEY = "diggertron.save.v1";
 
@@ -59,7 +60,7 @@ let dirty = false, lastWrite = 0;
 function load(): SaveData {
 	const d = fresh();
 	try {
-		const raw = localStorage.getItem(SAVE_KEY);
+		const raw = store.get(SAVE_KEY);
 		if (!raw) return d;
 		const s = JSON.parse(raw) as Partial<SaveData>;
 		if (typeof s.coins === "number" && s.coins >= 0) d.coins = Math.floor(s.coins);
@@ -78,7 +79,7 @@ function load(): SaveData {
 
 function write() {
 	dirty = false; lastWrite = Date.now();
-	try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch { /* modo privado, cuota… */ }
+	try { store.set(SAVE_KEY, JSON.stringify(data)); } catch { /* modo privado, cuota… */ }
 }
 
 if (typeof window !== "undefined") {

@@ -1,10 +1,12 @@
-// Tutorial — qué pasos de la "manito" ya aprendió el jugador (guardado en localStorage).
+// Tutorial — qué pasos de la "manito" ya aprendió el jugador (guardado con Store.ts).
 //
 // Pasos al inicio, en orden: "power" (subir la palanca) → "merge" (fusionar dos gemas iguales).
 // "rock" se aprende al tocar rocas (ya existía la mano de la roca; aquí solo se recuerda).
 // Avisos de una sola vez, cuando aparecen por primera vez: "mod", "bug", "crush".
 // El núcleo se carga solo (autoCore), así que no hay paso de "gema al núcleo".
 // Dev: tut.reset() desde la consola (window.__tut) vuelve a mostrar todo.
+
+import { store } from "./Store";
 
 const KEY = "diggertron.tutorial.v1";
 
@@ -14,14 +16,14 @@ let done = new Set<TutStep>(load());
 
 function load(): TutStep[] {
 	try {
-		const raw = localStorage.getItem(KEY);
+		const raw = store.get(KEY);
 		const arr = raw ? JSON.parse(raw) : [];
 		return Array.isArray(arr) ? arr.filter((s): s is TutStep => typeof s === "string") : [];
 	} catch { return []; }
 }
 
 function write() {
-	try { localStorage.setItem(KEY, JSON.stringify([...done])); } catch { /* sin localStorage */ }
+	try { store.set(KEY, JSON.stringify([...done])); } catch { /* sin localStorage */ }
 }
 
 export const tut = {

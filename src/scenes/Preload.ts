@@ -5,6 +5,9 @@
 
 /* START-USER-IMPORTS */
 import assetPackUrl from "../../static/assets/asset-pack.json";
+import { progress } from "./Progress";
+import { save } from "./Upgrades";
+import { PROGRESS_LIMITS } from "./DigTest";
 /* END-USER-IMPORTS */
 
 export default class Preload extends Phaser.Scene {
@@ -120,13 +123,21 @@ export default class Preload extends Phaser.Scene {
 		}
 	}
 
+	/** Arranca el juego: retoma la partida guardada (excavando o en el taller) o empieza una nueva. */
+	private startGame() {
+		const snap = progress.load(PROGRESS_LIMITS);
+		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins });
+		else if (snap?.stage === "dig") this.scene.start("DigTest", { resume: snap.dig });
+		else this.scene.start("DigTest");
+	}
+
 	// Pantalla "by Weveana": breve (≈1,8 s), se salta con un toque o una tecla.
 	private showSplash() {
 
 		const W = this.scale.width, H = this.scale.height;
 		const cam = this.cameras.main;
 
-		if (!this.textures.exists("weveanaLogo")) { this.scene.start("DigTest"); return; }
+		if (!this.textures.exists("weveanaLogo")) { this.startGame(); return; }
 
 		this.inSplash = true;
 		this.children.removeAll(true);
@@ -144,7 +155,7 @@ export default class Preload extends Phaser.Scene {
 			if (done) return;
 			done = true;
 			cam.fadeOut(250, 0, 0, 0);
-			cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest"));
+			cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.startGame());
 		};
 
 		cam.fadeIn(350, 0, 0, 0);
