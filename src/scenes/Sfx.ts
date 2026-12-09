@@ -5,7 +5,9 @@
 // · CAMBIAR POR ARCHIVOS PROPIOS: carga un audio con la clave "sfx_<nombre>" (p. ej. "sfx_coin",
 //   "sfx_rockBreak") en el asset pack y se usará ese archivo en vez del sintetizado.
 //   El motor del taladro es un loop: "sfx_drillLoop" (motor) y "sfx_grindLoop" (moler roca).
-// · Silencio: sfx.toggleMute() — se guarda en localStorage.
+// · Silencio: sfx.toggleMute() — se guarda con Store.ts.
+
+import { store } from "./Store";
 
 export type SfxName =
 	| "lever" | "leverOff" | "click" | "nope" | "pickup" | "drop"
@@ -43,7 +45,7 @@ class Sfx {
 	private fileLoops: { drill?: Phaser.Sound.BaseSound; grind?: Phaser.Sound.BaseSound } = {};
 
 	constructor() {
-		try { this.muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* sin localStorage */ }
+		try { this.muted = store.get(MUTE_KEY) === "1"; } catch { /* sin localStorage */ }
 	}
 
 	/** Llamar en create() de la escena (también tras scene.restart). */
@@ -74,7 +76,7 @@ class Sfx {
 
 	toggleMute() {
 		this.muted = !this.muted;
-		try { localStorage.setItem(MUTE_KEY, this.muted ? "1" : "0"); } catch { /* */ }
+		try { store.set(MUTE_KEY, this.muted ? "1" : "0"); } catch { /* */ }
 		if (this.scene) this.scene.sound.mute = this.muted;
 		if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.55, this.ctx.currentTime, 0.02);
 		return this.muted;

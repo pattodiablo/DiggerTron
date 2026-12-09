@@ -1,6 +1,7 @@
 import { sfx } from "./Sfx";
 import { save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
+import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
 //
 // · Terreno: tilemaps reciclados por chunks; el taladro queda fijo y el mundo sube.
@@ -275,18 +276,21 @@ const LOW_FUEL_MAX_BUGS = 2;        // bichos a la vez en el tablero en reserva 
 
 // modificadores: a veces salen al fusionar (más probable cuanto más poderosa la gema creada)
 type ModKind = "rayo" | "bomba" | "broca";
+const MOD_SLOTS_N = 2;
 const MOD_CHANCE = [0.05, 0.10, 0.16, 0.24, 0.33, 0.45, 0.60];   // por rareza de la gema creada (Común..Divina)
 const MOD_INFO: Record<ModKind, { name: string; color: number; tex: string }> = {
 	rayo: { name: "Rayo", color: 0x7ff6ff, tex: "modRayo" },
 	bomba: { name: "Bomba", color: 0xff9f43, tex: "modBomba" },
 	broca: { name: "Broca diamante", color: 0x9dff6b, tex: "modBroca" },
 };
+/** Para validar la partida guardada (Progress.ts). */
+export const PROGRESS_LIMITS: Limits = { gemTypes: GEM_TYPES.length, slots: SLOTS, modSlots: MOD_SLOTS_N, modKinds: Object.keys(MOD_INFO), tiers: MOD_CHANCE.length };
 const RAYO_ROCK = 0.08;             // rayo: fracción de vida a la roca (+0.02 por nivel)
 const BOMBA_ROCK = 0.22;            // bomba: fracción de vida a la roca (+0.04 por nivel; jefes x0.7)
 const BROCA_MS = 5000;              // broca diamante: duración (+1 s por nivel)
 const BROCA_MUL = 2.5;
 const BOMBA_BUGS = 2;               // bomba: bichos que revienta (los más duros)
-const MOD_SLOTS = 2;                // casilleros de modificadores junto al núcleo
+const MOD_SLOTS = MOD_SLOTS_N;       // casilleros de modificadores junto al núcleo
 const MOD_BOX = { x: 243, y: 838, w: 62, h: 62, gap: 14 };
 const MOD_SCALE = 0.9;              // x daño de molienda; además no se calienta con jefes
 
@@ -506,13 +510,19 @@ export default class DigTest extends Phaser.Scene {
 	private worldText!: Phaser.GameObjects.Text;
 	private miniFinalLabel!: Phaser.GameObjects.Text;
 
+	// partida guardada (Progress.ts)
+	private resumeFrom = -1;           // al retomar: filas por encima ya se excavaron (no se crean rocas/gemas ahí)
+	private resumeRock: { row: number; hpFrac: number } | null = null;
+	private lastSaveAt = 0;
+
 	constructor() {
 		super("DigTest");
 	}
 
-	create(data?: Partial<WorldCarry>) {
-		const carry = data && data.world ? data as WorldCarry : null;
-		this.world = carry ? carry.world : 1;
+	create(data?: Partial<WorldCarry> & { resume?: DigSnapshot }) {
+		const resume = data?.resume ?? null;
+		const carry = !resume && data && data.world ? data as WorldCarry : null;
+		this.world = resume ? resume.world : carry ? carry.world : 1;
 		gemEra = eraOf(this.world);   // engarce de las gemas de este mundo
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
 		this.tweens.timeScale = 1;
@@ -554,6 +564,8 @@ export default class DigTest extends Phaser.Scene {
 			}
 		}
 		this.coins = save.get().coins;   // las monedas se guardan entre partidas (y la tienda las gasta)
+		this.resumeFrom = -1; this.resumeRock = null; this.lastSaveAt = 0;
+		if (resume) this.applyResume(resume);
 
 		this.cameras.main.setBackgroundColor(worldTheme(this.world).sky);
 		this.buildTerrainTexture();
@@ -570,11 +582,12 @@ export default class DigTest extends Phaser.Scene {
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
 
+		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
 			const map = this.make.tilemap({ width: COLS, height: ROWS, tileWidth: T, tileHeight: T });
 			const ts = map.addTilesetImage("terrain", "terrain", T, T, 0, 0)!;
 			const layer = map.createBlankLayer(`chunk${i}`, ts, 0, 0)!;
-			const chunk: Chunk = { layer, startRow: -ROWS + i * ROWS };
+			const chunk: Chunk = { layer, startRow: firstRow + i * ROWS };
 			this.chunks.push(chunk);
 			this.fillChunk(chunk);
 		}
@@ -628,6 +641,8 @@ export default class DigTest extends Phaser.Scene {
 		this.buildHud();
 		this.buildMatchPanel();
 		this.buildModSlots();
+		if (resume) resume.mods.forEach((m, k) => { if (m) this.restoreMod(k, m.kind as ModKind, m.tier); });
+		this.restoreRockHp();
 		this.buildCrusher();
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
@@ -665,12 +680,92 @@ export default class DigTest extends Phaser.Scene {
 				this.flash("Tablero abierto (dev)", "#ffffff");
 			});
 		}
-		if (this.world > 1) this.enterWorldFx();
+		if (resume) this.cameras.main.fadeIn(400, 0, 0, 0);
+		else if (this.world > 1) this.enterWorldFx();
+		// guardado: la foto de la partida se saca cada SAVE_EVERY ms, al ocultar la pestaña y ya mismo
+		progress.setSource(() => this.snapshot());
+		this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => progress.flush());
+		progress.flush();
+	}
+
+	// =====================================================================
+	// Partida guardada
+	// =====================================================================
+
+	/** Foto de la partida para Progress. Atravesando el guardián ya cuenta como "en el taller". */
+	private snapshot(): Snapshot | null {
+		if (!this.tokens.length) return null;
+		if (this.exiting) return { stage: "garage", carry: { ...this.nextWorldCarry(), coins: this.coins } };
+		const r = this.blockingRock();
+		const rock = r && r.hp > 0 && r.hp < r.maxHp ? { row: r.row, hpFrac: r.hp / r.maxHp } : null;
+		return { stage: "dig", dig: {
+			world: this.world, depthPx: this.depthPx,
+			tokens: this.tokens.map(t => t ? { color: t.color, charge: t.charge } : null),
+			slotOpen: [...this.slotOpen], unlocked: [...this.unlocked], unlockRow: [...this.unlockRow],
+			// la broca diamante activa dura segundos: no se guarda
+			mods: this.boardMods.map(m => m && !m.active ? { kind: m.kind, tier: m.tier } : null),
+			finalRow: this.finalRow, rock, tapsDone: this.tapsDone,
+		} };
+	}
+
+	/** Retomar: vuelve a poner el tablero, la colección y la profundidad guardados. */
+	private applyResume(d: DigSnapshot) {
+		this.tokens = d.tokens.map(t => t ? { ...t } : null);
+		this.slotOpen = LOCK_PRICE.map((p, i) => p === 0 || d.slotOpen[i]);
+		this.unlocked = GEM_TYPES.map((_, i) => d.unlocked[i] || i < START_UNLOCKED);
+		this.unlockRow = GEM_TYPES.map((_, i) => d.unlockRow[i] ?? -1000);
+		this.tapsDone = Math.max(this.tapsDone, d.tapsDone);
+		this.finalRow = d.finalRow;
+		this.depthPx = this.lastDepthPx = d.depthPx;
+		this.dugRows = Math.max(0, Math.floor(d.depthPx / T));
+		this.resumeRock = d.rock;
+		this.resumeFrom = d.rock ? Math.min(d.rock.row, this.dugRows) : this.dugRows;
+		this.lastCoreType = this.tokens[CORE]?.color ?? 0;
+	}
+
+	/**
+	 * Primera fila de los chunks al retomar (alineada a ROWS, como el reciclaje) y estado de las rocas
+	 * hasta ahí: la tirada de rocas es determinista, así que se repite fila a fila sin crear nada.
+	 */
+	private resumeChunkStart() {
+		const camRow = Math.floor((this.depthPx - TIP_Y) / T);
+		const first = Math.floor(camRow / ROWS) * ROWS;
+		const st = { last: this.lastRockRow, nextBoss: this.nextBossRow };
+		for (let row = 0; row < first; row++) this.rollRockRow(row, st);
+		this.lastRockRow = st.last; this.nextBossRow = st.nextBoss;
+		this.rockScanRow = first - 1;
+		return first;
+	}
+
+	/** La roca que se estaba moliendo vuelve con la vida que le quedaba (las gemas que ya soltó no se repiten). */
+	private restoreRockHp() {
+		const s = this.resumeRock;
+		if (!s) return;
+		const r = this.rocks.find(x => x.row === s.row);
+		if (!r) return;
+		r.hp = r.maxHp * s.hpFrac;
+		r.touched = true;
+		while (r.dropAt >= s.hpFrac) r.dropAt -= BOSS_DROP_STEP;
+		if (r.red && s.hpFrac <= RED_GREEN_AT) { r.green = true; r.img.setTint(0x7dff8a); }
+		r.crack.setTexture(s.hpFrac > 0.66 ? "crack1" : s.hpFrac > 0.33 ? "crack2" : "crack3");
+	}
+
+	/** Modificador guardado: aparece directamente listo en su casillero. */
+	private restoreMod(k: number, kind: ModKind, tier: number) {
+		const r = this.modRect(k), info = MOD_INFO[kind];
+		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5);
+		const img = this.add.image(r.cx, r.cy, info.tex).setDepth(35).setScale(MOD_SCALE);
+		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
+			fontFamily: "Arial", fontSize: "10px", color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+		}).setOrigin(0.5, 0).setDepth(36);
+		this.boardMods[k] = { kind, tier, img, ring, label, ready: true, active: false, total: 0 };
+		this.modTipShown = true;
 	}
 
 	update(time: number, delta: number) {
 		const dt = delta / 1000;
 		save.syncCoins(this.coins);
+		if (time - this.lastSaveAt > SAVE_EVERY) { this.lastSaveAt = time; progress.flush(); }
 		this.updateCrusher(delta);
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
@@ -1579,7 +1674,7 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- bichos ----------
 
 	private spawnRowBug(row: number) {
-		if (row < BUG_FROM || this.noGemRows.has(row)) return;
+		if (row < BUG_FROM || row < this.resumeFrom || this.noGemRows.has(row)) return;
 		const rng = new Phaser.Math.RandomDataGenerator([`bug-${row}`]);
 		if (rng.frac() >= BUG_CHANCE) return;
 		const x = rng.between(SHAFT_L, SHAFT_R) * T + T / 2;
@@ -2247,6 +2342,7 @@ export default class DigTest extends Phaser.Scene {
 				.setFlipX(decor.flip).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
+		if (row < this.resumeFrom) return;      // al retomar: ya excavada
 		if (row === this.finalRow) { this.spawnFinalBoss(row); return; }
 		// rocas que bloquean el canal
 		if (!hasRock) return;
@@ -2751,6 +2847,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.exiting) return;
 		this.exiting = true;
 		this.heat = 0; this.overheatMs = 0;
+		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
 		this.cameras.main.flash(300, 255, 255, 255);
 		// motas violetas que suben lentamente por el túnel
 		this.mysteryFx = this.add.particles(0, 0, "px", {
@@ -2955,7 +3052,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private spawnRowGem(row: number) {
-		if (row < 2 || this.noGemRows.has(row)) return;
+		if (row < 2 || row < this.resumeFrom || this.noGemRows.has(row)) return;
 		const band = BANDS[bandIndexForRow(row)];
 		const rng = new Phaser.Math.RandomDataGenerator([`gem-${row}`]);
 		if (rng.frac() >= band.gemChance) return;

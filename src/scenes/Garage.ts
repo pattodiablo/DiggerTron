@@ -1,10 +1,11 @@
 // Garage — TALLER entre partidas: se gastan monedas en mejoras del taladro y en piezas estéticas.
 // Aparece al abrir el juego (después de Preload) y entre mundos (antes de empezar el siguiente).
-// Nunca durante la excavación. Los datos viven en Upgrades.ts (localStorage).
+// Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey } from "./Upgrades";
+import { progress } from "./Progress";
 
 const W = 720, H = 1280;
 const GOLD = 0xf2c94c, PANEL = 0x222c3a, SLOT = 0x131a24, EDGE = 0xa9bccf;
@@ -35,6 +36,10 @@ export default class Garage extends Phaser.Scene {
 		this.carry = data && data.world ? data : null;
 		this.cards = []; this.skins = []; this.rig = [];
 		if (this.carry && typeof this.carry.coins === "number") save.flush(this.carry.coins);
+		// guardado: si se cierra aquí, al volver se retoma en el taller (con lo que pasa al mundo siguiente)
+		const carry = this.carry;
+		progress.setSource(carry ? () => ({ stage: "garage", carry: { ...carry, coins: save.get().coins } }) : null);
+		progress.flush();
 		this.coinShown = save.get().coins;
 		sfx.attach(this);
 
@@ -60,9 +65,9 @@ export default class Garage extends Phaser.Scene {
 		this.cameras.main.fadeIn(300, 0, 0, 0);
 		if (process.env.NODE_ENV === "development") {
 			(window as any).__garage = this;
-			// dev: C da 500 monedas, R borra el guardado
+			// dev: C da 500 monedas, R borra el guardado (monedas, tienda y partida)
 			this.input.keyboard!.on("keydown-C", () => { save.flush(save.get().coins + 500); this.refresh(); });
-			this.input.keyboard!.on("keydown-R", () => { save.reset(); this.scene.restart(this.carry ?? undefined); });
+			this.input.keyboard!.on("keydown-R", () => { save.reset(); progress.reset(); this.scene.restart(this.carry ?? undefined); });
 		}
 	}
 
