@@ -5,6 +5,7 @@ import preloadAssetPackUrl from "../static/assets/preload-asset-pack.json";
 import Preload from "./scenes/Preload";
 import DigTest from "./scenes/DigTest";
 import Garage from "./scenes/Garage";
+import { loadGameFonts } from "./scenes/Fonts";
 
 class Boot extends Phaser.Scene {
 
@@ -23,8 +24,11 @@ class Boot extends Phaser.Scene {
     }
 }
 
-window.addEventListener('load', function () {
-	
+window.addEventListener('load', async function () {
+
+	// La fuente Geo tiene que estar lista antes de que Phaser dibuje cualquier texto.
+	await loadGameFonts();
+
 	const game = new Phaser.Game({
 		width: 720,
 		height: 1280,

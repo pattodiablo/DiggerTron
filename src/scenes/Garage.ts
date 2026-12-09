@@ -8,6 +8,7 @@ import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey } from "./Upgrades";
 import { progress } from "./Progress";
 import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
+import { FONT, fs } from "./Fonts";
 
 const W = 720, H = 1280;
 const GOLD = 0xf2c94c, PANEL = 0x222c3a, SLOT = 0x131a24, EDGE = 0xa9bccf;
@@ -18,7 +19,7 @@ const PLANET_Y = 46, COIN_Y = 136;
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const fmt = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
-	fontFamily: "Arial", fontStyle: "bold", fontSize: `${size}px`, color, stroke, strokeThickness: Math.round(size / 6)
+	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });
 
 interface UpgCard { id: UpgId; box: Phaser.GameObjects.Container; pips: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; eff: Phaser.GameObjects.Text; }

@@ -60,6 +60,7 @@ import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { ERA_WORLDS, eraOf } from "./Eras";
+import { FONT, fs } from "./Fonts";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -795,7 +796,7 @@ export default class DigTest extends Phaser.Scene {
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5);
 		const img = this.add.image(r.cx, r.cy, info.tex).setDepth(35).setScale(MOD_SCALE);
 		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
-			fontFamily: "Arial", fontSize: "10px", color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+			fontFamily: FONT, fontSize: fs(10), color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36);
 		this.boardMods[k] = { kind, tier, img, ring, label, ready: true, active: false, total: 0 };
 		this.modTipShown = true;
@@ -1039,7 +1040,7 @@ export default class DigTest extends Phaser.Scene {
 		// mango
 		this.handle = this.add.image(LEVER_X + LEVER_W / 2, 0, "leverBtn").setDepth(31);
 		this.handleText = this.add.text(LEVER_X + LEVER_W / 2, 0, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: "#ffffff", align: "center", lineSpacing: 2,
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", align: "center", lineSpacing: 2,
 			stroke: "#5c120c", strokeThickness: 5
 		}).setOrigin(0.5).setDepth(32);
 		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, 0, "powerIcon").setDepth(32);
@@ -1065,7 +1066,7 @@ export default class DigTest extends Phaser.Scene {
 			repeat: -1, repeatDelay: 350 });
 		const ly = this.leverY(0) - 6;
 		const label = this.add.text(cx, ly, tut.done("power") ? "▲▲" : "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: "#ffd23f", align: "center",
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffd23f", align: "center",
 			stroke: "#000000", strokeThickness: 6, lineSpacing: -4
 		}).setOrigin(0.5, 1).setDepth(40);
 		this.tweens.add({ targets: label, y: ly - 16, duration: 380, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -1106,7 +1107,7 @@ export default class DigTest extends Phaser.Scene {
 		if (t > 0) { this.stopLeverHint(); tut.mark("power"); }
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
 		this.handleText.setText(t === 0 ? "off" : `power\n${Math.round(t * 100)}%`)
-			.setFontSize(t === 0 ? 32 : 28).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
+			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
 		if (changed && t === 0) this.cameras.main.shake(80, 0.002);
 		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
 	}
@@ -1328,7 +1329,7 @@ export default class DigTest extends Phaser.Scene {
 		this.drawPanel(g, MATCH_X, UI_Y, MATCH_W, UI_H, 22);
 		this.drawPanel(g, CORE_BOX.x, CORE_BOX.y, CORE_BOX.w, CORE_BOX.h, 18);
 		this.coreLabel = this.add.text(CORE_BOX.x + CORE_BOX.w / 2, CORE_BOX.y + CORE_BOX.h - 26, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "16px", color: "#ffffff", align: "center",
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#ffffff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5).setDepth(31);
 
@@ -1339,17 +1340,17 @@ export default class DigTest extends Phaser.Scene {
 			this.slotDim.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(1.25).setAlpha(0.22).setDepth(31).setVisible(false));
 			this.slotFill.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(1.25).setDepth(32).setVisible(false));
 			this.slotText.push(this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
-				fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
+				fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 			}).setOrigin(1, 1).setDepth(33));
 			this.slotMult.push(this.add.text(r.cx, r.y + 3, "", {
-				fontFamily: "Arial", fontSize: "12px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 3
+				fontFamily: FONT, fontSize: fs(12), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 3
 			}).setOrigin(0.5, 0).setDepth(33));
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
 				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, `${this.lockPrice(i)}`, {
-					fontFamily: "Arial", fontStyle: "bold", fontSize: "16px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 				}).setOrigin(0, 0.5).setDepth(33).setVisible(!open));
 			}
 			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
@@ -1372,7 +1373,7 @@ export default class DigTest extends Phaser.Scene {
 		// vista previa de la fusión mientras arrastras
 		this.preview = this.add.image(0, 0, gemKey(0)).setScale(1.3).setAlpha(0.9).setDepth(79).setVisible(false);
 		this.previewText = this.add.text(0, 0, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: "#ffffff", backgroundColor: "#000000cc", padding: { x: 8, y: 4 }
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", backgroundColor: "#000000cc", padding: { x: 8, y: 4 }
 		}).setOrigin(0.5, 1).setDepth(81).setVisible(false);
 
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
@@ -1632,7 +1633,7 @@ export default class DigTest extends Phaser.Scene {
 			const t = this.tokens[slot];
 			// solo los segundos de combustible que trae (el nombre está en la colección)
 			const sub = t ? this.add.text(Phaser.Math.Clamp(r.cx, 40, W - 40), r.y - (isNew ? 26 : 0), `+${Math.round(t.charge * fuelSeconds(type))}s`, {
-				fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: css(tierCol), stroke: "#1a0f0d", strokeThickness: 5
+				fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: css(tierCol), stroke: "#1a0f0d", strokeThickness: 5
 			}).setOrigin(0.5, 1).setDepth(82).setAlpha(0) : null;
 			if (sub) {
 				this.tweens.add({ targets: sub, alpha: 1, y: sub.y - 14, duration: 200, delay: 120 });
@@ -1661,7 +1662,7 @@ export default class DigTest extends Phaser.Scene {
 		this.time.delayedCall(250, () => this.starFx.explode(10, r.cx, r.cy));
 		// estrella de "nueva" pegada al casillero
 		const badge = this.add.text(r.cx, r.y + 6, "★", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "38px", color: "#ffd23f", stroke: "#1a0f0d", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(38), color: "#ffd23f", stroke: "#1a0f0d", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(83).setScale(0).setAngle(-8);
 		badge.setX(Phaser.Math.Clamp(r.cx, badge.width / 2 + 6, W - badge.width / 2 - 6));
 		this.tweens.add({ targets: badge, scale: 1.15, duration: 260, delay: 150, ease: "Back.easeOut" });
@@ -1679,7 +1680,7 @@ export default class DigTest extends Phaser.Scene {
 	private gearUp(ratio: number) {
 		const { x, y, w } = SPEEDO;
 		const t = this.add.text(x + w / 2, y - 8, `▲ ×${ratio.toFixed(1)}`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#7ff6ff", align: "center",
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#7ff6ff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 6, lineSpacing: -2
 		}).setOrigin(0.5, 1).setDepth(60).setScale(0.3);
 		this.tweens.add({ targets: t, scale: 1, duration: 260, ease: "Back.easeOut" });
@@ -1702,7 +1703,7 @@ export default class DigTest extends Phaser.Scene {
 			// más potente: la palanca baja y se invita a subirla
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			const arrow = this.add.text(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 6, "▲", {
-				fontFamily: "Arial", fontSize: "34px", color: "#7ff6ff", stroke: "#000000", strokeThickness: 5
+				fontFamily: FONT, fontSize: fs(34), color: "#7ff6ff", stroke: "#000000", strokeThickness: 5
 			}).setOrigin(0.5, 1).setDepth(40);
 			this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 300, yoyo: true, repeat: 3,
 				onComplete: () => arrow.destroy() });
@@ -1732,7 +1733,7 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(slot);
 		const hp = bugHp(b.row);
 		const hpText = this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
 		}).setOrigin(1, 1).setDepth(36);
 		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
@@ -1784,7 +1785,7 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(slot);
 		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
 		const hpText = this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
 		}).setOrigin(1, 1).setDepth(36);
 		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
 		this.boardBugs[slot] = bug;
@@ -1956,7 +1957,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherGears = [-1, 1].map(s => this.add.image(r.cx + s * 13, r.cy - 5, "crushGear").setDepth(34.1).setScale(0.85).setAngle(s > 0 ? 30 : 0));
 		this.crusherCoin = this.add.image(r.cx - 14, r.y - 20, "coin").setScale(0.75).setDepth(81).setVisible(false);
 		this.crusherText = this.add.text(r.cx - 2, r.y - 20, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "20px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 5
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(20), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0, 0.5).setDepth(81).setVisible(false);
 	}
 
@@ -2065,7 +2066,7 @@ export default class DigTest extends Phaser.Scene {
 		const rays = this.add.image(cx, cy, "rays").setDepth(66).setTint(st.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
 		const gem = this.add.image(cx, cy, gemKey(0)).setDepth(67).setScale(0);
 		const name = this.add.text(cx, cy + 92, `GEMAS DE ${st.name.toUpperCase()}`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: css(st.metal[2]), stroke: "#0a0e14", strokeThickness: 8
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: css(st.metal[2]), stroke: "#0a0e14", strokeThickness: 8
 		}).setOrigin(0.5).setDepth(67).setAlpha(0);
 		this.tweens.add({ targets: rays, scale: 1.6, alpha: 0.9, duration: 350, ease: "Back.easeOut" });
 		this.tweens.add({ targets: rays, angle: 200, duration: 3200 });
@@ -2126,7 +2127,7 @@ export default class DigTest extends Phaser.Scene {
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5).setAlpha(0);
 		const img = this.add.image(f.cx, f.cy, info.tex).setDepth(35).setScale(0);
 		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
-			fontFamily: "Arial", fontSize: "10px", color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+			fontFamily: FONT, fontSize: fs(10), color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36).setAlpha(0);
 		const mod: BoardMod = { kind, tier, img, ring, label, ready: false, active: false, total: 0 };
 		this.boardMods[k] = mod;
@@ -2169,7 +2170,7 @@ export default class DigTest extends Phaser.Scene {
 				g.fillRoundedRect(r.x + inset, r.y + r.h - inset - h, r.w - inset * 2, h, 8);
 				m.img.setPosition(r.cx, r.cy).setAngle(Math.sin(time / 40) * 4);
 				m.ring.setScale(1).setAlpha(left < 1500 && Math.floor(time / 150) % 2 ? 0.2 : 1);
-				m.label.setText(`${Math.ceil(left / 1000)}s`).setColor("#ffffff").setFontSize(13).setY(r.y + r.h - 18);
+				m.label.setText(`${Math.ceil(left / 1000)}s`).setColor("#ffffff").setFontSize(fs(13)).setY(r.y + r.h - 18);
 				return;
 			}
 			m.img.setPosition(r.cx, r.cy + Math.sin(t * 3) * 3).setAngle(Math.sin(t * 2) * 6);
@@ -2316,7 +2317,7 @@ export default class DigTest extends Phaser.Scene {
 		this.chunkFx.explode(8, tx, ty);
 		this.cameras.main.shake(140, 0.005);
 		const t = this.add.text(Phaser.Math.Clamp(tx + 70, 130, W - 130), ty - 20, `-${Math.round(frac * 100)}%`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: css(col), stroke: "#000000", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47).setScale(0.4);
 		this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 500, duration: 450, onComplete: () => t.destroy() });
@@ -2396,7 +2397,7 @@ export default class DigTest extends Phaser.Scene {
 		const bar = this.add.graphics().setDepth(6);
 		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
 		const dpsText = this.add.text(x, -300, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffffff", stroke: "#000000", strokeThickness: 4
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#000000", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(6);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
@@ -2433,7 +2434,7 @@ export default class DigTest extends Phaser.Scene {
 		const bar = this.add.graphics().setDepth(6);
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
 		const dpsText = this.add.text(x, -900, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: "#ffffff", stroke: "#000000", strokeThickness: 5
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#000000", strokeThickness: 5
 		}).setOrigin(0.5, 0).setDepth(6);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
@@ -2722,10 +2723,10 @@ export default class DigTest extends Phaser.Scene {
 		// el guardián usa una calavera dibujada (no depende de la fuente del dispositivo)
 		const k = final ? 7 : 1;
 		const t1 = (final ? this.add.image(W / 2, 430, "skullIcon") : this.add.text(W / 2, 430, "⚠", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "110px", color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(110), color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
 		})).setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
 		const t2 = this.add.text(W / 2, 510, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: "#ffffff", stroke: "#000000", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
 			onComplete: () => this.cameras.main.shake(300, 0.008) });
@@ -2795,7 +2796,7 @@ export default class DigTest extends Phaser.Scene {
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 		const pct = Math.round((dmg / r.maxHp) * 100);
 		const t = this.add.text(W / 2 + 90, TIP_Y - 20, `-${pct}%`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: `${20 + Math.min(14, speed * 2)}px`, color: "#ffd23f", stroke: "#000000", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(20 + Math.min(14, speed * 2)), color: "#ffd23f", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47).setScale(0.4);
 		this.tweens.add({ targets: t, scale: 1, duration: 140, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 450, duration: 450, onComplete: () => t.destroy() });
@@ -2866,7 +2867,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
 		}
 		const label = this.add.text(cx, cy - 20, `+${n}`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47);
 		this.tweens.add({ targets: label, y: cy - 90, alpha: 0, duration: 900, ease: "Cubic.easeOut", onComplete: () => label.destroy() });
 		if (r.final) {
@@ -2905,7 +2906,7 @@ export default class DigTest extends Phaser.Scene {
 		this.time.delayedCall(900, () => {
 			this.mysteryFx?.start();
 			const t = this.add.text(W / 2, 300, "…el túnel sigue solo…", {
-				fontFamily: "Arial", fontStyle: "italic", fontSize: "30px", color: "#d9c2ff", stroke: "#000000", strokeThickness: 6
+				fontFamily: FONT, fontStyle: "italic", fontSize: fs(30), color: "#d9c2ff", stroke: "#000000", strokeThickness: 6
 			}).setOrigin(0.5).setDepth(66).setAlpha(0);
 			this.tweens.add({ targets: t, alpha: 1, duration: 900, yoyo: true, hold: 1800, onComplete: () => t.destroy() });
 		});
@@ -2973,10 +2974,10 @@ export default class DigTest extends Phaser.Scene {
 		});
 		const th = worldTheme(this.world);
 		const t1 = this.add.text(W / 2, 330, `MUNDO ${this.world}`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "64px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 10
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 10
 		}).setOrigin(0.5).setDepth(66).setScale(2.5).setAlpha(0);
 		const t2 = this.add.text(W / 2, 395, th.name, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#f2c94c", stroke: "#000000", strokeThickness: 6, align: "center"
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#f2c94c", stroke: "#000000", strokeThickness: 6, align: "center"
 		}).setOrigin(0.5, 0).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: 1, alpha: 1, delay: 300, duration: 350, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t2, alpha: 1, delay: 650, duration: 300 });
@@ -3027,7 +3028,7 @@ export default class DigTest extends Phaser.Scene {
 				this.chunkFx.explode(8, tx, ty);
 				this.cameras.main.shake(140, 0.005);
 				const t = this.add.text(tx + 70, ty - 20, `-${Math.round(frac * 100)}%`, {
-					fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: css(col), stroke: "#000000", strokeThickness: 6
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
 				}).setOrigin(0.5).setDepth(47).setScale(0.4);
 				t.setX(Phaser.Math.Clamp(t.x, 130, W - 130));
 				this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
@@ -3257,10 +3258,10 @@ export default class DigTest extends Phaser.Scene {
 		const bg = this.add.rectangle(0, 0, 690, 860, 0x15171c, 0.96).setRounded(26).setStrokeStyle(3, 0xffd23f, 0.8)
 			.setInteractive().on("pointerdown", () => this.toggleCatalog());
 		const title = this.add.text(0, -392, gemEra > 0 ? `GEMAS DE ${SETTINGS[settingOf(gemEra)].name.toUpperCase()}` : "COLECCIÓN DE GEMAS", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#ffd23f"
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffd23f"
 		}).setOrigin(0.5);
 		const hint = this.add.text(0, 400, "2 gemas iguales → la siguiente gema. Cada gema nueva empieza a caer.", {
-			fontFamily: "Arial", fontSize: "17px", color: "#8b919a"
+			fontFamily: FONT, fontSize: fs(17), color: "#8b919a"
 		}).setOrigin(0.5);
 		const children: Phaser.GameObjects.GameObject[] = [bg, title, hint];
 		const COLS_C = 5;
@@ -3270,7 +3271,7 @@ export default class DigTest extends Phaser.Scene {
 		// leyenda de rarezas
 		TIER_NAMES.forEach((n, lvl) => {
 			children.push(this.add.text(-270 + lvl * 90, -338, `${"●".repeat(lvl + 1)}\n${n}`, {
-				fontFamily: "Arial", fontStyle: "bold", fontSize: "11px", color: css(TIER_COLORS[lvl]), align: "center"
+				fontFamily: FONT, fontStyle: "bold", fontSize: fs(11), color: css(TIER_COLORS[lvl]), align: "center"
 			}).setOrigin(0.5));
 		});
 
@@ -3280,13 +3281,13 @@ export default class DigTest extends Phaser.Scene {
 			const x = colX(c), y = rowY(r);
 			const frame = this.add.rectangle(x, y, 74, 74, SLOT).setRounded(14).setStrokeStyle(4, TIER_COLORS[lvl], 1);
 			const img = this.add.image(x, y, gemKey(i)).setScale(0.95);
-			const name = this.add.text(x, y + 46, "", { fontFamily: "Arial", fontSize: "13px", color: "#ffffff", align: "center" }).setOrigin(0.5, 0);
+			const name = this.add.text(x, y + 46, "", { fontFamily: FONT, fontSize: fs(13), color: "#ffffff", align: "center" }).setOrigin(0.5, 0);
 			children.push(frame, img, name);
 			// flecha "2×" hacia la siguiente gema (al final de fila, baja a la siguiente)
 			if (i + 1 < GEM_TYPES.length) {
 				const end = c === COLS_C - 1;
 				children.push(this.add.text(end ? x + 0 : x + 65, end ? y + 90 : y, end ? "2× ↓" : "2×\n›", {
-					fontFamily: "Arial", fontStyle: "bold", fontSize: "13px", color: "#8b919a", align: "center", lineSpacing: -6
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(13), color: "#8b919a", align: "center", lineSpacing: -6
 				}).setOrigin(0.5));
 			}
 			this.catalogItems.push({ img, name });
@@ -3388,16 +3389,16 @@ export default class DigTest extends Phaser.Scene {
 		this.textures.get("coinHud").setFilter(Phaser.Textures.FilterMode.NEAREST);   // pixel art nítido
 		this.coinIcon = this.add.image(0, COIN_Y, "coinHud").setDepth(21);
 		this.coinText = this.add.text(0, COIN_Y + 2, "0", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "56px", color: "#ffffff",
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(56), color: "#ffffff",
 			stroke: "#0a0e14", strokeThickness: 8
 		}).setOrigin(0, 0.5).setDepth(21);
 		this.layoutCoinHud();
 		this.buildMinimap();
 		this.warn = this.add.text(W / 2, 112, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "26px", color: "#ff6b5e", align: "center", stroke: "#000000", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ff6b5e", align: "center", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5, 0).setDepth(25).setVisible(false);
 		this.msg = this.add.text(W / 2, UI_Y - 70, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#ffffff", stroke: "#000000", strokeThickness: 6
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(45).setAlpha(0);
 		// degradado oscuro bajo la UI para que el tablero "flote" sobre el terreno
 		this.add.image(0, UI_Y - 140, "uiShade").setOrigin(0, 0).setDepth(29);
@@ -3437,17 +3438,17 @@ export default class DigTest extends Phaser.Scene {
 		this.miniG = this.add.graphics().setDepth(31);
 		this.miniRockG = this.add.graphics().setDepth(32.5);
 		this.miniDepth = this.add.text(x + w / 2, y - 6, "0m", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5, 1).setDepth(31);
 		this.worldText = this.add.text(x + w / 2, y - 32, `MUNDO ${this.world}`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 1).setDepth(31);
 		this.miniFinalLabel = this.add.text(0, 0, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "12px", color: "#ff8a7a", align: "center", stroke: "#0a0e14", strokeThickness: 4
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(12), color: "#ff8a7a", align: "center", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(32.6).setVisible(false);
 		this.miniSkull = this.add.image(0, 0, "skullIcon").setDepth(32.7).setVisible(false);
 		for (let i = 0; i < 2; i++) this.miniLabels.push(this.add.text(0, 0, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "13px", color: "#ffffff", align: "center", stroke: "#0a0e14", strokeThickness: 4
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(13), color: "#ffffff", align: "center", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(32).setVisible(false));
 	}
 
@@ -3572,7 +3573,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.speedNeedle = this.add.graphics().setDepth(31);
 		this.speedText = this.add.text(x + w / 2, y + 30, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "26px", color: "#ffffff", align: "center",
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5).setDepth(32);
 	}
@@ -3619,7 +3620,7 @@ export default class DigTest extends Phaser.Scene {
 		const color = boosting ? 0xffd23f : v > max * 2 / 3 ? 0xff8a70 : 0xffffff;
 		const num = v < 10 ? v.toFixed(1) : String(Math.round(v));
 		this.speedText.setText(`${num} m/s${boosting ? "⚡" : ""}`).setColor(css(color))
-			.setFontSize(num.length > 3 || boosting ? 22 : 26);
+			.setFontSize(fs(num.length > 3 || boosting ? 22 : 26));
 	}
 
 	/** Más oscuro cuanto más hondo; los faros se notan a medida que baja la luz. */
@@ -3657,7 +3658,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Icono que salta y se desvanece (reemplaza a los avisos de texto). */
 	private iconPop(x: number, y: number, icon: string, color: string, size = 36) {
 		const t = this.add.text(x, y, icon, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: `${size}px`, color, stroke: "#000000", strokeThickness: 6, align: "center"
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke: "#000000", strokeThickness: 6, align: "center"
 		}).setOrigin(0.5).setDepth(85).setScale(0.3);
 		this.tweens.add({ targets: t, scale: 1, duration: 160, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 500, duration: 400, onComplete: () => t.destroy() });

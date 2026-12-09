@@ -8,6 +8,7 @@ import assetPackUrl from "../../static/assets/asset-pack.json";
 import { progress } from "./Progress";
 import { save } from "./Upgrades";
 import { PROGRESS_LIMITS } from "./DigTest";
+import { FONT, fs } from "./Fonts";
 /* END-USER-IMPORTS */
 
 export default class Preload extends Phaser.Scene {
@@ -42,7 +43,7 @@ export default class Preload extends Phaser.Scene {
 		// loadingText
 		const loadingText = this.add.text(552.0120849609375, 329, "", {});
 		loadingText.text = "Loading...";
-		loadingText.setStyle({ "color": "#e0e0e0", "fontFamily": "arial", "fontSize": "20px" });
+		loadingText.setStyle({ "color": "#e0e0e0", "fontFamily": FONT, "fontSize": fs(20) });
 
 		this.progressBar = progressBar;
 
@@ -144,7 +145,7 @@ export default class Preload extends Phaser.Scene {
 		cam.setBackgroundColor(0x141216);
 
 		this.add.text(W / 2, H / 2 - 150, "by", {
-			fontFamily: "Arial", fontSize: "44px", color: "#d8d2cc"
+			fontFamily: FONT, fontSize: fs(44), color: "#d8d2cc"
 		}).setOrigin(0.5);
 
 		const logo = this.add.image(W / 2, H / 2, "weveanaLogo").setOrigin(0.5);
@@ -202,7 +203,7 @@ export default class Preload extends Phaser.Scene {
 		this.add.rectangle(W / 2, 600, 560, 300, 0x000000, 0.45).setRounded(28);
 
 		this.title = this.add.text(W / 2, 470, "DIGGERTRON", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "64px", color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 10
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 10
 		}).setOrigin(0.5);
 
 		// barra de carga
@@ -215,7 +216,7 @@ export default class Preload extends Phaser.Scene {
 		this.barFill = this.add.graphics();
 
 		this.pctText = this.add.text(W / 2, by + this.BAR_H + 34, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#ffffff"
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#ffffff"
 		}).setOrigin(0.5);
 
 		this.shown = 0; this.target = 0; this.finishing = false; this.inSplash = false;
