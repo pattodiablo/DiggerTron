@@ -61,6 +61,7 @@ export default class Preload extends Phaser.Scene {
 	private shown = 0;
 	private finishing = false;
 	private finishT = 0;
+	private inSplash = false;
 
 	private readonly BAR_W = 460;
 	private readonly BAR_H = 34;
@@ -101,6 +102,8 @@ export default class Preload extends Phaser.Scene {
 
 	update(_time: number, delta: number) {
 
+		if (this.inSplash) return;
+
 		this.bg.tilePositionY += delta * 0.09;
 		this.title.setY(470 + Math.sin(this.time.now / 300) * 4);
 
@@ -112,9 +115,42 @@ export default class Preload extends Phaser.Scene {
 			if (this.finishT > 900 && this.shown > 0.995) {
 				this.finishing = false;
 				this.cameras.main.fadeOut(300, 0, 0, 0);
-				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest"));
+				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.showSplash());
 			}
 		}
+	}
+
+	// Pantalla "by Weveana": breve (≈1,8 s), se salta con un toque o una tecla.
+	private showSplash() {
+
+		const W = this.scale.width, H = this.scale.height;
+		const cam = this.cameras.main;
+
+		if (!this.textures.exists("weveanaLogo")) { this.scene.start("DigTest"); return; }
+
+		this.inSplash = true;
+		this.children.removeAll(true);
+		cam.setBackgroundColor(0x141216);
+
+		this.add.text(W / 2, H / 2 - 150, "by", {
+			fontFamily: "Arial", fontSize: "44px", color: "#d8d2cc"
+		}).setOrigin(0.5);
+
+		const logo = this.add.image(W / 2, H / 2, "weveanaLogo").setOrigin(0.5);
+		logo.setScale(Math.min(1, (W * 0.72) / logo.width));
+
+		let done = false;
+		const go = () => {
+			if (done) return;
+			done = true;
+			cam.fadeOut(250, 0, 0, 0);
+			cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest"));
+		};
+
+		cam.fadeIn(350, 0, 0, 0);
+		this.time.delayedCall(1800, go);
+		this.input.once("pointerdown", go);
+		this.input.keyboard?.once("keydown", go);
 	}
 
 	private buildLoader() {
@@ -171,7 +207,7 @@ export default class Preload extends Phaser.Scene {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#ffffff"
 		}).setOrigin(0.5);
 
-		this.shown = 0; this.target = 0; this.finishing = false;
+		this.shown = 0; this.target = 0; this.finishing = false; this.inSplash = false;
 		this.drawBar();
 	}
 
