@@ -17,11 +17,14 @@ export type UpgId = "power" | "tank" | "heat" | "luck";
 
 export interface UpgDef { id: UpgId; name: string; max: number; prices: number[]; color: number; }
 
+// Precios: cada nivel cuesta ~×1.8 el anterior. En el mundo 1 se juntan unas 500–700 monedas y
+// los candados del tablero se llevan 310, así que alcanza para 2–3 primeros niveles; el resto se
+// desbloquea a lo largo de varios mundos (las rocas dan más monedas a más profundidad y mundo).
 export const UPGRADES: UpgDef[] = [
-	{ id: "power", name: "Potencia", max: 5, prices: [40, 70, 120, 200, 320], color: 0xff8a3d },
-	{ id: "tank", name: "Tanque", max: 5, prices: [40, 70, 120, 200, 320], color: 0x4fd1ff },
-	{ id: "heat", name: "Calor", max: 5, prices: [50, 90, 150, 240, 380], color: 0x7cf0c8 },
-	{ id: "luck", name: "Suerte", max: 5, prices: [60, 100, 170, 270, 420], color: 0xb98cff },
+	{ id: "power", name: "Potencia", max: 5, prices: [100, 180, 320, 580, 1050], color: 0xff8a3d },
+	{ id: "tank", name: "Tanque", max: 5, prices: [100, 180, 320, 580, 1050], color: 0x4fd1ff },
+	{ id: "heat", name: "Calor", max: 5, prices: [120, 220, 400, 720, 1300], color: 0x7cf0c8 },
+	{ id: "luck", name: "Suerte", max: 5, prices: [150, 270, 480, 870, 1560], color: 0xb98cff },
 ];
 
 export interface Cosmetic { id: string; name: string; price: number; swatch: number; }
@@ -29,17 +32,17 @@ export interface Cosmetic { id: string; name: string; price: number; swatch: num
 /** Brocas: recolorean la capa "broca" según su luminosidad (rampa de 5 tonos, oscuro → claro). */
 export const BITS: (Cosmetic & { ramp: number[] | null })[] = [
 	{ id: "acero", name: "Acero", price: 0, swatch: 0x9aa3ad, ramp: null },
-	{ id: "oro", name: "Oro", price: 150, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8] },
-	{ id: "cristal", name: "Cristal", price: 300, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff] },
-	{ id: "magma", name: "Magma", price: 500, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a] },
+	{ id: "oro", name: "Oro", price: 400, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8] },
+	{ id: "cristal", name: "Cristal", price: 900, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff] },
+	{ id: "magma", name: "Magma", price: 1800, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a] },
 ];
 
 /** Pinturas: giran el tono de los píxeles amarillos/naranjas de la carrocería (hue en grados). */
 export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
 	{ id: "amarillo", name: "Amarillo", price: 0, swatch: 0xf2ce34, hue: null },
-	{ id: "rojo", name: "Rojo", price: 120, swatch: 0xe0443a, hue: -42 },
-	{ id: "azul", name: "Azul", price: 200, swatch: 0x3f7be0, hue: 175 },
-	{ id: "verde", name: "Verde", price: 200, swatch: 0x4fc45a, hue: 72 },
+	{ id: "rojo", name: "Rojo", price: 300, swatch: 0xe0443a, hue: -42 },
+	{ id: "azul", name: "Azul", price: 500, swatch: 0x3f7be0, hue: 175 },
+	{ id: "verde", name: "Verde", price: 500, swatch: 0x4fc45a, hue: 72 },
 ];
 
 export interface SaveData {
