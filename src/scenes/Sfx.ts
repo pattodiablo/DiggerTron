@@ -25,7 +25,8 @@ export type SfxName =
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
 const MUSIC_KEY = "diggertron_music_off";
-const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3");
+// ?v=N: súbelo al cambiar la canción para que el navegador no use la vieja de la caché
+const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v=2";
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
