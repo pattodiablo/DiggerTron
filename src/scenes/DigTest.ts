@@ -546,6 +546,7 @@ export default class DigTest extends Phaser.Scene {
 	private mysteryFx?: Phaser.GameObjects.Particles.ParticleEmitter;
 	private worldText!: Phaser.GameObjects.Text;
 	private miniFinalLabel!: Phaser.GameObjects.Text;
+	private miniSkull!: Phaser.GameObjects.Image;   // calavera del guardián en el minimapa
 
 	// partida guardada (Progress.ts)
 	private resumeFrom = -1;           // al retomar: filas por encima ya se excavaron (no se crean rocas/gemas ahí)
@@ -2718,15 +2719,17 @@ export default class DigTest extends Phaser.Scene {
 	/** Entrada de jefe: cartel grande, sacudida y la pista de cómo vencerlo. */
 	private bossBanner(final = false) {
 		sfx.play(final ? "finalAlert" : "bossAlert");
-		const t1 = this.add.text(W / 2, 430, final ? "☠" : "⚠", {
+		// el guardián usa una calavera dibujada (no depende de la fuente del dispositivo)
+		const k = final ? 7 : 1;
+		const t1 = (final ? this.add.image(W / 2, 430, "skullIcon") : this.add.text(W / 2, 430, "⚠", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "110px", color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
-		}).setOrigin(0.5).setDepth(66).setScale(3).setAlpha(0);
+		})).setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
 		const t2 = this.add.text(W / 2, 510, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(66).setAlpha(0);
-		this.tweens.add({ targets: t1, scale: 1, alpha: 1, duration: 260, ease: "Back.easeOut",
+		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
 			onComplete: () => this.cameras.main.shake(300, 0.008) });
-		this.tweens.add({ targets: t1, scale: 1.06, duration: 220, yoyo: true, repeat: 3, delay: 300 });
+		this.tweens.add({ targets: t1, scale: 1.06 * k, duration: 220, yoyo: true, repeat: 3, delay: 300 });
 		this.tweens.add({ targets: t2, alpha: 1, duration: 250, delay: 350 });
 		this.tweens.add({ targets: [t1, t2], alpha: 0, y: "-=30", delay: 2200, duration: 400,
 			onComplete: () => { t1.destroy(); t2.destroy(); } });
@@ -3442,6 +3445,7 @@ export default class DigTest extends Phaser.Scene {
 		this.miniFinalLabel = this.add.text(0, 0, "", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "12px", color: "#ff8a7a", align: "center", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(32.6).setVisible(false);
+		this.miniSkull = this.add.image(0, 0, "skullIcon").setDepth(32.7).setVisible(false);
 		for (let i = 0; i < 2; i++) this.miniLabels.push(this.add.text(0, 0, "", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "13px", color: "#ffffff", align: "center", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(32).setVisible(false));
@@ -3515,6 +3519,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// jefe final: calavera grande y, debajo, el abismo hacia el mundo siguiente
 		this.miniFinalLabel.setVisible(false);
+		this.miniSkull.setVisible(false);
 		if (this.finalRow >= 0) {
 			const cx = ix + iw / 2;
 			const fy = toY(this.finalRow + 4);
@@ -3528,15 +3533,15 @@ export default class DigTest extends Phaser.Scene {
 			if (fy >= iy + 4 && fy <= iy + ih - 4) {
 				rg.fillStyle(0xff3b2f, 0.3 + 0.3 * pulse); rg.fillCircle(cx, fy, 22 + 4 * pulse);
 				rg.fillStyle(0x1a0f0d, 1); rg.fillCircle(cx, fy, 18);
-				rg.fillStyle(0xff4a3a, 1); rg.fillCircle(cx, fy, 15);
-				rg.fillStyle(0x1a0f0d, 1); rg.fillRect(cx - 8, fy - 4, 5, 5); rg.fillRect(cx + 3, fy - 4, 5, 5); rg.fillRect(cx - 6, fy + 6, 12, 3);
+				this.miniSkull.setPosition(cx, fy).setScale(1.7).setAlpha(1).setVisible(true);
 				this.miniFinalLabel.setText(`GUARDIÁN\nMUNDO ${this.world + 1} ↓`).setPosition(cx, Math.min(fy + 24, iy + ih - 30)).setVisible(true);
 			} else if (fy > iy + ih - 4) {
 				// todavía fuera de vista: flecha roja latiendo en el borde inferior
 				const by = iy + ih - 4;
-				rg.fillStyle(0xff3b2f, 0.6 + 0.4 * pulse); rg.fillTriangle(cx - 12, by - 14, cx + 12, by - 14, cx, by);
-				this.miniFinalLabel.setText(`GUARDIÁN\n${this.finalRow}m`).setPosition(cx, by - 46).setVisible(true);
-				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 84) l.setVisible(false); });   // que no se encimen
+				rg.fillStyle(0xff3b2f, 0.6 + 0.4 * pulse); rg.fillTriangle(cx - 8, by - 8, cx + 8, by - 8, cx, by);
+				this.miniSkull.setPosition(cx, by - 22).setScale(1.3).setAlpha(0.75 + 0.25 * pulse).setVisible(true);
+				this.miniFinalLabel.setText(`GUARDIÁN\n${this.finalRow}m`).setPosition(cx, by - 80).setVisible(true);
+				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 108) l.setVisible(false); });   // que no se encimen
 			}
 		}
 		// el taladro: flecha blanca
@@ -3785,10 +3790,50 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/**
+	 * Calavera de alerta del guardián, en pixel art (15×15, se escala con NEAREST).
+	 * Antes era el carácter "☠" del sistema, que según el dispositivo se veía al revés o distinto.
+	 */
+	private buildSkullTexture() {
+		const rows = [
+			"....#######....",
+			"..###########..",
+			".#############.",
+			".#############.",
+			"###############",
+			"###ooo###ooo###",
+			"##oooo###oooo##",
+			"##oooo###oooo##",
+			"###oo##o##oo###",
+			".######o######.",
+			"..####ooo####..",
+			"...#########...",
+			"...#o#o#o#o#...",
+			"...#########...",
+			"....#######....",
+		];
+		const S = 15, P = 1;
+		this.canvasTex("skullIcon", S + 2, S + 2, ctx => {
+			const on = (x: number, y: number) => rows[y]?.[x] === "#" || rows[y]?.[x] === "o";   // "o" = hueco oscuro (ojos, nariz, dientes)
+			// contorno oscuro
+			ctx.fillStyle = "#1a0000";
+			for (let y = -1; y <= S; y++) for (let x = -1; x <= S; x++) {
+				if (on(x, y)) continue;
+				if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ctx.fillRect((x + 1) * P, (y + 1) * P, P, P);
+			}
+			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+				if (!on(x, y)) continue;
+				ctx.fillStyle = rows[y][x] === "o" ? "#1a0000" : y < 3 && x > 3 && x < 8 ? "#ff8a80" : "#ff3b30";   // brillo arriba a la izquierda
+				ctx.fillRect((x + 1) * P, (y + 1) * P, P, P);
+			}
+		});
+	}
+
+	/**
 	 * Placeholder del jefe final: golem de roca en pixel art (115×92, se ve a FINAL_BOSS_W px de ancho).
 	 * Si Preload ya cargó arte con la clave FINAL_BOSS_TEX, no se dibuja nada y se usa ese arte.
 	 */
 	private buildFinalBossTexture() {
+		this.buildSkullTexture();
 		if (this.textures.exists(FINAL_BOSS_TEX)) return;
 		const BW = 115, BH = 92;
 		const pal = ["#2b2c33", "#4f515c", "#737684", "#9a9daa", "#c4c6d0", "#e1e3ea"];
