@@ -1,5 +1,6 @@
 import { sfx } from "./Sfx";
 import { save, upg, vehicleKey } from "./Upgrades";
+import { tut } from "./Tutorial";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
 //
 // · Terreno: tilemaps reciclados por chunks; el taladro queda fijo y el mundo sube.
@@ -174,6 +175,8 @@ const TAP_HEAT = 0.13;              // calor por toque a un jefe en fase roja: s
 const TAP_HINT_IDLE = 1400;         // ms en contacto con una roca sin tocarla → aparece la mano que enseña a tocar
 const TAP_HINT_IDLE_LEARNED = 4500; // …cuando ya tocó TAP_LEARNED veces, solo con jefes y tras más espera
 const TAP_LEARNED = 10;
+const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
+const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
 const WEAK_GAP_MS: [number, number] = [1800, 3200];   // entre grietas
@@ -437,6 +440,12 @@ export default class DigTest extends Phaser.Scene {
 	private tapHintAt = 0;
 	private tapsDone = 0;              // no se reinicia entre mundos: cuando ya aprendió, la mano sale menos
 	private weakTipShown = false;
+	// tutorial (manito): ver Tutorial.ts
+	private tutStart = 0;             // this.time.now al crear la escena
+	private tutHintAt = 0;            // cuándo termina la última manito
+	private lastInputAt = 0;          // último toque del jugador
+	private tutShown = new Set<string>();   // pasos que ya mostraron su manito en esta partida
+	private tutObjs: Phaser.GameObjects.GameObject[] = [];
 	private modG!: Phaser.GameObjects.Graphics;           // broca diamante activa
 
 	// rocas y monedas
@@ -527,6 +536,9 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		if (tut.done("crush")) this.crushTaught = true;
+		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
 		this.unlockRow = GEM_TYPES.map(() => -1000);
 		if (carry) {
@@ -630,6 +642,8 @@ export default class DigTest extends Phaser.Scene {
 		sfx.attach(this);
 		this.buildMuteButton();
 		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
+		// cualquier toque esconde la manito y reinicia la espera
+		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); });
 		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
 		this.input.keyboard!.on("keydown-UP", () => this.setThrottle(this.throttle + 0.1));
 		this.input.keyboard!.on("keydown-DOWN", () => this.setThrottle(this.throttle - 0.1));
@@ -796,6 +810,7 @@ export default class DigTest extends Phaser.Scene {
 			this.bossFx.update(r, time);
 		});
 		this.updateTapHelp(time);
+		this.updateTutorial();
 		this.rocks = this.rocks.filter(r => {
 			if (r.row * T - cam > -200) return true;
 			r.img.destroy(); r.crack.destroy(); r.bar.destroy(); r.dpsText.destroy();
@@ -915,7 +930,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: ghost, y: y1, alpha: { from: 0.55, to: 0 }, duration: 900, ease: "Cubic.easeOut",
 			repeat: -1, repeatDelay: 350 });
 		const ly = this.leverY(0) - 6;
-		const label = this.add.text(cx, ly, "▲▲", {
+		const label = this.add.text(cx, ly, tut.done("power") ? "▲▲" : "", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: "#ffd23f", align: "center",
 			stroke: "#000000", strokeThickness: 6, lineSpacing: -4
 		}).setOrigin(0.5, 1).setDepth(40);
@@ -954,7 +969,7 @@ export default class DigTest extends Phaser.Scene {
 		this.handleText.setY(y + 22);
 		this.handleIcon.setY(y - 30).setAlpha(t === 0 ? 0.6 : 1);
 		this.handleShadow.setY(y + 8);
-		if (t > 0) this.stopLeverHint();
+		if (t > 0) { this.stopLeverHint(); tut.mark("power"); }
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
 		this.handleText.setText(t === 0 ? "off" : `power\n${Math.round(t * 100)}%`)
 			.setFontSize(t === 0 ? 32 : 28).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
@@ -1396,6 +1411,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tokens[a] = null;
 			const discovering = !this.unlocked[next];
 			this.mergedNow = true;
+			tut.mark("merge");
 			sfx.play("merge", tierOf(next));
 			this.mergeFx(b, next);
 			this.mergeBoost(next, b);
@@ -1592,7 +1608,7 @@ export default class DigTest extends Phaser.Scene {
 				bug.ready = true;
 				sfx.play("bugLand");
 				this.tweens.add({ targets: b.img, scaleX: 1.2, scaleY: 0.85, duration: 90, yoyo: true });
-				if (!this.bugTipShown) { this.bugTipShown = true; this.tapHint(r.cx, r.cy, 0xffb3a7); }
+				if (!this.bugTipShown) { this.bugTipShown = true; if (tut.done("bug")) this.tapHint(r.cx, r.cy, 0xffb3a7); else this.tutTap("bug", r.cx, r.cy); }
 			}
 		});
 		this.updateSlots();
@@ -1700,6 +1716,7 @@ export default class DigTest extends Phaser.Scene {
 	private squashBug(i: number) {
 		const bug = this.boardBugs[i];
 		if (!bug || !bug.ready) return;
+		tut.mark("bug");
 		bug.hp--;
 		const x = bug.img.x, y = bug.img.y;
 		this.burstFx.setParticleTint(0xc77b30);
@@ -1874,6 +1891,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!tok) { img.destroy(); this.updateSlots(); return; }
 		this.tokens[from] = null;
 		this.crushTaught = true; this.stuckMs = 0;
+		tut.mark("crush");
 		this.updateSlots();
 		const r = this.crushRect();
 		const color = GEM_TYPES[tok.color].color;
@@ -1990,7 +2008,7 @@ export default class DigTest extends Phaser.Scene {
 				this.starFx.setParticleTint(info.color);
 				this.starFx.explode(10, r.cx, r.cy);
 				sfx.play("modSpawn");
-				if (!this.modTipShown) this.tapHint(r.cx, r.cy, info.color);
+				if (!this.modTipShown) { if (tut.done("mod")) this.tapHint(r.cx, r.cy, info.color); else this.tutTap("mod", r.cx, r.cy); }
 				this.modTipShown = true;
 			}
 		});
@@ -2044,6 +2062,7 @@ export default class DigTest extends Phaser.Scene {
 	private useMod(k: number) {
 		const m = this.boardMods[k];
 		if (!m || !m.ready || m.active) return;
+		tut.mark("mod");
 		const s = this.modRect(k);
 		const info = MOD_INFO[m.kind];
 		const nope = () => {
@@ -2400,6 +2419,7 @@ export default class DigTest extends Phaser.Scene {
 		// mano de "toca aquí"
 		if (!touching) return;
 		const learned = this.tapsDone >= TAP_LEARNED;
+		if (learned) tut.mark("rock");
 		if (learned && !touching.red) return;
 		if (time - Math.max(this.lastTapAt, this.contactSince, this.tapHintAt) < (learned ? TAP_HINT_IDLE_LEARNED : TAP_HINT_IDLE)) return;
 		if (this.overheatMs > 0 && !this.weak) return;
@@ -3462,6 +3482,94 @@ export default class DigTest extends Phaser.Scene {
 		}).setOrigin(0.5).setDepth(85).setScale(0.3);
 		this.tweens.add({ targets: t, scale: 1, duration: 160, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 500, duration: 400, onComplete: () => t.destroy() });
+	}
+
+	// =====================================================================
+	// TUTORIAL: manito sin texto (Tutorial.ts guarda lo aprendido)
+	// =====================================================================
+
+	/** Cada frame: si toca un paso del tutorial y el jugador no hace nada, la manita lo enseña. */
+	private updateTutorial() {
+		const now = this.time.now;
+		if (this.drag || this.exiting || this.catalog.visible || now < this.tutHintAt) return;
+		const idle = now - Math.max(this.lastInputAt, this.tutHintAt, this.tutStart);
+		const wait = (step: string) => idle >= (this.tutShown.has(step) ? TUT_IDLE : TUT_FIRST);
+
+		// 1. power: subir la palanca
+		if (!tut.done("power")) {
+			if (!wait("power")) return;
+			const cx = LEVER_X + LEVER_W / 2;
+			this.tutShown.add("power");
+			this.dragHand(cx, this.leverY(0) + HANDLE_H / 2, cx, this.leverY(0.85) + HANDLE_H / 2);
+			return;
+		}
+		// 2. fusionar: arrastrar una gema sobre otra igual
+		if (!tut.done("merge")) {
+			const pair = this.tutMergePair();
+			if (!pair || !wait("merge")) return;
+			this.tutShown.add("merge");
+			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
+			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]!.color);
+			return;
+		}
+		// avisos de una sola vez: bicho en el tablero, modificador listo, tablero atascado (la trituradora ya se enseña sola)
+		if (!tut.done("bug")) {
+			const i = this.boardBugs.findIndex(b => b && b.ready);
+			if (i >= 0 && wait("bug")) { const r = this.slotRect(i); this.tutTap("bug", r.cx, r.cy); return; }
+		}
+		if (!tut.done("mod")) {
+			const k = this.boardMods.findIndex(m => m && m.ready && !m.active);
+			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); }
+		}
+	}
+
+	/** Dos casilleros con gemas iguales que se pueden fusionar (o null). */
+	private tutMergePair(): [number, number] | null {
+		for (let i = 0; i < SLOTS; i++) {
+			const a = this.tokens[i];
+			if (!a || !this.slotOpen[i] || !this.canDrag(i) || a.color + 1 >= GEM_TYPES.length) continue;
+			for (let j = i + 1; j < SLOTS; j++) {
+				const b = this.tokens[j];
+				if (b && b.color === a.color && this.slotOpen[j] && this.canDrag(j) && !this.slotBlocked(j)) return [i, j];
+			}
+		}
+		return null;
+	}
+
+	/** Manito que toca (paso de tutorial `step`). */
+	private tutTap(step: string, x: number, y: number) {
+		this.tutShown.add(step);
+		this.tutHintAt = this.time.now + 1900;
+		this.tapHand(x, y);
+	}
+
+	/** Manito que aprieta en (x0,y0), arrastra hasta (x1,y1) y suelta; con `gem`, lleva una gema fantasma. */
+	private dragHand(x0: number, y0: number, x1: number, y1: number, gem?: number) {
+		this.clearTutHand();
+		const hand = this.add.image(x0, y0 + 26, "tapHand").setOrigin(0.4, 0).setDepth(86).setAlpha(0).setScale(1.25);
+		const ring = this.add.circle(x0, y0, 30).setStrokeStyle(5, 0xfff2a8, 1).setDepth(84).setAlpha(0);
+		const ghost = gem !== undefined ? this.add.image(x0, y0, gemKey(gem)).setScale(1.25).setDepth(85).setAlpha(0) : null;
+		const objs: Phaser.GameObjects.GameObject[] = ghost ? [hand, ring, ghost] : [hand, ring];
+		this.tutObjs = objs;
+		const move = { duration: 750, delay: 520, ease: "Sine.easeInOut" };
+		this.tweens.add({ targets: hand, alpha: 1, y: y0 + 4, duration: 260, ease: "Cubic.easeOut" });
+		this.tweens.add({ targets: hand, scale: 1.08, duration: 120, delay: 300 });                     // aprieta
+		this.tweens.add({ targets: ring, alpha: { from: 0, to: 1 }, scale: { from: 1.6, to: 0.9 }, duration: 220, delay: 300 });
+		if (ghost) this.tweens.add({ targets: ghost, alpha: 0.85, scale: 1.45, duration: 160, delay: 320 });
+		this.tweens.add({ targets: hand, x: x1, y: y1 + 4, ...move });
+		this.tweens.add({ targets: ring, x: x1, y: y1, ...move });
+		if (ghost) this.tweens.add({ targets: ghost, x: x1, y: y1, ...move });
+		this.tweens.add({ targets: hand, scale: 1.25, duration: 120, delay: 1300 });                       // suelta
+		this.tweens.add({ targets: ring, scale: 1.8, alpha: 0, duration: 260, delay: 1300 });
+		if (ghost) this.tweens.add({ targets: ghost, alpha: 0, scale: 1.7, duration: 220, delay: 1300 });
+		this.tweens.add({ targets: hand, alpha: 0, duration: 220, delay: 1480, onComplete: () => this.clearTutHand(objs) });
+		this.tutHintAt = this.time.now + 1700;
+	}
+
+	private clearTutHand(only?: Phaser.GameObjects.GameObject[]) {
+		if (only && only !== this.tutObjs) { only.forEach(o => { this.tweens.killTweensOf(o); o.destroy(); }); return; }
+		this.tutObjs.forEach(o => { this.tweens.killTweensOf(o); o.destroy(); });
+		this.tutObjs = [];
 	}
 
 	/** Pista de "toca aquí": anillo que se cierra sobre el objetivo, tres veces. */
