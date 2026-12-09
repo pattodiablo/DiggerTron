@@ -694,6 +694,7 @@ export default class DigTest extends Phaser.Scene {
 		sfx.attach(this);
 		this.buildMuteButton();
 		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
+		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
 		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); });
 		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
@@ -3319,6 +3320,40 @@ export default class DigTest extends Phaser.Scene {
 			.setInteractive({ useHandCursor: true });
 		this.muteBtn.on("pointerdown", () => this.toggleMute());
 		this.drawMuteIcon();
+		// música: botón propio al lado (también tecla B)
+		const mbg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		this.musicIcon = this.add.graphics();
+		this.musicBtn = this.add.container(48 + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
+			.setInteractive({ useHandCursor: true });
+		this.musicBtn.on("pointerdown", () => this.toggleMusic());
+		this.drawMusicIcon();
+	}
+
+	private musicBtn!: Phaser.GameObjects.Container;
+	private musicIcon!: Phaser.GameObjects.Graphics;
+
+	private toggleMusic() {
+		sfx.toggleMusic();
+		sfx.play("click");
+		this.drawMusicIcon();
+		this.tweens.add({ targets: this.musicBtn, scale: 1.15, duration: 70, yoyo: true });
+	}
+
+	/** Nota musical; tachada en rojo si la música está apagada. */
+	private drawMusicIcon() {
+		const g = this.musicIcon;
+		g.clear();
+		g.fillStyle(0xffffff, sfx.musicOff ? 0.55 : 1);
+		g.fillEllipse(-7, 9, 13, 10);
+		g.fillEllipse(9, 5, 13, 10);
+		g.fillRect(-2, -14, 3, 23);
+		g.fillRect(14, -18, 3, 23);
+		g.fillTriangle(-2, -14, 17, -18, 17, -11);
+		g.fillTriangle(-2, -14, 17, -11, -2, -7);
+		if (sfx.musicOff) {
+			g.lineStyle(4, 0xff6b5e, 1);
+			g.lineBetween(-16, -16, 18, 18);
+		}
 	}
 
 	private toggleMute() {
