@@ -220,6 +220,8 @@ const FINAL_CLEAR = 14;             // m sin rocas normales antes del jefe final
 // tras el guardián: túnel misterioso (sin gemas, bichos ni rocas) antes de caer al mundo siguiente
 const MYSTERY_M = 45;               // m de túnel misterioso
 const MYSTERY_MS = 7500;            // ms que tarda en recorrerlo (sale rápido, crucero y frena al final)
+const FINAL_COINS_SHOWN = 60;       // piezas como mucho al morir el guardián (si son más monedas, salen montones)
+const FINAL_COINS_TO_CAM = 0.3;      // fracción que salta "hacia la cámara"
 const FINAL_HP_MUL = 3;             // × vida de un jefe rojo en ese metro
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
 const WORLD_PRICE_GROWTH = 2;       // × precio de los candados por cada mundo
@@ -3267,7 +3269,9 @@ export default class DigTest extends Phaser.Scene {
 		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.cameras.main.shake(600, 0.014); }
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
-		const pieces = coinPieces(n);     // en niveles avanzados llegan por montones, no de una en una
+		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
+		const pieces = r.final ? [] : coinPieces(n);
+		if (r.final) this.finalCoinBurst(cx, cy, n);
 		pieces.forEach((v, k) => {
 			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2);
 			const ang = Phaser.Math.FloatBetween(-Math.PI, 0), dist = Phaser.Math.Between(50, 130);
@@ -3288,6 +3292,58 @@ export default class DigTest extends Phaser.Scene {
 		if (r.final) {
 			this.coins += n;     // ya cuentan: la escena se reinicia antes de que lleguen todas las monedas
 			this.worldExit(bottomPx);
+		}
+	}
+
+	/**
+	 * Lluvia de monedas del guardián final: salen disparadas en todas direcciones, rebotan contra el piso
+	 * y las paredes girando como monedas de verdad, y algunas "vienen hacia la cámara" (crecen mucho y
+	 * pasan por encima del HUD) antes de alejarse. Después vuelan al contador como las demás.
+	 * Solo es efecto: las monedas ya se sumaron en breakRock.
+	 */
+	private finalCoinBurst(cx: number, cy: number, n: number) {
+		const rnd = Phaser.Math.FloatBetween;
+		// mismos montones que coinPieces, pero con hasta FINAL_COINS_SHOWN piezas
+		const unit = PILE_STEPS.find(s => n / s <= FINAL_COINS_SHOWN) ?? Math.ceil(n / FINAL_COINS_SHOWN);
+		const pieces: number[] = [];
+		for (let left = n; left > 0; left -= unit) pieces.push(Math.min(unit, left));
+		const floor = UI_Y - 24, left = 24, right = W - 24;
+		for (let k = 0; k < pieces.length; k++) {
+			const v = pieces[k], stack = v > 1;
+			const coin = this.add.image(cx + rnd(-70, 70), cy + rnd(-50, 30), pileKey(v)).setDepth(46).setScale(1.2);
+			const toCam = Math.random() < FINAL_COINS_TO_CAM;
+			const peak = toCam ? rnd(2.5, 5.5) : rnd(-0.25, 0.6);    // cuánto crece (se acerca) en el punto más cercano
+			let vx = rnd(-560, 560), vy = rnd(-1250, -300);
+			let phase = rnd(0, Math.PI * 2);
+			const spin = rnd(9, 24) * (Math.random() < 0.5 ? -1 : 1);
+			const tilt = rnd(-25, 25);
+			const life = rnd(850, 1500) + (toCam ? 250 : 0);
+			this.tweens.addCounter({
+				from: 0, to: 1, duration: life, delay: k * 6,
+				onUpdate: tw => {
+					const dt = Math.min(0.05, this.game.loop.delta / 1000), t = tw.getValue() ?? 0;
+					const z = Math.max(0.6, 1 + peak * Math.sin(Math.PI * t));
+					vy += 2300 * dt;
+					coin.x += vx * dt * (0.5 + 0.5 * z);   // de cerca se mueven más rápido en pantalla (paralaje)
+					coin.y += vy * dt * (0.5 + 0.5 * z);
+					if (coin.y > floor && vy > 0) { coin.y = floor; vy *= -0.55; vx *= 0.75; }
+					if (coin.x < left && vx < 0) { coin.x = left; vx *= -0.7; }
+					if (coin.x > right && vx > 0) { coin.x = right; vx *= -0.7; }
+					phase += spin * dt;
+					const sc = 1.2 * z;
+					if (stack) coin.setScale(sc).setAngle(tilt * Math.sin(phase * 0.3));   // un montón no se voltea: se bambolea
+					else coin.setScale(sc * Math.max(0.12, Math.abs(Math.cos(phase))), sc).setAngle(tilt * Math.sin(phase * 0.5));
+					coin.setDepth(z > 1.8 ? 90 : 46).setAlpha(z > 3 ? 0.9 : 1);
+				},
+				onComplete: () => {
+					coin.setDepth(46).setAlpha(1).setAngle(0);
+					this.tweens.add({
+						targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scaleX: 0.6, scaleY: 0.6,
+						duration: 420, delay: (k % 12) * 30, ease: "Cubic.easeIn",
+						onComplete: () => { coin.destroy(); this.bumpCoins(v); }
+					});
+				}
+			});
 		}
 	}
 
