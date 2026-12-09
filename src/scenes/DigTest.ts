@@ -59,6 +59,7 @@ import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
+import { ERA_WORLDS, eraOf } from "./Eras";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -215,14 +216,48 @@ const FINAL_HP_MUL = 3;             // × vida de un jefe rojo en ese metro
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
 const WORLD_PRICE_GROWTH = 2;       // × precio de los candados por cada mundo
 const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
-interface WorldTheme { name: string; sky: number; bands: [number, number, number][]; }   // [base, dark, light] por capa
+interface WorldTheme {
+	name: string; sky: number;
+	bands: [number, number, number][];   // [base, dark, light] por capa
+	names?: string[];                    // nombres de las capas (minimapa); si falta, los de siempre
+	top?: [number, number, number];      // superficie: [borde de arriba, medio, borde de abajo] (por defecto, pasto)
+	sprinkles?: boolean;                 // chispitas de colores en la superficie (pastel)
+}
 const WORLDS: WorldTheme[] = [
 	{ name: "Tierra Firme", sky: 0x8fd3ff, bands: [[0x6b4a2b, 0x4a321c, 0x8a6440], [0xa5542a, 0x7c3b1c, 0xc46e3a], [0x3a343c, 0x262229, 0x544c58], [0x1f2438, 0x141828, 0x2f3858]] },
 	{ name: "Valle de Ceniza", sky: 0xffb38a, bands: [[0x5a4a46, 0x3d312e, 0x7a6660], [0x8a3a2a, 0x5e2519, 0xb0503a], [0x2e2a2a, 0x1c1919, 0x4a4242], [0x3a1414, 0x260b0b, 0x5a2020]] },
 	{ name: "Cuevas de Cristal", sky: 0xb8f0e6, bands: [[0x3f6a6a, 0x2a4a4a, 0x5a8c8c], [0x4a5aa0, 0x323e72, 0x6a7ac4], [0x3a2e5a, 0x261e3e, 0x54447e], [0x141f2e, 0x0b131e, 0x24364e]] },
 	{ name: "Reino Musgoso", sky: 0xc9e88a, bands: [[0x3e5a2a, 0x2a3e1c, 0x5a7c3e], [0x5a6a2a, 0x3e4a1c, 0x7a8c3e], [0x2e3a2e, 0x1c261c, 0x445444], [0x10241c, 0x081810, 0x1e3a2e]] },
 ];
-const worldTheme = (w: number) => WORLDS[(w - 1) % WORLDS.length];
+// Eras dulces (ver Eras.ts): sus 4 mundos tienen paletas propias
+const MALLOW_WORLDS: WorldTheme[] = [
+	{ name: "Nubes de Malvavisco", sky: 0xffd6ec, top: [0xffffff, 0xffd6e8, 0xe8a0c0], names: ["Malvavisco", "Nube", "Frambuesa", "Regaliz"],
+		bands: [[0xf4c6d8, 0xd99ab4, 0xffe6f0], [0xe8d8f4, 0xbfa6d8, 0xf6eeff], [0xb07aa8, 0x845280, 0xcc98c4], [0x5a3460, 0x3e2244, 0x784a80]] },
+	{ name: "Bosque de Algodón", sky: 0xd8f0ff, top: [0xffffff, 0xe4f6ff, 0x9fcfe6], names: ["Algodón", "Malvavisco", "Mora", "Regaliz"],
+		bands: [[0xbfe4f4, 0x8fc0d8, 0xe4f6ff], [0xf6c8dc, 0xd49ab6, 0xffe4ee], [0x8a9ad8, 0x6070b0, 0xa8b6ee], [0x3a3a72, 0x26264e, 0x52528c]] },
+	{ name: "Valle Chicle", sky: 0xffe9b8, top: [0xffffff, 0xffd0e4, 0xf08cb4], names: ["Chicle", "Caramelo", "Frutos rojos", "Regaliz"],
+		bands: [[0xff9ec4, 0xd8709a, 0xffc4dc], [0xf6d68a, 0xd4b060, 0xfff0b4], [0xc06a9a, 0x904a72, 0xe08cbc], [0x4a2a52, 0x301a38, 0x683c70]] },
+	{ name: "Lago de Gomitas", sky: 0xe6d8ff, top: [0xffffff, 0xf0dcff, 0xc49ad8], names: ["Nube", "Gomita", "Uva", "Regaliz"],
+		bands: [[0xe8c4f0, 0xc098cc, 0xf8e4ff], [0xffb0c8, 0xd88098, 0xffd0de], [0x9a6ab8, 0x704a8c, 0xb88cd4], [0x2e2450, 0x1e1836, 0x46386e]] },
+];
+const CAKE_WORLDS: WorldTheme[] = [
+	{ name: "Pastel de Chocolate", sky: 0xffe4c4, top: [0xffffff, 0xfff4e4, 0xd8bc98], sprinkles: true, names: ["Crema", "Bizcocho", "Chocolate", "Cacao"],
+		bands: [[0xf4e2c4, 0xd4bc94, 0xfff4e0], [0xd89a5a, 0xb07838, 0xf0b878], [0x6a3a1e, 0x4a2612, 0x8a5230], [0x3a1e10, 0x26120a, 0x56301c]] },
+	{ name: "Torta de Frutilla", sky: 0xffd0dc, top: [0xffffff, 0xffe8ee, 0xe8a8b8], sprinkles: true, names: ["Merengue", "Frutilla", "Bizcocho", "Mermelada"],
+		bands: [[0xfff0f4, 0xf0c8d4, 0xffffff], [0xf0a0b4, 0xc87088, 0xffc0d0], [0xe8c890, 0xc0a068, 0xfce0b0], [0xa02a40, 0x741c2c, 0xc04058]] },
+	{ name: "Selva Negra", sky: 0xd4c4b4, top: [0xffffff, 0xfaf4ea, 0xc8b8a0], sprinkles: true, names: ["Crema", "Chocolate", "Cereza", "Cacao"],
+		bands: [[0xfaf4ea, 0xe0d4c0, 0xffffff], [0x5a2e18, 0x3e1e0e, 0x784228], [0xb02030, 0x801420, 0xd03848], [0x2a140a, 0x1a0c06, 0x42241a]] },
+	{ name: "Torta Arcoíris", sky: 0xc8f0ff, top: [0xffffff, 0xfff8e4, 0xe0c890], sprinkles: true, names: ["Vainilla", "Rosa", "Celeste", "Lila"],
+		bands: [[0xfff4d0, 0xe8d4a0, 0xffffff], [0xffb0d0, 0xe080a8, 0xffd4e6], [0xa8e0f8, 0x78b8d8, 0xd0f0ff], [0xb8a0f0, 0x8a70c8, 0xd8c8ff]] },
+];
+const ERA_THEMES: Record<number, WorldTheme[]> = { 5: MALLOW_WORLDS, 6: CAKE_WORLDS };
+const worldTheme = (w: number) => {
+	const list = ERA_THEMES[Math.min(eraOf(w), 6)] ?? WORLDS;   // después de Cake se queda en los mundos de pastel
+	return list[(w - 1) % list.length];
+};
+const GRASS_TOP: [number, number, number] = [0x7fd35a, 0x5aa83f, 0x3c7a2c];
+let surfaceTop = GRASS_TOP;          // colores de la superficie del mundo actual (applyWorldTheme)
+let surfaceSprinkles = false;
 /** Lo que pasa de un mundo al siguiente (scene.restart). */
 interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board: Token[]; core: Token | null; newEra?: boolean; }
 
@@ -230,7 +265,7 @@ interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board:
 // Al llegar al mundo 5, 9, 13… la colección y el tablero vuelven a empezar (solo Cuarzo), pero todas las
 // gemas vienen ENGARZADAS en un engarce que las protege: pegan más fuerte a las rocas (compensa la vida
 // que ganaron las rocas en los mundos anteriores), duran más y el calor las gasta menos.
-const ERA_WORLDS = 4;
+// Las eras (y cuántas hay) están en Eras.ts; SETTINGS sigue el mismo orden.
 interface GemSetting { name: string; metal: [number, number, number, number]; glow: number; }   // metal: [oscuro, medio, claro, brillo]
 const SETTINGS: GemSetting[] = [
 	{ name: "", metal: [0, 0, 0, 0], glow: 0 },   // era 0: gemas sueltas
@@ -238,9 +273,10 @@ const SETTINGS: GemSetting[] = [
 	{ name: "Oro", metal: [0x5a3a0a, 0xb07c18, 0xf2c94c, 0xfff3b0], glow: 0xffe066 },
 	{ name: "Obsidiana", metal: [0x1a1226, 0x40345c, 0x7a68a6, 0xe2d4ff], glow: 0xd08cff },
 	{ name: "Estelar", metal: [0x0b2236, 0x1f6f99, 0x6fd6ff, 0xffffff], glow: 0x9ff3ff },
+	{ name: "Marshmallow", metal: [0xc27aa0, 0xf6b8d4, 0xfff0f6, 0xffffff], glow: 0xffc4e1 },   // aro trenzado rosa y blanco, malvaviscos
+	{ name: "Cake", metal: [0x4a2410, 0x8a4e26, 0xf6e3c0, 0xffffff], glow: 0xff3a5a },        // chocolate, crema que chorrea, cereza y chispitas
 ];
-const eraOf = (world: number) => Math.floor((world - 1) / ERA_WORLDS);
-const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Estelar se repite, pero la fuerza sigue subiendo
+const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Cake se queda en Cake, pero la fuerza sigue subiendo
 let gemEra = 0;                     // era del mundo actual (la fija create)
 const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_WORLDS);   // × daño a rocas por era (≈ ×6,6: el mundo 5 se siente como el 1)
 const ERA_FUEL = 1.5;               // × duración de cada gema por era
@@ -320,6 +356,7 @@ const BANDS: Band[] = [
 	{ name: "Profundo", from: 220, base: 0x1f2438, dark: 0x141828, light: 0x2f3858, hardness: 1.8, gemChance: 0.55 },
 ];
 
+const BAND_NAMES = BANDS.map(b => b.name);
 const bandIndexForRow = (row: number) => {
 	let b = 0;
 	for (let i = 0; i < BANDS.length; i++) if (row >= BANDS[i].from) b = i;
@@ -2946,7 +2983,12 @@ export default class DigTest extends Phaser.Scene {
 	/** Colores de las capas según el mundo (se aplican antes de generar las texturas del terreno). */
 	private applyWorldTheme() {
 		const th = worldTheme(this.world);
-		BANDS.forEach((b, i) => { const c = th.bands[i] ?? th.bands[th.bands.length - 1]; b.base = c[0]; b.dark = c[1]; b.light = c[2]; });
+		BANDS.forEach((b, i) => {
+			const c = th.bands[i] ?? th.bands[th.bands.length - 1]; b.base = c[0]; b.dark = c[1]; b.light = c[2];
+			b.name = th.names?.[i] ?? BAND_NAMES[i];
+		});
+		surfaceTop = th.top ?? GRASS_TOP;
+		surfaceSprinkles = !!th.sprinkles;
 	}
 
 	private mergeBoost(type: number, slot = -1) {
@@ -4143,7 +4185,8 @@ export default class DigTest extends Phaser.Scene {
 	private paintSetting(out: CanvasRenderingContext2D, dist: number[][], cx: number, cy: number, S: number, P: number, kind: number) {
 		const st = SETTINGS[kind];
 		const [dk, md, lt, hi] = st.metal;
-		const LINE = 0x0a0e14;
+		const candy = kind >= 5;   // Marshmallow / Cake: sin garras de metal, contorno de color
+		const LINE = kind === 5 ? 0x6a2a4e : kind === 6 ? 0x24100a : 0x0a0e14;
 		const px = (x: number, y: number, c: number, a = 1) => {
 			if (x < 0 || y < 0 || x >= S || y >= S) return;
 			out.globalAlpha = a; out.fillStyle = css(c); out.fillRect(x * P, y * P, P, P); out.globalAlpha = 1;
@@ -4176,11 +4219,28 @@ export default class DigTest extends Phaser.Scene {
 		};
 
 		// 1) aro: 2 píxeles de metal + contorno
+		// Cake: la crema cubre la mitad de arriba del aro y chorrea en algunas columnas
+		const frosted = (x: number, y: number) => y <= cy - 3 + ((x * 7) % 5 === 0 ? 5 : (x * 3) % 4 === 1 ? 2 : 0);
 		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
 			const o = od[y][x], l = light(x, y);
-			if (o === 1) px(x, y, l > 0.2 ? md : dk);
-			else if (o === 2) px(x, y, l > 0.85 ? hi : metal(l));
-			else if (o === 3) px(x, y, LINE);
+			if (o === 3) { px(x, y, LINE); continue; }
+			if (o !== 1 && o !== 2) continue;
+			if (kind === 5) {
+				// Marshmallow: aro trenzado de malvavisco rosa y blanco
+				const white = ((x + y) >> 1) % 2 === 0;
+				px(x, y, white ? (l > -0.4 ? lt : md) : (l > 0.2 ? md : dk));
+				if (o === 2 && white && l > 0.6) px(x, y, hi);
+			} else if (kind === 6) {
+				// Cake: bizcocho de chocolate con crema por encima
+				if (frosted(x, y)) px(x, y, o === 2 && l > 0.5 ? hi : lt);
+				else px(x, y, l > 0.2 ? md : dk);
+			} else if (o === 1) px(x, y, l > 0.2 ? md : dk);
+			else px(x, y, l > 0.85 ? hi : metal(l));
+		}
+		// sombra bajo la crema (Cake): un píxel más oscuro donde termina cada chorreado
+		if (kind === 6) for (let y = 1; y < S; y++) for (let x = 0; x < S; x++) {
+			const o = od[y][x];
+			if ((o === 1 || o === 2) && !frosted(x, y) && frosted(x, y - 1) && (od[y - 1][x] === 1 || od[y - 1][x] === 2)) px(x, y, 0xc8a882);
 		}
 		// 2) adornos de cada engarce (por fuera del aro)
 		const spike = (deg: number, len: number, tip: number) => {
@@ -4204,6 +4264,38 @@ export default class DigTest extends Phaser.Scene {
 			// Obsidiana: esquirlas afiladas alrededor y runas que brillan en el aro
 			for (const d of [-90, -30, 30, 90, 150, 210]) spike(d, 2, st.glow);
 			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (od[y][x] === 2 && (x * 7 + y * 13) % 6 === 0) px(x, y, st.glow);
+		} else if (kind === 5) {
+			// Marshmallow: cuatro malvaviscos esponjosos en las diagonales
+			for (const d of [-135, -45, 45, 135]) {
+				const a = d * Math.PI / 180;
+				const p = ray(d, (x, y) => O(x, y) >= 3);
+				if (!p) continue;
+				const mx = p[0] + Math.round(Math.cos(a) * 1.5), my = p[1] + Math.round(Math.sin(a) * 1.5);
+				for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+					const r = dx * dx + dy * dy;
+					if (r > 5) continue;
+					const x = mx + dx, y = my + dy;
+					if (O(x, y) < 3) continue;
+					px(x, y, r >= 4 ? LINE : dx + dy >= 1 ? md : lt);
+				}
+				px(mx - 1, my - 1, hi);
+			}
+		} else if (kind === 6) {
+			// Cake: chispitas de colores en el chocolate y una cereza arriba
+			const SPRINKLE = [0xff5a8a, 0x5ad0ff, 0xffd84a, 0x7ce07c, 0xb08cff];
+			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++)
+				if (od[y][x] === 2 && !frosted(x, y) && (x * 5 + y * 3) % 5 === 0) px(x, y, SPRINKLE[(x + y * 2) % SPRINKLE.length]);
+			const top = ray(-90, (x, y) => O(x, y) >= 3);
+			if (top) {
+				const [chx, chy] = [top[0], top[1] - 1];
+				for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+					const r = dx * dx + dy * dy;
+					if (r > 5) continue;
+					px(chx + dx, chy + dy, r >= 4 ? LINE : dx + dy >= 1 ? 0xb0182e : st.glow);
+				}
+				px(chx - 1, chy - 1, 0xffffff);
+				px(chx + 1, chy - 3, 0x3c7a2c); px(chx + 2, chy - 4, 0x3c7a2c);   // rabito
+			}
 		} else if (kind === 4) {
 			// Estelar: destellos en las diagonales y polvo de estrellas en el aro
 			for (const d of [-135, -45, 45, 135]) {
@@ -4216,7 +4308,7 @@ export default class DigTest extends Phaser.Scene {
 			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (od[y][x] === 2 && (x * 5 + y * 11) % 7 === 0) px(x, y, hi);
 		}
 		// 3) garras que sujetan la piedra (montadas sobre el borde de la piedra)
-		const claws = kind === 1 || kind === 2 ? [-135, -45, 45, 135] : [-90, 0, 90, 180];
+		const claws = candy ? [] : kind === 1 || kind === 2 ? [-135, -45, 45, 135] : [-90, 0, 90, 180];
 		for (const d of claws) {
 			const e = ray(d, (x, y) => O(x, y) >= 1);
 			if (!e) continue;
@@ -4275,7 +4367,11 @@ export default class DigTest extends Phaser.Scene {
 			const rng = new Phaser.Math.RandomDataGenerator(["grass-top"]);
 			for (let x = 0; x < N; x++) {
 				const h = 2 + (rng.frac() < 0.4 ? 1 : 0);
-				for (let y = 0; y <= h; y++) dot(ctx, ox, x, y, y === 0 ? 0x7fd35a : y === h ? 0x3c7a2c : 0x5aa83f);
+				for (let y = 0; y <= h; y++) dot(ctx, ox, x, y, y === 0 ? surfaceTop[0] : y === h ? surfaceTop[2] : surfaceTop[1]);
+			}
+			if (surfaceSprinkles) {   // pastel: chispitas de colores sobre la crema
+				const SPRINKLE = [0xff5a8a, 0x5ad0ff, 0xffd84a, 0x7ce07c, 0xb08cff];
+				for (let k = 0; k < 3; k++) dot(ctx, ox, rng.between(0, N - 1), rng.between(1, 2), SPRINKLE[rng.between(0, SPRINKLE.length - 1)]);
 			}
 		});
 

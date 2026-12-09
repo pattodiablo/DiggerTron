@@ -1,4 +1,5 @@
 // Garage — TALLER entre partidas: se gastan monedas en mejoras del taladro y en piezas estéticas.
+// Se ve dentro del hangar de lanzamiento (el mismo de la superficie). Arriba, las eras como planetas.
 // Aparece al abrir el juego (después de Preload) y entre mundos (antes de empezar el siguiente).
 // Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
@@ -6,9 +7,15 @@ import Phaser from "phaser";
 import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey } from "./Upgrades";
 import { progress } from "./Progress";
+import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
 
 const W = 720, H = 1280;
 const GOLD = 0xf2c94c, PANEL = 0x222c3a, SLOT = 0x131a24, EDGE = 0xa9bccf;
+const RIG_S = 1.75, RIG_Y = 178;     // taladro de muestra: escala y arriba (80×202 → 140×354, la punta entra al agujero)
+const HOLE_Y = 526;                  // y en pantalla del piso del hangar (fila HOLE_ROW del arte base_fondo)
+const HOLE_ROW = 1400, BASE_ROWS = 1494;
+const PLANET_Y = 46, COIN_Y = 136;
+const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const fmt = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: "Arial", fontStyle: "bold", fontSize: `${size}px`, color, stroke, strokeThickness: Math.round(size / 6)
@@ -44,10 +51,11 @@ export default class Garage extends Phaser.Scene {
 		sfx.attach(this);
 
 		this.cameras.main.setBackgroundColor(0x15171c);
-		if (this.textures.exists("loaderTile")) this.add.tileSprite(0, 0, W, H, "loaderTile").setOrigin(0, 0).setAlpha(0.18);
-		const fade = this.add.graphics();
-		fade.fillGradientStyle(0x15171c, 0x15171c, 0x15171c, 0x15171c, 0.2, 0.2, 0.95, 0.95);
-		fade.fillRect(0, 520, W, H - 520);
+		if (this.textures.exists("loaderTile")) this.add.tileSprite(0, 0, W, H, "loaderTile").setOrigin(0, 0).setAlpha(0.18).setDepth(-3);
+		this.buildHangar();
+		const fade = this.add.graphics().setDepth(-1.4);
+		fade.fillGradientStyle(0x15171c, 0x15171c, 0x15171c, 0x15171c, 0, 0, 0.95, 0.95);
+		fade.fillRect(0, 528, W, H - 528);
 
 		if (!this.textures.exists("gpx")) {
 			const g = this.make.graphics({}, false); g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 6, 6); g.generateTexture("gpx", 6, 6); g.destroy();
@@ -56,6 +64,7 @@ export default class Garage extends Phaser.Scene {
 			speed: { min: 120, max: 320 }, lifespan: 520, scale: { start: 1.2, end: 0 }, gravityY: 500, emitting: false
 		}).setDepth(50);
 
+		this.buildEras();
 		this.buildCoins();
 		this.buildPreview();
 		this.buildUpgrades();
@@ -84,15 +93,15 @@ export default class Garage extends Phaser.Scene {
 		// la broca gira despacio y el taladro "respira"
 		this.bitPhase += delta * 0.012;
 		this.rig[0]?.setFrame(`broca_${Math.floor(this.bitPhase) % 8}`);
-		this.rigBox.y = 108 + Math.round(Math.sin(this.time.now / 450) * 2) * 3;
+		this.rigBox.y = RIG_Y + Math.round(Math.sin(this.time.now / 450) * 2) * 3;
 	}
 
 	// ------------------------------------------------------------------ monedas
 
 	private buildCoins() {
 		this.textures.get("coinHud").setFilter(Phaser.Textures.FilterMode.NEAREST);
-		this.coinIcon = this.add.image(0, 58, "coinHud").setDepth(20);
-		this.coinText = this.add.text(0, 60, fmt(this.coinShown), txt(56)).setOrigin(0, 0.5).setDepth(20);
+		this.coinIcon = this.add.image(0, COIN_Y - 2, "coinHud").setDepth(20).setScale(0.85);
+		this.coinText = this.add.text(0, COIN_Y, fmt(this.coinShown), txt(48)).setOrigin(0, 0.5).setDepth(20);
 		this.layoutCoins();
 	}
 
@@ -102,25 +111,152 @@ export default class Garage extends Phaser.Scene {
 	}
 
 	private bumpCoins() {
-		this.tweens.killTweensOf(this.coinIcon); this.coinIcon.setScale(1);
-		this.tweens.add({ targets: this.coinIcon, scale: 1.2, duration: 70, yoyo: true });
+		this.tweens.killTweensOf(this.coinIcon); this.coinIcon.setScale(0.85);
+		this.tweens.add({ targets: this.coinIcon, scale: 1.02, duration: 70, yoyo: true });
 	}
 
 	// ------------------------------------------------------------------ taladro de muestra
 
 	private buildPreview() {
-		const plate = this.add.graphics();
-		plate.fillStyle(0x000000, 0.35); plate.fillEllipse(W / 2, 520, 300, 40);
-		plate.fillStyle(0x2a3444, 1); plate.fillEllipse(W / 2, 512, 280, 34);
-		plate.lineStyle(3, EDGE, 0.5); plate.strokeEllipse(W / 2, 512, 280, 34);
-		this.rigBox = this.add.container(W / 2, 108).setDepth(5);
+		this.rigBox = this.add.container(W / 2, RIG_Y).setDepth(-1.6);
 		this.buildRig();
+		// borde delantero del agujero del hangar: tapa la punta de la broca, como al empezar a excavar
+		if (this.textures.exists("launchBaseFront")) {
+			const s = W / this.textures.get("launchBase").getSourceImage().width;
+			this.add.image(W / 2, HOLE_Y + (BASE_ROWS - HOLE_ROW) * s, "launchBaseFront").setOrigin(0.5, 1).setScale(s).setDepth(-1.5);
+		} else {
+			const plate = this.add.graphics().setDepth(-1.7);
+			plate.fillStyle(0x000000, 0.35); plate.fillEllipse(W / 2, HOLE_Y + 8, 300, 40);
+			plate.fillStyle(0x2a3444, 1); plate.fillEllipse(W / 2, HOLE_Y, 280, 34);
+		}
+	}
+
+	/** Fondo: el hangar de lanzamiento (arte "launchBase"), con el piso a la altura de la punta del taladro. */
+	private buildHangar() {
+		if (!this.textures.exists("launchBase")) return;
+		const img = this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(-2);
+		const s = W / img.width;
+		img.setScale(s).setY(HOLE_Y + (BASE_ROWS - HOLE_ROW) * s);
+		// los planetas y las monedas van encima: una sombra suave arriba para que se lean
+		const top = this.add.graphics().setDepth(-1.8);
+		top.fillGradientStyle(0x0b0e14, 0x0b0e14, 0x0b0e14, 0x0b0e14, 0.75, 0.75, 0, 0);
+		top.fillRect(0, 0, W, 190);
+	}
+
+	// ------------------------------------------------------------------ eras (planetas)
+
+	/** Fila de planetas: una por era. Hechas con ✔, la actual grande y brillando (con sus 4 mundos), las que vienen con candado. */
+	private buildEras() {
+		const world = this.carry ? this.carry.world : 1;
+		const era = eraOf(world), cur = shownEra(era);
+		const n = ERAS.length, GAP = 88, x0 = W / 2 - (GAP * (n - 1)) / 2, y = PLANET_Y;
+		const panel = this.add.graphics().setDepth(18);
+		panel.fillStyle(0x0b0e14, 0.6); panel.fillRoundedRect(x0 - 40, y - 34, GAP * (n - 1) + 80, 68, 34);
+		panel.lineStyle(2, EDGE, 0.25); panel.strokeRoundedRect(x0 - 40, y - 34, GAP * (n - 1) + 80, 68, 34);
+		// órbita que los une: dorada hasta la era actual
+		const orbit = this.add.graphics().setDepth(19);
+		for (let i = 0; i < n - 1; i++) {
+			const a = x0 + i * GAP, b = a + GAP, done = i < cur;
+			for (let x = a + 22; x < b - 22; x += 12) {
+				orbit.fillStyle(done ? GOLD : 0x5a6474, done ? 0.95 : 0.7);
+				orbit.fillCircle(x + 3, y, done ? 3 : 2.5);
+			}
+		}
+		ERAS.forEach((info, i) => {
+			const x = x0 + i * GAP, state = i < cur ? "done" : i === cur ? "now" : "locked";
+			const r = state === "now" ? 27 : 19;
+			if (state === "now") {
+				const halo = this.add.graphics().setPosition(x, y).setDepth(19).setBlendMode(Phaser.BlendModes.ADD);
+				halo.fillStyle(info.glow, 0.35); halo.fillCircle(0, 0, r + 12);
+				halo.fillStyle(info.glow, 0.25); halo.fillCircle(0, 0, r + 6);
+				this.tweens.add({ targets: halo, scale: 1.18, alpha: 0.5, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+			}
+			const g = this.add.graphics().setPosition(x, y).setDepth(20);
+			this.drawPlanet(g, i, r);
+			if (state === "locked") {
+				g.fillStyle(0x0b0e14, 0.62); g.fillCircle(0, 0, r + 1);
+				// candado
+				g.lineStyle(3, 0xcfd9e6, 0.9); g.beginPath(); g.arc(0, -3, 6, Math.PI, 0); g.strokePath();
+				g.fillStyle(0xcfd9e6, 0.95); g.fillRoundedRect(-8, -3, 16, 12, 3);
+				g.fillStyle(0x0b0e14, 1); g.fillRect(-1, 1, 2, 5);
+			} else if (state === "done") {
+				const ck = this.add.graphics().setPosition(x + 14, y + 13).setDepth(21);
+				ck.fillStyle(0x0f3a1a, 1); ck.fillCircle(0, 0, 10);
+				ck.fillStyle(0x4cc864, 1); ck.fillCircle(0, 0, 8);
+				ck.lineStyle(3, 0xffffff, 1); ck.beginPath(); ck.moveTo(-4, 0); ck.lineTo(-1, 3); ck.lineTo(4, -3); ck.strokePath();
+				if (this.carry?.newEra && i === cur - 1) {   // era recién terminada: el ✔ aparece de golpe
+					ck.setScale(0);
+					this.tweens.add({ targets: ck, scale: 1, delay: 450, duration: 380, ease: "Back.easeOut" });
+				}
+			} else {
+				if (this.carry?.newEra) {   // era nueva: el planeta crece al entrar
+					g.setScale(0.4);
+					this.tweens.add({ targets: g, scale: 1, delay: 650, duration: 500, ease: "Back.easeOut", onComplete: () => sfx.play("discover") });
+				}
+				// nombre y los 4 mundos de la era (hechos / el siguiente)
+				const laps = era - LAST_ERA;   // después de Cake se repite: CAKE 2, CAKE 3…
+				const name = info.name.toUpperCase() + (laps > 0 ? ` ${laps + 1}` : "");
+				this.add.text(x, y + r + 10, name, txt(17, css(info.planet[2]))).setOrigin(0.5, 0).setDepth(21);
+				const k = (world - 1) % ERA_WORLDS;
+				const pips = this.add.graphics().setDepth(21);
+				for (let m = 0; m < ERA_WORLDS; m++) {
+					const px = x - 27 + m * 18, py = y + r + 38;
+					pips.fillStyle(m < k ? GOLD : m === k ? 0xffffff : 0x6a7484, 1);
+					pips.fillCircle(px, py, m === k ? 5 : 4);
+				}
+			}
+		});
+	}
+
+	/** Un planeta pixelado para cada era (radio r, centrado en 0,0). */
+	private drawPlanet(g: Phaser.GameObjects.Graphics, era: number, r: number) {
+		const [dk, md, lt] = ERAS[era].planet, glow = ERAS[era].glow;
+		const u = r / 19;   // los detalles están pensados para r = 19
+		if (era === 2) {   // Oro: anillo por detrás
+			g.lineStyle(4 * u, 0x8a5a10, 1); g.strokeEllipse(0, 2 * u, r * 2.9, r * 0.9);
+		}
+		g.fillStyle(0x000000, 0.4); g.fillCircle(2 * u, 3 * u, r);
+		g.fillStyle(dk, 1); g.fillCircle(0, 0, r);
+		g.fillStyle(md, 1); g.fillCircle(-2 * u, -2 * u, r - 3 * u);
+		if (era === 0) {          // continentes verdes sobre mar azul
+			g.fillStyle(0x3a7ad0, 1); g.fillCircle(-2 * u, -2 * u, r - 3 * u);
+			g.fillStyle(md, 1); g.fillCircle(-7 * u, -4 * u, 6 * u); g.fillCircle(5 * u, 5 * u, 5 * u); g.fillCircle(6 * u, -8 * u, 3 * u);
+		} else if (era === 1) {   // Acero: cráteres y remaches
+			g.fillStyle(dk, 1); g.fillCircle(-5 * u, 4 * u, 4 * u); g.fillCircle(6 * u, -3 * u, 3 * u); g.fillCircle(2 * u, 9 * u, 2 * u);
+		} else if (era === 3) {   // Obsidiana: grietas que brillan
+			g.lineStyle(2 * u, glow, 0.9); g.lineBetween(-9 * u, -2 * u, -1 * u, 3 * u); g.lineBetween(-1 * u, 3 * u, 4 * u, -6 * u); g.lineBetween(-1 * u, 3 * u, 3 * u, 10 * u);
+		} else if (era === 4) {   // Estelar: destellos
+			g.fillStyle(0xffffff, 1);
+			for (const [sx, sy, sz] of [[-6, -5, 2], [5, 4, 1.5], [3, -9, 1.2], [-3, 8, 1.2]]) {
+				g.fillRect((sx - sz * 2) * u, (sy - sz / 2) * u, sz * 4 * u, sz * u); g.fillRect((sx - sz / 2) * u, (sy - sz * 2) * u, sz * u, sz * 4 * u);
+			}
+		} else if (era === 5) {   // Marshmallow: bultos esponjosos
+			g.fillStyle(lt, 1);
+			for (const [bx, by, br] of [[-7, -6, 5], [3, -8, 4], [7, 2, 5], [-4, 5, 4]]) g.fillCircle(bx * u, by * u, br * u);
+			g.fillStyle(0xff8cc0, 1); g.fillCircle(1 * u, -1 * u, 2 * u);
+		} else if (era === 6) {   // Cake: crema que chorrea, chispitas y cereza arriba
+			g.fillStyle(lt, 1);
+			g.slice(0, 0, r, Math.PI, 0, false); g.fillPath();
+			for (const [dx, dl] of [[-12, 6], [-4, 9], [5, 5], [12, 7]]) { g.fillRect((dx - 2) * u, -1, 4 * u, dl * u); g.fillCircle(dx * u, dl * u - 1, 2 * u); }
+			const SPR = [0xff5a8a, 0x5ad0ff, 0xffd84a, 0x7ce07c];
+			[[-8, -8], [0, -12], [8, -6], [-2, -4]].forEach(([sx, sy], k) => { g.fillStyle(SPR[k], 1); g.fillRect(sx * u, sy * u, 3 * u, 1.6 * u); });
+			g.fillStyle(glow, 1); g.fillCircle(0, -r - 2 * u, 5 * u);
+			g.fillStyle(0xffffff, 0.9); g.fillCircle(-2 * u, -r - 4 * u, 1.6 * u);
+			g.lineStyle(2 * u, 0x3c7a2c, 1); g.lineBetween(1 * u, -r - 6 * u, 5 * u, -r - 11 * u);
+		}
+		// luz arriba a la izquierda
+		g.fillStyle(0xffffff, 0.28); g.fillCircle(-r * 0.4, -r * 0.42, r * 0.32);
+		if (era === 2) {   // Oro: el anillo por delante
+			g.lineStyle(4 * u, glow, 1); g.beginPath();
+			for (let k = 0; k <= 16; k++) { const a = Math.PI * k / 16; const ex = Math.cos(a) * r * 1.45, ey = 2 * u + Math.sin(a) * r * 0.45; k ? g.lineTo(ex, ey) : g.moveTo(ex, ey); }
+			g.strokePath();
+		}
 	}
 
 	private buildRig() {
 		this.rig.forEach(r => r.destroy());
 		const key = vehicleKey(this);
-		const S = 2;   // 80×202 → 160×404
+		const S = RIG_S;
 		this.rig = ["broca", "cuerpoinferior", "cuerpoSuperior", "cabina"].map(l =>
 			this.add.image(-40.5 * S, 0, key, `${l}_0`).setOrigin(0, 0).setScale(S));
 		this.rigBox.add(this.rig);
