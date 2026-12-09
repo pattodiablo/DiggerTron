@@ -17,10 +17,30 @@
                 "key": "bug"
             },
             {
+                "url": "assets/coin.png",
+                "type": "image",
+                "key": "coinHud"
+            },
+            {
                 "type": "atlas",
                 "key": "vehiculo",
                 "textureURL": "assets/vehiculo/vehiculo.png",
                 "atlasURL": "assets/vehiculo/vehiculo.json"
+            },
+            {
+                "url": "assets/jefes/jefeRocoso.png",
+                "type": "image",
+                "key": "rockBoss"
+            },
+            {
+                "url": "assets/base_fondo.jpg",
+                "type": "image",
+                "key": "launchBase"
+            },
+            {
+                "url": "assets/base_frente.png",
+                "type": "image",
+                "key": "launchBaseFront"
             }
         ]
     },
