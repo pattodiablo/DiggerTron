@@ -1,0 +1,377 @@
+// Sfx — efectos de sonido de DiggerTron, sintetizados en el momento con Web Audio (estilo retro, 0 KB de archivos).
+//
+// · Usa el AudioContext del SoundManager de Phaser: Phaser lo desbloquea en la primera interacción
+//   (toque / clic / tecla) y lo pausa cuando la pestaña pierde el foco. Antes de eso no suena nada.
+// · CAMBIAR POR ARCHIVOS PROPIOS: carga un audio con la clave "sfx_<nombre>" (p. ej. "sfx_coin",
+//   "sfx_rockBreak") en el asset pack y se usará ese archivo en vez del sintetizado.
+//   El motor del taladro es un loop: "sfx_drillLoop" (motor) y "sfx_grindLoop" (moler roca).
+// · Silencio: sfx.toggleMute() — se guarda en localStorage.
+
+export type SfxName =
+	| "lever" | "leverOff" | "click" | "nope" | "pickup" | "drop"
+	| "rockHit" | "rockSmash" | "rockBreak" | "bigBreak" | "grindTick" | "tapRock" | "weakSpawn" | "weakHit"
+	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
+	| "bugLand" | "bugHit" | "bugSquash"
+	| "modSpawn" | "rayo" | "bomba" | "broca"
+	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
+	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
+	| "locked" | "pay" | "unlock";
+
+type Wave = OscillatorType;
+const MUTE_KEY = "diggertron_mute";
+/** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
+const MIN_GAP: Partial<Record<SfxName, number>> = {
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720
+};
+
+class Sfx {
+	private scene?: Phaser.Scene;
+	private ctx?: AudioContext;
+	private master?: GainNode;
+	private noiseBuf?: AudioBuffer;
+	private last = new Map<string, number>();
+	private coinStreak = 0;
+	private lastCoin = 0;
+	muted = false;
+
+	// motor del taladro (loop continuo)
+	private eng?: {
+		motorA: OscillatorNode; motorB: OscillatorNode; sub: OscillatorNode; hum: OscillatorNode;
+		motorGain: GainNode; subGain: GainNode; humGain: GainNode; filter: BiquadFilterNode;
+		grind: AudioBufferSourceNode; grindFilter: BiquadFilterNode; grindGain: GainNode; lfo: OscillatorNode;
+	};
+	private fileLoops: { drill?: Phaser.Sound.BaseSound; grind?: Phaser.Sound.BaseSound } = {};
+
+	constructor() {
+		try { this.muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* sin localStorage */ }
+	}
+
+	/** Llamar en create() de la escena (también tras scene.restart). */
+	attach(scene: Phaser.Scene) {
+		this.scene = scene;
+		scene.sound.mute = this.muted;
+		const ctx = (scene.sound as unknown as { context?: AudioContext }).context;
+		if (ctx && ctx !== this.ctx) {
+			this.ctx = ctx;
+			this.master = ctx.createGain();
+			this.master.gain.value = this.muted ? 0 : 0.55;
+			// compresor suave: muchos sonidos a la vez no saturan
+			const comp = ctx.createDynamicsCompressor();
+			comp.threshold.value = -14; comp.ratio.value = 4;
+			this.master.connect(comp).connect(ctx.destination);
+			const len = Math.floor(ctx.sampleRate * 1);
+			this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+			const d = this.noiseBuf.getChannelData(0);
+			for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+			this.eng = undefined;
+		}
+		this.fileLoops = {};
+		scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+			this.drill(false, 0, 0, false, false, false);
+			this.fileLoops = {};
+		});
+	}
+
+	toggleMute() {
+		this.muted = !this.muted;
+		try { localStorage.setItem(MUTE_KEY, this.muted ? "1" : "0"); } catch { /* */ }
+		if (this.scene) this.scene.sound.mute = this.muted;
+		if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.55, this.ctx.currentTime, 0.02);
+		return this.muted;
+	}
+
+	private get ready() { return !!this.ctx && this.ctx.state === "running" && !!this.master; }
+
+	/** Reproduce un efecto. `v` (0..1+) varía tono/intensidad según el sonido (tier de gema, velocidad, etc.). */
+	play(name: SfxName, v = 0) {
+		const now = performance.now();
+		const gap = MIN_GAP[name];
+		if (gap && now - (this.last.get(name) ?? -1e9) < gap) return;
+		this.last.set(name, now);
+		if (this.muted) return;
+		const key = `sfx_${name}`;
+		if (this.scene && this.scene.cache.audio.exists(key)) { this.scene.sound.play(key); return; }
+		if (!this.ready) return;
+		const fn = (this.synth as Record<string, (v: number) => void>)[name];
+		if (fn) fn(v);
+	}
+
+	// ------------------------------------------------------------------ motor del taladro
+
+	/** Se llama en cada frame: encendido, palanca 0..1, potencia del núcleo, moliendo, boost, sobrecalentado. */
+	drill(on: boolean, throttle: number, power: number, grinding: boolean, boosting: boolean, stalled: boolean) {
+		const sc = this.scene;
+		if (sc && (sc.cache.audio.exists("sfx_drillLoop") || sc.cache.audio.exists("sfx_grindLoop"))) {
+			this.fileDrill(on && !stalled, grinding && !stalled);
+			return;
+		}
+		if (!this.ready) return;
+		if (!this.eng && !on) return;
+		const e = this.eng ?? this.buildEngine();
+		const t = this.ctx!.currentTime;
+		const p = Math.min(1.6, Math.log2(1 + power) / 2);        // potencia del núcleo, comprimida
+		const run = on && !stalled ? 1 : 0;
+		// sonido "cálido": graves redondos, filtro bajo y sin agudos chillones
+		const f = stalled ? 30 : 42 + throttle * 30 + p * 14 + (boosting ? 10 : 0);
+		e.motorA.frequency.setTargetAtTime(f, t, 0.12);
+		e.motorB.frequency.setTargetAtTime(f * 1.007, t, 0.12);
+		e.sub.frequency.setTargetAtTime(f / 2, t, 0.12);
+		e.hum.frequency.setTargetAtTime(f * 3, t, 0.12);
+		e.lfo.frequency.setTargetAtTime(4 + throttle * 7, t, 0.15);
+		e.filter.frequency.setTargetAtTime(160 + throttle * 340 + p * 140 + (boosting ? 120 : 0), t, 0.1);
+		e.motorGain.gain.setTargetAtTime(on ? (stalled ? 0.06 : 0.12 + throttle * 0.08) : 0, t, on ? 0.08 : 0.15);
+		e.subGain.gain.setTargetAtTime(on ? 0.14 + throttle * 0.08 : 0, t, on ? 0.08 : 0.15);
+		e.humGain.gain.setTargetAtTime(run * (0.01 + throttle * 0.015), t, 0.1);
+		e.grindFilter.frequency.setTargetAtTime(380 + throttle * 520, t, 0.05);
+		e.grindGain.gain.setTargetAtTime(run && grinding ? 0.2 + throttle * 0.12 : 0, t, 0.05);
+	}
+
+	private buildEngine() {
+		const ctx = this.ctx!, out = this.master!;
+		const osc = (type: OscillatorType) => { const o = ctx.createOscillator(); o.type = type; return o; };
+		const gain = (v: number) => { const g = ctx.createGain(); g.gain.value = v; return g; };
+		// dos osciladores levemente desafinados (cuerpo del motor) por un filtro grave y suave
+		const motorA = osc("sawtooth"), motorB = osc("triangle");
+		const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.Q.value = 0.9;
+		const motorGain = gain(0);
+		// pulso del motor: LFO senoidal, suave
+		const lfo = osc("sine"); lfo.frequency.value = 6;
+		const lfoDepth = gain(0.18), am = gain(0.82);
+		lfo.connect(lfoDepth).connect(am.gain);
+		motorA.connect(filter); motorB.connect(filter);
+		filter.connect(am).connect(motorGain).connect(out);
+		// sub-grave senoidal y un armónico muy bajito para dar calidez
+		const sub = osc("sine"), subGain = gain(0);
+		sub.connect(subGain).connect(out);
+		const hum = osc("sine"), humGain = gain(0);
+		hum.connect(humGain).connect(out);
+		// moler roca: ruido grave (crujido sordo, no siseo)
+		const grind = ctx.createBufferSource(); grind.buffer = this.noiseBuf!; grind.loop = true;
+		const grindFilter = ctx.createBiquadFilter(); grindFilter.type = "lowpass"; grindFilter.Q.value = 0.7;
+		const grindGain = gain(0);
+		grind.connect(grindFilter).connect(grindGain).connect(out);
+		[motorA, motorB, sub, hum, lfo].forEach(o => o.start()); grind.start();
+		this.eng = { motorA, motorB, sub, hum, motorGain, subGain, humGain, filter, grind, grindFilter, grindGain, lfo };
+		return this.eng;
+	}
+
+	private fileDrill(on: boolean, grinding: boolean) {
+		const sc = this.scene!;
+		const loop = (which: "drill" | "grind", key: string, want: boolean) => {
+			if (!sc.cache.audio.exists(key)) return;
+			let s = this.fileLoops[which];
+			if (!s) s = this.fileLoops[which] = sc.sound.add(key, { loop: true, volume: 0.6 });
+			if (want && !s.isPlaying) s.play();
+			if (!want && s.isPlaying) s.stop();
+		};
+		loop("drill", "sfx_drillLoop", on);
+		loop("grind", "sfx_grindLoop", grinding);
+	}
+
+	// ------------------------------------------------------------------ primitivas
+
+	/** Nota con barrido de tono. */
+	private tone(type: Wave, f0: number, f1: number, dur: number, vol: number, delay = 0, attack = 0.004) {
+		const ctx = this.ctx!, t = ctx.currentTime + delay;
+		const o = ctx.createOscillator(), g = ctx.createGain();
+		o.type = type;
+		o.frequency.setValueAtTime(f0, t);
+		if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+		g.gain.setValueAtTime(0.0001, t);
+		g.gain.exponentialRampToValueAtTime(vol, t + attack);
+		g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+		o.connect(g).connect(this.master!);
+		o.start(t); o.stop(t + dur + 0.02);
+	}
+
+	/** Ráfaga de ruido filtrado (golpes, explosiones, vapor). */
+	private noise(dur: number, vol: number, type: BiquadFilterType, f0: number, f1 = f0, q = 1, delay = 0, attack = 0.003) {
+		const ctx = this.ctx!, t = ctx.currentTime + delay;
+		const s = ctx.createBufferSource(); s.buffer = this.noiseBuf!;
+		const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q;
+		f.frequency.setValueAtTime(f0, t);
+		if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(0.0001, t);
+		g.gain.exponentialRampToValueAtTime(vol, t + attack);
+		g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+		s.connect(f).connect(g).connect(this.master!);
+		s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+	}
+
+	/** Arpegio de notas (semitonos sobre `base`). */
+	private arp(type: Wave, base: number, steps: number[], each: number, vol: number, delay = 0) {
+		steps.forEach((st, i) => {
+			const f = base * Math.pow(2, st / 12);
+			this.tone(type, f, f, each * 1.6, vol, delay + i * each);
+		});
+	}
+
+	/** Crujido seco: transitorio corto y con cuerpo (piedra que se parte, no aire). */
+	private crack(vol: number, delay = 0, f = 1800) {
+		this.noise(0.035, vol, "bandpass", f, f * 0.6, 1.2, delay, 0.001);
+		this.noise(0.02, vol * 0.7, "highpass", 3500, 3500, 0.7, delay, 0.001);
+	}
+
+	/** Golpe sordo y corto (masa de piedra), sin cola. */
+	private thud(vol: number, delay = 0, f = 110) {
+		this.tone("sine", f, f * 0.45, 0.14, vol, delay, 0.002);
+		this.noise(0.07, vol * 0.8, "lowpass", 700, 250, 1, delay, 0.002);
+	}
+
+	/** Cascote: muchos trocitos que caen y rebotan (clics tonales a destiempo, cada vez más espaciados). */
+	private rubble(n: number, vol: number, delay = 0, spread = 0.45) {
+		for (let i = 0; i < n; i++) {
+			const k = i / n;
+			const d = delay + 0.02 + spread * Math.pow(k, 1.6) + Math.random() * 0.03;
+			const f = 900 + Math.random() * 2600;
+			this.noise(0.018 + Math.random() * 0.03, vol * (1 - k * 0.6) * (0.5 + Math.random() * 0.5), "bandpass", f, f * 0.8, 4 + Math.random() * 4, d, 0.001);
+		}
+	}
+
+	// ------------------------------------------------------------------ sonidos
+
+	private synth: Partial<Record<SfxName, (v: number) => void>> = {
+		// UI
+		lever: v => this.tone("square", 300 + v * 500, 320 + v * 520, 0.03, 0.05),
+		leverOff: () => { this.tone("square", 260, 70, 0.22, 0.09); this.noise(0.15, 0.08, "lowpass", 600, 150); },
+		click: () => this.tone("square", 880, 1320, 0.05, 0.06),
+		nope: () => { this.tone("square", 180, 140, 0.09, 0.08); this.tone("square", 150, 110, 0.11, 0.08, 0.09); },
+		pickup: () => this.tone("triangle", 500, 900, 0.07, 0.1),
+		drop: () => this.tone("triangle", 700, 420, 0.07, 0.1),
+
+		// rocas
+		rockHit: v => {
+			const k = Math.min(1, v / 8);
+			this.thud(0.3 + k * 0.2, 0, 120 - k * 30);
+			this.crack(0.25 + k * 0.2);
+			this.rubble(3 + Math.round(k * 5), 0.12, 0.02, 0.18);
+		},
+		rockSmash: () => {
+			this.thud(0.5, 0, 95);
+			this.crack(0.45); this.crack(0.3, 0.03, 1200);
+			this.rubble(16, 0.2, 0.03, 0.55);
+		},
+		rockBreak: () => {
+			this.thud(0.45, 0, 100);
+			this.crack(0.4); this.crack(0.28, 0.04, 1300);
+			this.rubble(12, 0.18, 0.04, 0.5);
+		},
+		bigBreak: () => {
+			this.thud(0.55, 0, 80); this.thud(0.35, 0.09, 65);
+			this.crack(0.45); this.crack(0.35, 0.05, 1100); this.crack(0.3, 0.12, 2200);
+			this.rubble(24, 0.2, 0.05, 0.8);
+		},
+		grindTick: v => this.noise(0.06, 0.06 + v * 0.05, "bandpass", 700 + Math.random() * 900, undefined, 2),
+		tapRock: () => {
+			this.crack(0.3, 0, 2000);
+			this.thud(0.18, 0, 160);
+			this.rubble(2, 0.1, 0.01, 0.08);
+		},
+
+		weakSpawn: () => { this.tone("triangle", 1500, 2300, 0.08, 0.05); this.tone("sine", 2300, 2300, 0.12, 0.03, 0.06); },
+		weakHit: () => {
+			this.crack(0.45, 0, 2600); this.thud(0.4, 0, 110);
+			this.arp("square", 784, [0, 7, 12], 0.04, 0.07, 0.02);
+			this.rubble(8, 0.15, 0.03, 0.35);
+		},
+
+		// gemas y monedas
+		gem: v => {   // v = tipo de gema: las más valiosas suenan más agudas
+			const f = 660 * Math.pow(2, (v % 12) / 12);
+			this.tone("triangle", f, f, 0.08, 0.12);
+			this.tone("square", f * 1.5, f * 1.5, 0.1, 0.05, 0.05);
+		},
+		coin: () => {
+			const now = performance.now();
+			this.coinStreak = now - this.lastCoin < 250 ? Math.min(this.coinStreak + 1, 12) : 0;
+			this.lastCoin = now;
+			const f = 988 * Math.pow(2, this.coinStreak / 24);
+			this.tone("square", f, f, 0.05, 0.06);
+			this.tone("square", f * 1.335, f * 1.335, 0.12, 0.06, 0.05);
+		},
+		merge: v => {   // v = tier
+			const base = 330 * Math.pow(2, Math.min(v, 6) * 2 / 12);
+			this.tone("square", base * 0.5, base * 2, 0.12, 0.1);
+			this.arp("triangle", base, [0, 4, 7, 12], 0.05, 0.12, 0.06);
+			this.noise(0.15, 0.08, "highpass", 3000, 6000, 1, 0.06);
+		},
+		discover: () => {
+			this.arp("square", 523, [0, 4, 7, 12, 7, 12, 16, 19, 24], 0.07, 0.08);
+			this.arp("triangle", 262, [0, 7, 12], 0.21, 0.12);
+		},
+		bossDrop: () => this.tone("triangle", 400, 1200, 0.12, 0.1),
+
+		// bichos
+		bugLand: () => { this.tone("square", 200, 600, 0.06, 0.06); this.tone("square", 600, 300, 0.06, 0.06, 0.06); },
+		bugHit: () => { this.noise(0.08, 0.25, "lowpass", 1400, 300, 2); this.tone("square", 300, 180, 0.06, 0.08); },
+		bugSquash: () => {
+			this.noise(0.25, 0.35, "lowpass", 1800, 120, 3);
+			this.tone("sawtooth", 260, 60, 0.18, 0.14);
+			this.tone("square", 900, 1400, 0.05, 0.04, 0.15);
+		},
+
+		// modificadores
+		modSpawn: () => this.arp("square", 660, [0, 7, 12], 0.04, 0.07),
+		rayo: () => {
+			this.noise(0.5, 0.35, "highpass", 6000, 1500, 0.8);
+			for (let i = 0; i < 6; i++) this.tone("sawtooth", 1800 - i * 200, 200, 0.06, 0.08, i * 0.05);
+		},
+		bomba: () => {
+			this.noise(0.9, 0.7, "lowpass", 2500, 60, 0.8);
+			this.tone("sine", 120, 30, 0.6, 0.35);
+		},
+		broca: () => {
+			this.tone("square", 220, 1760, 0.35, 0.08);
+			this.arp("triangle", 880, [0, 4, 7, 12, 16], 0.04, 0.08, 0.2);
+		},
+
+		// calor, núcleo y jefes
+		overheat: () => {
+			this.noise(1.2, 0.3, "highpass", 3000, 1200, 0.7, 0, 0.05);
+			this.thud(0.35, 0, 90);   // el motor se ahoga de golpe
+		},
+		// alarma tipo klaxon mientras el taladro está parado por sobrecalentamiento (se repite)
+		overheatAlarm: () => {
+			for (let i = 0; i < 2; i++) {
+				this.tone("square", 784, 784, 0.16, 0.07, i * 0.18, 0.01);
+				this.tone("sawtooth", 392, 392, 0.16, 0.04, i * 0.18, 0.01);
+			}
+			this.tone("square", 587, 587, 0.2, 0.06, 0.36, 0.01);
+		},
+		bossGreen: () => this.arp("square", 440, [0, 5, 9, 12], 0.06, 0.08),
+		coreCrack: () => { for (let i = 0; i < 3; i++) this.noise(0.04, 0.1, "bandpass", 3000 + i * 600, undefined, 5, i * 0.12); },
+		coreShatter: () => {
+			this.noise(0.5, 0.35, "highpass", 2500, 8000, 1);
+			for (let i = 0; i < 6; i++) this.tone("triangle", 2600 - i * 250 + Math.random() * 200, 900, 0.12, 0.05, i * 0.03);
+			this.tone("square", 300, 80, 0.3, 0.08);
+		},
+		noFuel: () => { this.tone("square", 440, 440, 0.12, 0.07); this.tone("square", 330, 330, 0.2, 0.07, 0.15); },
+		bossAlert: () => { for (let i = 0; i < 3; i++) this.tone("sawtooth", 440, 880, 0.22, 0.07, i * 0.26); },
+		finalAlert: () => {
+			for (let i = 0; i < 4; i++) this.tone("sawtooth", 220, 110, 0.3, 0.09, i * 0.32);
+			this.tone("sine", 60, 40, 1.4, 0.3);
+		},
+		bossSummon: () => { this.noise(1.5, 0.3, "lowpass", 300, 60, 2, 0, 0.3); this.tone("sine", 55, 35, 1.5, 0.3, 0, 0.3); },
+		finalBreak: () => {
+			this.thud(0.6, 0, 70); this.thud(0.45, 0.12, 55); this.thud(0.35, 0.3, 50);
+			for (let i = 0; i < 5; i++) this.crack(0.4 - i * 0.04, i * 0.07, 1000 + Math.random() * 1500);
+			this.rubble(36, 0.2, 0.05, 1.2);
+			this.arp("square", 523, [0, 4, 7, 12, 16, 19, 24], 0.08, 0.06, 0.6);
+		},
+		fall: () => { this.tone("square", 1400, 120, 1.3, 0.06); this.noise(1.3, 0.15, "bandpass", 800, 200, 1); },
+		land: () => { this.noise(0.4, 0.5, "lowpass", 1500, 80, 1); this.tone("sine", 110, 40, 0.35, 0.3); },
+		world: () => this.arp("square", 392, [0, 4, 7, 12, 7, 12], 0.09, 0.08),
+
+		// candados
+		locked: () => { this.tone("square", 150, 150, 0.06, 0.08); this.tone("square", 120, 120, 0.1, 0.08, 0.07); },
+		pay: () => { for (let i = 0; i < 4; i++) this.tone("square", 1100 + i * 90, 1100 + i * 90, 0.04, 0.045, i * 0.04); },
+		unlock: () => {
+			this.noise(0.08, 0.2, "bandpass", 2500, 1500, 3);
+			this.tone("square", 400, 300, 0.06, 0.08, 0.02);
+			this.arp("triangle", 784, [0, 4, 7, 12], 0.05, 0.1, 0.1);
+		},
+	};
+}
+
+export const sfx = new Sfx();

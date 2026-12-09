@@ -1,3 +1,5 @@
+import { sfx } from "./Sfx";
+import { save, upg, vehicleKey } from "./Upgrades";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
 //
 // · Terreno: tilemaps reciclados por chunks; el taladro queda fijo y el mundo sube.
@@ -33,15 +35,28 @@
 //   También hay rocas decorativas a los lados.
 // · BICHOS: a veces el taladro recoge un bicho que ocupa un casillero libre. Hay que
 //   tocarlo varias veces para aplastarlo (más toques a más profundidad); suelta monedas.
+//   RESCATE: si te quedas sin combustible y sin gemas, llega un bicho al tablero; al aplastarlo
+//   suelta gemas de bajo nivel para volver a arrancar. Con la reserva baja (núcleo casi vacío y
+//   pocas gemas en el tablero) llegan más bichos, que también sueltan gemas.
 // · POTENCIA DEL NÚCLEO: cada gema da una potencia máxima (1 + 0.25 × nivel en la escalera).
 //   Velocidad = palanca × potencia del núcleo. Si entra una gema más potente, la palanca baja
 //   sola en proporción (p. ej. 100 % → 80 %) para que el jugador la vuelva a subir.
 // · TABLERO de 5×3: 7 casilleros abiertos al inicio; los de candado se compran con
 //   MONEDAS (LOCK_PRICE): toca el candado para pagarlo y abrirlo.
 // · VELOCÍMETRO (debajo del HUD): velocidad real de descenso en m/s (1 fila = 1 m).
-// · Toca el HUD (o G) para ver la colección de gemas. · D: ver chunks (debug).
+// · JEFE FINAL Y MUNDOS: en cuanto el tablero queda 100 % abierto, el guardián (jefe rocoso masivo)
+//   queda fijado entre FINAL_MIN_AHEAD y FINAL_MAX_AHEAD m más abajo (se ve en el minimapa). Se
+//   pelea como un jefe rojo (calor, fase verde, suelta gemas). Al destruirlo el taladro lo
+//   atraviesa, cae por un abismo y empieza el MUNDO siguiente desde la superficie: otros colores,
+//   rocas más duras y candados más caros. Se conservan monedas, gemas descubiertas, la gema del
+//   núcleo y las mejores gemas del tablero (las que caben en los casilleros abiertos de inicio).
+//   Arte del jefe: si Preload carga una imagen con la clave FINAL_BOSS_TEX, se usa esa.
+// · Toca el HUD (o G) para ver la colección de gemas. · D: ver chunks (debug). · J (dev): abre el tablero.
 
 import Phaser from "phaser";
+import { ForegroundDecor } from "./ForegroundDecor";
+import { RockBossFx } from "./RockBoss";
+import { TunnelWalls } from "./TunnelWalls";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -54,7 +69,8 @@ const COLS = 18;                    // 18 × 40 = 720
 const ROWS = 12, NCHUNKS = 4;       // 4 × 480 = 1920 px > 1280 + un chunk
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
 const TIP_Y = 690;                  // punta del taladro en pantalla
-const BASE_SPEED = 130;             // px/s en tierra con la palanca al 100 %
+const BASE_SPEED = 130;
+const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
 const UI_Y = 910, UI_H = 329;
@@ -104,7 +120,7 @@ const TIER_COLORS = [0xb4b2a9, 0x97c459, 0x378add, 0x7f77dd, 0xef9f27, 0xe24b4a,
 const TIER_NAMES = ["Común", "Poco común", "Rara", "Épica", "Legendaria", "Mítica", "Divina"];
 const tierOf = (t: number) => Math.floor(t / 3);
 const pips = (t: number) => "●".repeat(tierOf(t) + 1);
-const gemKey = (t: number) => `gem${t}`;
+const gemKey = (t: number) => gemEra > 0 ? `gem${t}_e${settingOf(gemEra)}` : `gem${t}`;   // engarzadas: otra textura
 const CHARGE_PER_GEM = 0.1;          // cada gema recolectada suma 10 % de carga
 const PITY_GEMS = 6;                 // gemas seguidas sin pareja antes de forzar una
 // entrada paulatina de una gema recién descubierta: no cae durante NEW_GEM_GRACE m y luego
@@ -124,7 +140,7 @@ const FUEL_BASE = 20;
 // multiplicador por tipo: sube parejo de x1 (Cuarzo) a x80 (Diamante), ~x1.26 por escalón
 const fuelMult = (t: number) => Math.pow(80, t / 19);
 const fmtMult = (t: number) => { const m = fuelMult(t); return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
-const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t);
+const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t) * upg.tank() * eraFuel();   // tienda: mejora "Tanque"
 const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
 const CORE_BOX = { x: 77, y: 735, w: 115, h: 160 };
@@ -152,6 +168,19 @@ const ROCK_BOOST_MS = 2500;
 const ROCK_IMPACT = 0.3, ROCK_IMPACT_EXP = 1.3;
 const BOSS_IMPACT_CAP = 0.5;        // un jefe pierde como mucho la mitad de su vida en el choque
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
+const TAP_DMG_BOSS = 0.025;         // toque a un jefe rojo…
+const TAP_DMG_FINAL = 0.012;        // …y al guardián final
+const TAP_HEAT = 0.13;              // calor por toque a un jefe en fase roja: si abusas, el taladro se sobrecalienta
+const TAP_HINT_IDLE = 1400;         // ms en contacto con una roca sin tocarla → aparece la mano que enseña a tocar
+const TAP_HINT_IDLE_LEARNED = 4500; // …cuando ya tocó TAP_LEARNED veces, solo con jefes y tras más espera
+const TAP_LEARNED = 10;
+// puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
+const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
+const WEAK_GAP_MS: [number, number] = [1800, 3200];   // entre grietas
+const WEAK_LIFE_MS = 1500;          // tiempo para tocarla (guardián final: ×0.85)
+const WEAK_DMG = 0.07;              // fracción de vida que quita (guardián final: WEAK_DMG_FINAL)
+const WEAK_DMG_FINAL = 0.04;
+const WEAK_COOL = 0.35;             // además enfría el taladro
 // rocas rojas
 const RED_FROM = 60;                // m: primer jefe
 const BOSS_EVERY = 120;             // m entre jefes (± BOSS_JITTER)
@@ -162,10 +191,66 @@ const SAFE_THROTTLE = 0.6;          // por encima de esto, la roca roja calienta
 const HEAT_RATE = 1.6;              // calor/s por cada unidad de palanca sobre SAFE_THROTTLE
 const COOL_RATE = 0.45;             // enfriamiento/s
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
+const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
+const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
-const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost;   // moler: según la gema
+const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * eraPower();   // tienda: "Potencia"   // moler: según la gema
 const ROCK_ROWS = 4;                // filas que ocupa (no salen gemas ahí)
+
+// ---------- Jefe final y mundos ----------
+const FINAL_BOSS_TEX = "finalBoss";  // clave de textura: cargar arte con esta clave en Preload para reemplazar el placeholder
+const FINAL_BOSS_W = 460;           // ancho en pantalla (más ancho que el canal); el alto sigue la proporción del arte
+const FINAL_MIN_AHEAD = 150;        // al completar el tablero, el guardián aparece entre estos m por delante…
+const FINAL_MAX_AHEAD = 500;        // …y como máximo estos
+const FINAL_CLEAR = 14;             // m sin rocas normales antes del jefe final
+// tras el guardián: túnel misterioso (sin gemas, bichos ni rocas) antes de caer al mundo siguiente
+const MYSTERY_M = 45;               // m de túnel misterioso
+const MYSTERY_MS = 7500;            // ms que tarda en recorrerlo (sale rápido, crucero y frena al final)
+const FINAL_HP_MUL = 3;             // × vida de un jefe rojo en ese metro
+const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
+const WORLD_PRICE_GROWTH = 2;       // × precio de los candados por cada mundo
+const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
+interface WorldTheme { name: string; sky: number; bands: [number, number, number][]; }   // [base, dark, light] por capa
+const WORLDS: WorldTheme[] = [
+	{ name: "Tierra Firme", sky: 0x8fd3ff, bands: [[0x6b4a2b, 0x4a321c, 0x8a6440], [0xa5542a, 0x7c3b1c, 0xc46e3a], [0x3a343c, 0x262229, 0x544c58], [0x1f2438, 0x141828, 0x2f3858]] },
+	{ name: "Valle de Ceniza", sky: 0xffb38a, bands: [[0x5a4a46, 0x3d312e, 0x7a6660], [0x8a3a2a, 0x5e2519, 0xb0503a], [0x2e2a2a, 0x1c1919, 0x4a4242], [0x3a1414, 0x260b0b, 0x5a2020]] },
+	{ name: "Cuevas de Cristal", sky: 0xb8f0e6, bands: [[0x3f6a6a, 0x2a4a4a, 0x5a8c8c], [0x4a5aa0, 0x323e72, 0x6a7ac4], [0x3a2e5a, 0x261e3e, 0x54447e], [0x141f2e, 0x0b131e, 0x24364e]] },
+	{ name: "Reino Musgoso", sky: 0xc9e88a, bands: [[0x3e5a2a, 0x2a3e1c, 0x5a7c3e], [0x5a6a2a, 0x3e4a1c, 0x7a8c3e], [0x2e3a2e, 0x1c261c, 0x445444], [0x10241c, 0x081810, 0x1e3a2e]] },
+];
+const worldTheme = (w: number) => WORLDS[(w - 1) % WORLDS.length];
+/** Lo que pasa de un mundo al siguiente (scene.restart). */
+interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board: Token[]; core: Token | null; newEra?: boolean; }
+
+// ---------- Engarces: cada ERA_WORLDS mundos las gemas se renuevan ----------
+// Al llegar al mundo 5, 9, 13… la colección y el tablero vuelven a empezar (solo Cuarzo), pero todas las
+// gemas vienen ENGARZADAS en un engarce que las protege: pegan más fuerte a las rocas (compensa la vida
+// que ganaron las rocas en los mundos anteriores), duran más y el calor las gasta menos.
+const ERA_WORLDS = 4;
+interface GemSetting { name: string; metal: [number, number, number, number]; glow: number; }   // metal: [oscuro, medio, claro, brillo]
+const SETTINGS: GemSetting[] = [
+	{ name: "", metal: [0, 0, 0, 0], glow: 0 },   // era 0: gemas sueltas
+	{ name: "Acero", metal: [0x2b313c, 0x6f7a8c, 0xb9c3d1, 0xffffff], glow: 0xdfe8f5 },
+	{ name: "Oro", metal: [0x5a3a0a, 0xb07c18, 0xf2c94c, 0xfff3b0], glow: 0xffe066 },
+	{ name: "Obsidiana", metal: [0x1a1226, 0x40345c, 0x7a68a6, 0xe2d4ff], glow: 0xd08cff },
+	{ name: "Estelar", metal: [0x0b2236, 0x1f6f99, 0x6fd6ff, 0xffffff], glow: 0x9ff3ff },
+];
+const eraOf = (world: number) => Math.floor((world - 1) / ERA_WORLDS);
+const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Estelar se repite, pero la fuerza sigue subiendo
+let gemEra = 0;                     // era del mundo actual (la fija create)
+const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_WORLDS);   // × daño a rocas por era (≈ ×6,6: el mundo 5 se siente como el 1)
+const ERA_FUEL = 1.5;               // × duración de cada gema por era
+const ERA_HEAT_GUARD = 0.5;         // × gasto extra por calor por era (el engarce protege la piedra)
+const eraPower = () => Math.pow(ERA_POWER, gemEra);
+const eraFuel = () => Math.pow(ERA_FUEL, gemEra);
+const eraHeatGuard = () => Math.pow(ERA_HEAT_GUARD, gemEra);
+
+// ---------- Trituradora: arrastra una gema aquí para destruirla ----------
+// libera el casillero (para que el tablero no se atasque sin parejas) y devuelve unas monedas
+const CRUSH_BOX = { x: 478, y: 838, w: 62, h: 62 };
+const crushCoins = (t: Token) => Math.max(1, Math.round((t.color + 1) * (0.3 + 0.7 * t.charge)));
+const CRUSH_HINT_AFTER = 2500;      // ms con el tablero lleno y sin parejas antes de enseñar la trituradora
+const CRUSH_HINT_EVERY = 6000;      // ms entre pistas mientras siga atascado
 
 // ---------- Bichos ----------
 const BUG_FROM = 10;                // m
@@ -173,10 +258,43 @@ const BUG_CHANCE = 0.035;           // por fila
 const BUG_MAX_HP = 7;
 const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 7)
 const BUG_COINS = 2;
+// rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
+// al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
+const RESCUE_DELAY = 2500;          // ms parado sin combustible antes de que llegue el bicho
+const RESCUE_BUG_HP = 3;            // toques del bicho de rescate
+const RESCUE_GEMS = 2;              // gemas que suelta
+const RESCUE_CHARGE = 0.5;          // carga de cada una (50 %)
+// reserva baja: el núcleo está por agotarse y quedan pocas gemas con carga en el tablero → llegan más bichos
+const LOW_FUEL_CORE = 0.2;          // carga del núcleo por debajo de la cual se considera "a punto de acabarse"
+const LOW_FUEL_BOARD_GEMS = 2;      // "pocas gemas": como mucho estas gemas con carga en el tablero
+const LOW_FUEL_BUG_EVERY = 3000;    // ms entre bichos en reserva baja
+const LOW_FUEL_MAX_BUGS = 2;        // bichos a la vez en el tablero en reserva baja
+
+// modificadores: a veces salen al fusionar (más probable cuanto más poderosa la gema creada)
+type ModKind = "rayo" | "bomba" | "broca";
+const MOD_CHANCE = [0.05, 0.10, 0.16, 0.24, 0.33, 0.45, 0.60];   // por rareza de la gema creada (Común..Divina)
+const MOD_INFO: Record<ModKind, { name: string; color: number; tex: string }> = {
+	rayo: { name: "Rayo", color: 0x7ff6ff, tex: "modRayo" },
+	bomba: { name: "Bomba", color: 0xff9f43, tex: "modBomba" },
+	broca: { name: "Broca diamante", color: 0x9dff6b, tex: "modBroca" },
+};
+const RAYO_ROCK = 0.08;             // rayo: fracción de vida a la roca (+0.02 por nivel)
+const BOMBA_ROCK = 0.22;            // bomba: fracción de vida a la roca (+0.04 por nivel; jefes x0.7)
+const BROCA_MS = 5000;              // broca diamante: duración (+1 s por nivel)
+const BROCA_MUL = 2.5;
+const BOMBA_BUGS = 2;               // bomba: bichos que revienta (los más duros)
+const MOD_SLOTS = 2;                // casilleros de modificadores junto al núcleo
+const MOD_BOX = { x: 243, y: 838, w: 62, h: 62, gap: 14 };
+const MOD_SCALE = 0.9;              // x daño de molienda; además no se calienta con jefes
 
 // ---------- Velocímetro ----------
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
+// minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
+const MINI = { x: LEVER_X, y: 384, w: LEVER_W, h: SPEEDO.y - 384 - 16, behind: 10, ahead: 50 };   // behind/ahead en m
+// contador de monedas (arriba, centrado)
+const COIN_Y = 58;
+const fmtCoins = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const SPEED_BARS = [
 	{ color: 0x8bd35f, h: 54 }, { color: 0xe6bb35, h: 76 }, { color: 0xd23b22, h: 100 },
 ];
@@ -214,7 +332,9 @@ interface Rock {
 	row: number; x: number; hp: number; maxHp: number; hitT: number;
 	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Text;
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
+	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
 }
+interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; }
 interface Decor { img: Phaser.GameObjects.Image; row: number; }
 interface Token { color: number; charge: number; }   // color = índice en GEM_TYPES; charge 0..1
 interface TileIds { grass: number; solid: number[][]; trans: number[]; tunC: number[]; tunL: number[][]; tunR: number[][]; }
@@ -226,6 +346,9 @@ export default class DigTest extends Phaser.Scene {
 	private ids!: TileIds;
 	private depthPx = 0;
 	private dugRows = 0;
+	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
+	private launchBase?: Phaser.GameObjects.Image;
+	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
 
 	// taladro
 	private drilling = false;
@@ -299,17 +422,37 @@ export default class DigTest extends Phaser.Scene {
 	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Text } | null)[] = [];
 	private bugTipShown = false;
+	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
+
+	// modificadores
+	private boardMods: (BoardMod | null)[] = [];
+	private modTipShown = false;
+	private drillBuffMs = 0;
+	// ayuda contra rocas: mano que enseña a tocar y grietas de punto débil en los jefes
+	private weak: { img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Graphics; r: Rock; ox: number; oy: number; born: number; life: number; scale: number } | null = null;
+	private nextWeakAt = 0;
+	private contactRock: Rock | null = null;
+	private contactSince = 0;
+	private lastTapAt = 0;
+	private tapHintAt = 0;
+	private tapsDone = 0;              // no se reinicia entre mundos: cuando ya aprendió, la mano sale menos
+	private weakTipShown = false;
+	private modG!: Phaser.GameObjects.Graphics;           // broca diamante activa
 
 	// rocas y monedas
 	private rocks: Rock[] = [];
 	private decor: Decor[] = [];
+	private tunnelWalls!: TunnelWalls;   // paredes del túnel en bisel (profundidad)
+	private fgDecor!: ForegroundDecor;   // decoración lateral en primer plano (detrás del HUD)
 	private lastRockRow = 0;
 	private nextBossRow = RED_FROM;
+	private bossFx!: RockBossFx;      // jefe rocoso (arte del bicho de roca) para los jefes rojos
 	private noGemRows = new Set<number>();
 	private coins = 0;
 	private grinding = false;
 	private heat = 0;                  // 0..1
 	private overheatMs = 0;
+	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
 	private alertLevel = 0;            // 0..1 suavizado
@@ -325,7 +468,16 @@ export default class DigTest extends Phaser.Scene {
 	private lockCoins: Phaser.GameObjects.Image[] = [];
 
 	// HUD / debug
-	private hud!: Phaser.GameObjects.Text;
+	private coinIcon!: Phaser.GameObjects.Image;
+	private coinText!: Phaser.GameObjects.Text;
+	private coinShown = 0;        // valor animado del contador
+	private miniG!: Phaser.GameObjects.Graphics;
+	private miniRockG!: Phaser.GameObjects.Graphics;   // rocas y flecha, encima de los nombres de capa
+	private miniDepth!: Phaser.GameObjects.Text;
+	private miniLabels: Phaser.GameObjects.Text[] = [];
+	private rockScanRow = -1;     // última fila ya procesada por spawnRowRock
+	private rockForecast: { key: number; list: { row: number; red: boolean }[] } = { key: -2, list: [] };
+	private handleIcon!: Phaser.GameObjects.Image;
 	private speedNeedle!: Phaser.GameObjects.Graphics;
 	private speedText!: Phaser.GameObjects.Text;
 	private speedShown = 0;       // m/s suavizado
@@ -335,11 +487,27 @@ export default class DigTest extends Phaser.Scene {
 	private showDebug = false;
 	private debugG!: Phaser.GameObjects.Graphics;
 
+	// mundos y jefe final
+	private world = 1;
+	private finalRow = -1;             // fila del jefe final invocado (-1 = aún no)
+	private exiting = false;           // atravesando el jefe / cayendo al mundo siguiente
+	private dropY = 0;                 // desplazamiento vertical del taladro (caída entre mundos)
+	private mystery = 0;               // 0..1: ambiente del túnel misterioso tras el guardián
+	private mysteryFx?: Phaser.GameObjects.Particles.ParticleEmitter;
+	private worldText!: Phaser.GameObjects.Text;
+	private miniFinalLabel!: Phaser.GameObjects.Text;
+
 	constructor() {
 		super("DigTest");
 	}
 
-	create() {
+	create(data?: Partial<WorldCarry>) {
+		const carry = data && data.world ? data as WorldCarry : null;
+		this.world = carry ? carry.world : 1;
+		gemEra = eraOf(this.world);   // engarce de las gemas de este mundo
+		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
+		this.tweens.timeScale = 1;
+		this.applyWorldTheme();
 		this.chunks = []; this.emitters = []; this.worldGems = [];
 		// arranque como el mockup: Cuarzo en el núcleo y algunas gemas en los casilleros abiertos
 		this.tokens = Array(SLOTS + 1).fill(null);
@@ -352,17 +520,43 @@ export default class DigTest extends Phaser.Scene {
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
-		this.drag = null; this.gemsWithoutPair = 0;
+		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.bugTipShown = false;
-		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.grinding = false;
+		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
+		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
+		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
 		this.unlockRow = GEM_TYPES.map(() => -1000);
+		if (carry) {
+			// mundo nuevo: se conservan monedas, colección, núcleo y las mejores gemas (en los casilleros abiertos)
+			this.coins = carry.coins;
+			// era nueva (mundo 5, 9…): colección y tablero vuelven al inicio, ahora con gemas engarzadas
+			if (!carry.newEra) {
+				this.unlocked = GEM_TYPES.map((_, i) => !!carry.unlocked[i] || i < START_UNLOCKED);
+				this.tokens = Array(SLOTS + 1).fill(null);
+				const open = LOCK_PRICE.map((p, i) => p === 0 ? i : -1).filter(i => i >= 0);
+				carry.board.slice(0, open.length).forEach((t, k) => this.tokens[open[k]] = { ...t });
+				this.tokens[CORE] = carry.core ? { ...carry.core } : carry.board.length ? null : { color: 0, charge: 1 };
+			}
+		}
+		this.coins = save.get().coins;   // las monedas se guardan entre partidas (y la tienda las gasta)
 
-		this.cameras.main.setBackgroundColor(0x8fd3ff);
+		this.cameras.main.setBackgroundColor(worldTheme(this.world).sky);
 		this.buildTerrainTexture();
 		this.buildSpriteTextures();
+		this.buildFinalBossTexture();
+		this.bossFx = new RockBossFx(this);
+		this.fgDecor = new ForegroundDecor(this);
+		this.tunnelWalls = new TunnelWalls(this, row => BANDS[bandIndexForRow(row)]);
+
+		this.launchBase = this.textures.exists("launchBase")
+			? this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(1) : undefined;
+		if (this.launchBase) this.launchBase.setScale(W / this.launchBase.width);
+		this.launchBaseFront = this.textures.exists("launchBaseFront")
+			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
+		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
 
 		for (let i = 0; i < NCHUNKS; i++) {
 			const map = this.make.tilemap({ width: COLS, height: ROWS, tileWidth: T, tileHeight: T });
@@ -394,8 +588,9 @@ export default class DigTest extends Phaser.Scene {
 		// taladro (sprite del mockup) + brillo del núcleo en el ojo de buey
 		// vehículo: capas de Aseprite, todas del mismo tamaño y alineadas (la punta queda en TIP_Y)
 		this.textures.get("vehiculo").setFilter(Phaser.Textures.FilterMode.NEAREST);
+		const vehKey = vehicleKey(this);   // tienda: broca y pintura equipadas
 		const vx = -VEH_TIP_X * DP, vy = TIP_Y - VEH_H * DP;
-		const layer = (frame: string) => this.add.image(vx, vy, "vehiculo", frame).setOrigin(0, 0).setScale(DP);
+		const layer = (frame: string) => this.add.image(vx, vy, vehKey, frame).setOrigin(0, 0).setScale(DP);
 		this.rigBit = layer("broca_0");
 		this.rigLower = layer("cuerpoinferior_0");
 		this.rigUpper = layer("cuerpoSuperior_0");
@@ -420,6 +615,8 @@ export default class DigTest extends Phaser.Scene {
 
 		this.buildHud();
 		this.buildMatchPanel();
+		this.buildModSlots();
+		this.buildCrusher();
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
@@ -430,6 +627,9 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCatalog();
 
 		this.debugG = this.add.graphics().setDepth(50);
+		sfx.attach(this);
+		this.buildMuteButton();
+		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
 		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
 		this.input.keyboard!.on("keydown-UP", () => this.setThrottle(this.throttle + 0.1));
 		this.input.keyboard!.on("keydown-DOWN", () => this.setThrottle(this.throttle - 0.1));
@@ -437,17 +637,31 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 		if (process.env.NODE_ENV === "development") {
 			(window as any).__dig = this;   // para depurar desde la consola
+			// atajo de prueba: N salta al mundo siguiente (sin guardián ni taller)
+			this.input.keyboard!.on("keydown-N", () => { save.flush(this.coins); this.scene.start("DigTest", this.nextWorldCarry()); });
 			// atajo de prueba: U desbloquea todas las gemas
 			this.input.keyboard!.on("keydown-U", () => { this.unlocked = this.unlocked.map(() => true); this.flash("Todas desbloqueadas (dev)", "#ffffff"); });
+			// atajo de prueba: J abre todos los candados (para probar el jefe final)
+			this.input.keyboard!.on("keydown-J", () => {
+				for (let i = 0; i < SLOTS; i++) {
+					if (this.slotOpen[i]) continue;
+					this.slotOpen[i] = true;
+					this.lockImgs[i].setVisible(false); this.lockTexts[i].setVisible(false); this.lockCoins[i].setVisible(false);
+				}
+				this.flash("Tablero abierto (dev)", "#ffffff");
+			});
 		}
+		if (this.world > 1) this.enterWorldFx();
 	}
 
 	update(time: number, delta: number) {
 		const dt = delta / 1000;
+		save.syncCoins(this.coins);
+		this.updateCrusher(delta);
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
-		const moving = this.drilling && core !== null;      // sin combustible no avanza
+		const moving = this.drilling && core !== null && !this.exiting;      // sin combustible no avanza
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
@@ -461,14 +675,18 @@ export default class DigTest extends Phaser.Scene {
 			this.speedLines.setParticleAlpha({ start: 0.15 + 0.55 * this.speedFeel, end: 0 });
 		}
 		const boostMul = boosting ? MERGE_BOOST_MUL : 1;
+		if (this.drillBuffMs > 0) this.drillBuffMs = Math.max(0, this.drillBuffMs - delta);
+		const buffed = this.drillBuffMs > 0;
 
 		this.grinding = false;
 		const stalled = this.overheatMs > 0;
 		if (stalled) this.overheatMs = Math.max(0, this.overheatMs - delta);
 		if (moving && stalled) {
+			sfx.play("overheatAlarm");   // alarma repetida mientras está parado por calor
 			// sobrecalentado: no avanza ni muele, echa humo
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
+			this.burnFuel(dt);
 		} else if (moving) {
 			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul / band.hardness) * dt;
 			const rock = this.blockingRock();
@@ -480,11 +698,15 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1);
+				if (buffed && Math.random() < 0.35) {
+					this.starFx.setParticleTint(MOD_INFO.broca.color);
+					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
+				}
 				this.grindRock(rock, rock.dps * dt, time);
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
-				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE) {
-					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * dt;
+				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
+					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
 					if (this.heat >= 1) this.overheat();
 				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
@@ -503,14 +725,16 @@ export default class DigTest extends Phaser.Scene {
 			}
 			const sh = Math.round(1 + this.speedFeel * 3 + (boosting ? 1 : 0));
 			this.drill.x = W / 2 + Phaser.Math.Between(-sh, sh);
-			this.drill.y = Phaser.Math.Between(-sh, sh);
+			this.drill.y = Phaser.Math.Between(-sh, sh) + this.dropY;
 		} else {
-			this.drill.x = W / 2;
-			this.drill.y = 0;
+			const sh = this.exiting && this.dropY === 0 ? 4 : 0;   // atravesando al jefe: tiembla
+			this.drill.x = W / 2 + Phaser.Math.Between(-sh, sh);
+			this.drill.y = this.dropY + Phaser.Math.Between(-sh, sh);
 		}
 
 		this.updateLocks(time);
 		this.autoCore(delta);
+		this.rescueCheck(delta);
 		this.rescaleLeverOnCoreChange();
 
 		// núcleo: el brillo baja con el combustible y parpadea cuando queda poco
@@ -530,8 +754,13 @@ export default class DigTest extends Phaser.Scene {
 				this.coreGem.setScale(0.2);
 				this.tweens.add({ targets: this.coreGem, scale: 0.88, duration: 320, ease: "Back.easeOut" });
 			} else {
+				// se agotó: tiembla y desaparece justo cuando estalla la gema del núcleo (shatterCoreGem)
 				this.tweens.killTweensOf(this.coreGem);
-				this.tweens.add({ targets: this.coreGem, scale: 0, duration: 220, ease: "Cubic.easeIn",
+				const gx = this.coreGlow.x;
+				this.coreGem.setAlpha(1);
+				this.tweens.add({ targets: this.coreGem, x: { from: gx - 2, to: gx + 2 }, duration: 40, yoyo: true, repeat: 5,
+					onComplete: () => this.coreGem.setX(gx) });
+				this.tweens.add({ targets: this.coreGem, scale: 0, delay: 400, duration: 60, ease: "Cubic.easeIn",
 					onComplete: () => { if (this.coreGemType < 0) this.coreGem.setVisible(false); } });
 			}
 		}
@@ -539,6 +768,7 @@ export default class DigTest extends Phaser.Scene {
 			const shade = Math.round(255 * (0.45 + 0.55 * Math.min(1, fuel * 1.6)));
 			this.coreGem.setTint(Phaser.Display.Color.GetColor(shade, shade, shade)).setAlpha(low ? 0.45 : 1);
 		}
+		this.shakeCoreGem(c !== null && (this.overheatMs > 0 || this.heat > HEAT_SHAKE_FROM));
 
 		// mover terreno y reciclar chunks
 		const cam = Math.round(this.depthPx - TIP_Y);
@@ -549,6 +779,13 @@ export default class DigTest extends Phaser.Scene {
 			}
 			chunk.layer.y = chunk.startRow * T - cam;
 		}
+		this.tunnelWalls.update(cam, this.dugRows, UI_Y);
+		if (this.launchBase) {
+			// el piso de la base tapa la fila de pasto; sube con el terreno al excavar
+			const by = -cam + LAUNCH_BASE_SINK;
+			this.launchBase.setY(by).setVisible(by > 0);
+			this.launchBaseFront?.setY(by).setVisible(by > 0);
+		}
 		this.rocks.forEach(r => {
 			const y = r.row * T - cam;
 			const shake = this.grinding && r === this.blockingRock() ? Phaser.Math.Between(-3, 3) : 0;
@@ -556,7 +793,9 @@ export default class DigTest extends Phaser.Scene {
 			r.crack.setPosition(r.x + shake, y);
 			r.img.setVisible(y < UI_Y - 30); r.crack.setVisible(y < UI_Y - 30 && r.hp < r.maxHp);
 			this.drawRockBar(r, y);
+			this.bossFx.update(r, time);
 		});
+		this.updateTapHelp(time);
 		this.rocks = this.rocks.filter(r => {
 			if (r.row * T - cam > -200) return true;
 			r.img.destroy(); r.crack.destroy(); r.bar.destroy(); r.dpsText.destroy();
@@ -570,12 +809,15 @@ export default class DigTest extends Phaser.Scene {
 			return true;
 		});
 		this.animateBoardBugs(time);
+		this.animateBoardMods(time);
 		this.decor = this.decor.filter(d => {
 			const y = d.row * T - cam;
 			if (y < -150) { d.img.destroy(); return false; }
 			d.img.setY(y).setVisible(y < UI_Y - 30);
 			return true;
 		});
+		// primer plano lateral: no salen nuevos cerca del guardián (es más ancho que el canal)
+		this.fgDecor.update(this.depthPx, time, this.darkLevel, this.finalRow >= 0 && this.finalRow * T - this.depthPx < 2200);
 		this.worldGems = this.worldGems.filter(g => {
 			const y = g.row * T + T / 2 - cam;
 			if (y < -T * 2) { g.img.destroy(); g.glow?.destroy(); return false; }
@@ -602,20 +844,18 @@ export default class DigTest extends Phaser.Scene {
 		if (!moving) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 		if (!stalled && this.heat < 0.6) this.rigTint(null);
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
-		this.animateRig(time, dt, moving && !stalled, core ? corePower(core.color) * boostMul : 0);
+		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
-		// HUD
-		this.hud.setText([
-			`${Math.max(0, Math.floor(this.depthPx / T))} m · ${band.name}`,
-			c ? `Combustible ${Math.ceil(fuel * 100)}%` : "SIN COMBUSTIBLE",
-			`Potencia ${Math.round((moving && c ? this.throttle * corePower(c.color) * boostMul : 0) * 100)}%`,
-			`Gemas ${this.unlocked.filter(u => u).length}/${GEM_TYPES.length}`,
-			`Monedas: ${this.coins}`
-		]);
-		const noFuel = this.drilling && !c;
+		this.updateCoinHud(dt);
+		this.drawMinimap(time);
+		const noFuel = this.drilling && !c && !this.exiting;
+		if (noFuel && !this.warn.visible) sfx.play("noFuel");
+		sfx.drill(moving || this.exiting, this.exiting ? 1 : this.throttle, core ? corePower(core.color) * boostMul : 1, this.grinding, boosting, stalled);
 		this.warn.setVisible(noFuel);
+		// con el tablero completamente desbloqueado, el guardián queda fijado más abajo (solo)
+		if (this.finalRow < 0 && !this.exiting && this.slotOpen.every(o => o)) this.summonFinal();
 		if (noFuel) this.warn.setText("SIN COMBUSTIBLE\narrastra una gema\nal núcleo");
 
 		this.drawDebug();
@@ -653,6 +893,7 @@ export default class DigTest extends Phaser.Scene {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: "#ffffff", align: "center", lineSpacing: 2,
 			stroke: "#5c120c", strokeThickness: 5
 		}).setOrigin(0.5).setDepth(32);
+		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, 0, "powerIcon").setDepth(32);
 
 		// toda la zona de la palanca responde: tocar o arrastrar
 		const zone = this.add.zone(LEVER_X, UI_Y - 20, LEVER_W, UI_H + 40).setOrigin(0, 0).setDepth(33)
@@ -665,7 +906,7 @@ export default class DigTest extends Phaser.Scene {
 		this.startLeverHint();
 	}
 
-	/** Al inicio, hasta que el jugador la mueva: el mango late, un "fantasma" sube y dice ¡SÚBELA! */
+	/** Al inicio, hasta que el jugador la mueva: el mango late, un "fantasma" sube y flechas ▲▲ */
 	private startLeverHint() {
 		const cx = LEVER_X + LEVER_W / 2;
 		const y0 = this.leverY(0) + HANDLE_H / 2, y1 = this.leverY(0.85) + HANDLE_H / 2;
@@ -674,12 +915,12 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: ghost, y: y1, alpha: { from: 0.55, to: 0 }, duration: 900, ease: "Cubic.easeOut",
 			repeat: -1, repeatDelay: 350 });
 		const ly = this.leverY(0) - 6;
-		const label = this.add.text(cx, ly, "▲\n¡SÚBELA!", {
+		const label = this.add.text(cx, ly, "▲▲", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: "#ffd23f", align: "center",
 			stroke: "#000000", strokeThickness: 6, lineSpacing: -4
 		}).setOrigin(0.5, 1).setDepth(40);
 		this.tweens.add({ targets: label, y: ly - 16, duration: 380, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-		this.tweens.add({ targets: [this.handle, this.handleText, this.handleShadow], scaleX: 1.07, scaleY: 1.07,
+		this.tweens.add({ targets: [this.handle, this.handleText, this.handleShadow, this.handleIcon], scaleX: 1.07, scaleY: 1.07,
 			duration: 420, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.leverHint = [ghost, label];
 	}
@@ -688,8 +929,8 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.leverHint.length) return;
 		this.leverHint.forEach(o => { this.tweens.killTweensOf(o); o.destroy(); });
 		this.leverHint = [];
-		this.tweens.killTweensOf([this.handle, this.handleText, this.handleShadow]);
-		[this.handle, this.handleText, this.handleShadow].forEach(o => o.setScale(1));
+		this.tweens.killTweensOf([this.handle, this.handleText, this.handleShadow, this.handleIcon]);
+		[this.handle, this.handleText, this.handleShadow, this.handleIcon].forEach(o => o.setScale(1));
 	}
 
 	/** y (arriba) del mango para una potencia dada: 1 = arriba, 0 = abajo. */
@@ -710,13 +951,15 @@ export default class DigTest extends Phaser.Scene {
 
 		const y = this.leverY(t) + HANDLE_H / 2;
 		this.handle.setY(y);
-		this.handleText.setY(y);
+		this.handleText.setY(y + 22);
+		this.handleIcon.setY(y - 30).setAlpha(t === 0 ? 0.6 : 1);
 		this.handleShadow.setY(y + 8);
 		if (t > 0) this.stopLeverHint();
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
-		this.handleText.setText(t === 0 ? "OFF" : `DRILL\n${Math.round(t * 100)}%`)
-			.setFontSize(t === 0 ? 36 : 30).setAlpha(t === 0 ? 0.7 : 1);
+		this.handleText.setText(t === 0 ? "off" : `power\n${Math.round(t * 100)}%`)
+			.setFontSize(t === 0 ? 32 : 28).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
 		if (changed && t === 0) this.cameras.main.shake(80, 0.002);
+		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
 	}
 
 	// =====================================================================
@@ -788,7 +1031,7 @@ export default class DigTest extends Phaser.Scene {
 	private updateLocks(time: number) {
 		for (let i = 0; i < SLOTS; i++) {
 			if (this.slotOpen[i]) continue;
-			const can = this.coins >= LOCK_PRICE[i];
+			const can = this.coins >= this.lockPrice(i);
 			this.lockTexts[i].setColor(can ? "#9dff6b" : "#c9b27a");
 			this.lockCoins[i].setAlpha(can ? 1 : 0.6);
 			this.lockImgs[i].setScale(can ? 1 + 0.08 * Math.sin(time / 160 + i) : 1).setAlpha(can ? 1 : 0.75);
@@ -797,19 +1040,24 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Tocar un candado: si alcanzan las monedas, se paga y se abre. */
 	private tryBuySlot(i: number) {
-		const price = LOCK_PRICE[i];
+		const price = this.lockPrice(i);
 		if (this.coins < price) {
-			this.flash(`Te faltan ${price - this.coins} monedas`, "#ffb3a7");
 			const lock = this.lockImgs[i];
+			this.iconPop(lock.x, lock.y - 40, "✕", "#ff6b5e", 30);
+			const c = this.add.image(lock.x, lock.y - 40, "coin").setDepth(84).setScale(0.8);
+			this.tweens.add({ targets: c, alpha: 0, y: c.y - 40, delay: 500, duration: 400, onComplete: () => c.destroy() });
+			this.lockTexts[i].setColor("#ff6b5e");
+			sfx.play("locked");
 			this.tweens.add({ targets: lock, x: lock.x + 6, duration: 50, yoyo: true, repeat: 3 });
 			return;
 		}
 		this.coins -= price;
 		this.slotOpen[i] = true;
+		sfx.play("pay");
 		const r = this.slotRect(i);
 		// las monedas "pagan": vuelan del HUD al candado
 		for (let k = 0; k < Math.min(price, 12); k++) {
-			const c = this.add.image(110, 126, "coin").setDepth(46).setScale(0.8);
+			const c = this.add.image(this.coinIcon.x, this.coinIcon.y, "coin").setDepth(46).setScale(0.8);
 			this.tweens.add({ targets: c, x: r.cx, y: r.cy, duration: 380, delay: k * 35, ease: "Cubic.easeIn", onComplete: () => c.destroy() });
 		}
 		const delay = Math.min(price, 12) * 35 + 300;
@@ -827,8 +1075,13 @@ export default class DigTest extends Phaser.Scene {
 			this.starFx.setParticleTint(0xf2c94c);
 			this.starFx.explode(10, r.cx, r.cy);
 			this.cameras.main.shake(100, 0.003);
-			this.flash("¡Nuevo casillero!", "#f2c94c");
+			sfx.play("unlock");
 		});
+	}
+
+	/** Precio de un candado en el mundo actual. */
+	private lockPrice(i: number) {
+		return Math.round(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, this.world - 1));
 	}
 
 	/** Gasta la carga de la gema del núcleo según la palanca. */
@@ -836,19 +1089,60 @@ export default class DigTest extends Phaser.Scene {
 		const core = this.tokens[CORE];
 		if (!core) return;
 		const before = core.charge;
-		core.charge = before - (this.throttle * dt) / fuelSeconds(core.color);
-		if (before >= 0.2 && core.charge < 0.2) this.flash("Combustible bajo", "#ff9f43");
+		// calentándose contra un jefe rojo la gema se consume más rápido
+		const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * (this.overheatMs > 0 ? 1 : this.heat);
+		core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
 		if (core.charge <= 0) {
-			const r = this.slotRect(CORE);
-			const color = GEM_TYPES[core.color].color;
+			// la gema agotada se destruye (no vuelve al tablero)
 			this.tokens[CORE] = null;
 			this.arriving[CORE] = 0;
-			const ring = this.add.circle(r.cx, r.cy, 30, color, 0.8).setDepth(36);
-			this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
-			this.flash("¡Núcleo agotado!", "#ff6b5e");
-			this.cameras.main.shake(150, 0.004);
+			this.shatterCoreGem(core.color);
 		}
 		this.updateSlots();
+	}
+
+	/** La gema del núcleo se queda sin combustible: se apaga, tiembla, se agrieta y estalla en esquirlas.
+	 *  Mientras dura, el núcleo queda "ocupado" para que la siguiente gema entre después del estallido. */
+	private shatterCoreGem(type: number) {
+		const r = this.slotRect(CORE);
+		const color = GEM_TYPES[type].color;
+		this.hiddenSlots.add(CORE);   // autoCore espera a que haya terminado
+		sfx.play("coreCrack");
+		const gem = this.add.image(r.cx, r.cy, gemKey(type)).setScale(1.25).setDepth(80).setTint(0x8a8a8a);
+		// 1) tiembla cada vez más y se encoge un poco (se está rompiendo)
+		this.tweens.add({ targets: gem, x: { from: r.cx - 3, to: r.cx + 3 }, duration: 40, yoyo: true, repeat: 5 });
+		this.tweens.add({ targets: gem, scale: 1.1, angle: Phaser.Math.Between(-12, 12), duration: 420, ease: "Sine.easeIn" });
+		this.time.delayedCall(260, () => gem.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL));
+		// 2) estallido: destello, onda, esquirlas y polvo del color de la gema
+		this.time.delayedCall(440, () => {
+			gem.destroy();
+			sfx.play("coreShatter");
+			const flash = this.add.circle(r.cx, r.cy, 34, 0xffffff, 0.95).setDepth(81).setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: flash, scale: 1.8, alpha: 0, duration: 180, onComplete: () => flash.destroy() });
+			const ring = this.add.circle(r.cx, r.cy, 30, color, 0).setStrokeStyle(5, color, 0.9).setDepth(36);
+			this.tweens.add({ targets: ring, scale: 2.8, alpha: 0, duration: 480, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+			this.burstFx.setParticleTint(color);
+			this.burstFx.explode(22, r.cx, r.cy);
+			this.burstFx.setParticleTint(0x4a4f5a);
+			this.burstFx.explode(10, r.cx, r.cy);   // ceniza: la gema ya no sirve
+			const n = 8;
+			for (let k = 0; k < n; k++) {
+				const a = (k / n) * Math.PI * 2 + Phaser.Math.FloatBetween(-0.3, 0.3);
+				const d = Phaser.Math.Between(60, 110), sz = Phaser.Math.Between(8, 15);
+				const shard = this.add.triangle(r.cx, r.cy, 0, 0, sz, sz * 0.35, sz * 0.3, sz * 1.2, color)
+					.setStrokeStyle(2, 0xffffff, 0.6).setDepth(80).setAngle(Phaser.Math.Between(0, 360));
+				this.tweens.add({ targets: shard, x: r.cx + Math.cos(a) * d, duration: 600, ease: "Cubic.easeOut" });
+				this.tweens.add({ targets: shard, y: r.cy + Math.sin(a) * d + 70, duration: 600, ease: "Quad.easeIn" });
+				this.tweens.add({ targets: shard, angle: shard.angle + Phaser.Math.Between(-360, 360), alpha: 0, scale: 0.4,
+					duration: 600, onComplete: () => shard.destroy() });
+			}
+			// la gema del ojo de buey estalla a la vez
+			const m = this.coreGem.getWorldTransformMatrix();
+			this.burstFx.setParticleTint(color);
+			this.burstFx.explode(10, m.tx, m.ty);
+			this.cameras.main.shake(180, 0.006);
+		});
+		this.time.delayedCall(950, () => this.hiddenSlots.delete(CORE));
 	}
 
 	/** Panel estilo pizarra: sombra, contorno oscuro, borde claro, cuerpo oscuro con brillo arriba. */
@@ -905,7 +1199,7 @@ export default class DigTest extends Phaser.Scene {
 				const open = this.slotOpen[i];
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
-				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, `${LOCK_PRICE[i]}`, {
+				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, `${this.lockPrice(i)}`, {
 					fontFamily: "Arial", fontStyle: "bold", fontSize: "16px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 				}).setOrigin(0, 0.5).setDepth(33).setVisible(!open));
 			}
@@ -1013,6 +1307,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private updatePreview(x: number, y: number) {
+		this.crusherHover(this.inCrusher(x, y));
 		const to = this.slotAt(x, y);
 		const from = this.drag!.from;
 		const a = this.tokens[from], b = to >= 0 ? this.tokens[to] : null;
@@ -1039,6 +1334,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.drag || !this.canDrag(i)) return;
 		const img = this.add.image(p.x, p.y, gemKey(this.tokens[i]!.color)).setScale(1.5).setDepth(80);
 		this.drag = { from: i, img };
+		sfx.play("pickup");
 		this.tweens.add({ targets: img, scale: 1.65, duration: 100, yoyo: true });
 		this.updateSlots();
 	}
@@ -1058,12 +1354,17 @@ export default class DigTest extends Phaser.Scene {
 		this.previewText.setVisible(false);
 		const { from, img } = this.drag;
 		this.drag = null;
+		this.crusherHover(false);
+		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
 		const to = this.slotAt(p.x, p.y);
 		const cr = this.slotRect(CORE);
 		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
-			this.flash("El núcleo usa solo tu gema más poderosa", "#7ff6ff");
+			this.iconPop(cr.x + cr.w / 2, cr.y + cr.h / 2, "✕", "#ff6b5e");
+			sfx.play("nope");
 		}
 		const landed = to >= 0 && to !== from && this.drop(from, to);
+		if (landed && !this.mergedNow) sfx.play("drop");
+		this.mergedNow = false;
 		const r = this.slotRect(landed ? to : from);
 		this.tweens.add({
 			targets: img, x: r.cx, y: r.cy, scale: 1.25, duration: landed ? 80 : 160, ease: "Cubic.easeOut",
@@ -1075,7 +1376,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Suelta la gema de `a` en `b`. Devuelve true si algo cambió. */
 	private drop(a: number, b: number): boolean {
 		if (a === CORE || b === CORE) return false;         // el núcleo solo cambia solo
-		if (b < SLOTS && this.boardBugs[b]) return false;   // casillero ocupado por un bicho
+		if (b < SLOTS && this.slotBlocked(b)) return false;   // casillero ocupado por un bicho o un modificador
 		const ta = this.tokens[a]!, tb = this.tokens[b];
 		if (this.arriving[b] > 0.001) return false;
 
@@ -1090,13 +1391,16 @@ export default class DigTest extends Phaser.Scene {
 		// pero su tiempo de combustible usa el multiplicador (mayor) de su tipo
 		if (tb.color === ta.color) {
 			const next = ta.color + 1;
-			if (next >= GEM_TYPES.length) { this.flash("Nivel máximo", "#ffffff"); return false; }
+			if (next >= GEM_TYPES.length) { const rb = this.slotRect(b); this.iconPop(rb.cx, rb.cy - 30, "MAX", "#ffd23f", 26); sfx.play("nope"); return false; }
 			this.tokens[b] = { color: next, charge: Math.min(1, ta.charge + tb.charge) };   // las cargas se suman (máx. 100 %)
 			this.tokens[a] = null;
 			const discovering = !this.unlocked[next];
+			this.mergedNow = true;
+			sfx.play("merge", tierOf(next));
 			this.mergeFx(b, next);
 			this.mergeBoost(next, b);
-			this.autoCoreWait = discovering ? 2000 : AUTO_CORE_DELAY;   // deja terminar el festejo de "¡NUEVA!"
+			this.maybeDropMod(b, next);
+			this.autoCoreWait = discovering ? 2000 : AUTO_CORE_DELAY;   // deja terminar el festejo de gema nueva
 			return true;
 		}
 
@@ -1176,15 +1480,10 @@ export default class DigTest extends Phaser.Scene {
 			this.cameras.main.shake(90 + tier * 25, 0.0025 + tier * 0.0012);
 			// etiqueta flotante con nombre, rareza y combustible
 			const t = this.tokens[slot];
-			const label = this.add.text(r.cx, r.y - (isNew ? 30 : 4), `${GEM_TYPES[type].name} ${pips(type)}`, {   // si es nueva, deja sitio al cartel
-				fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: css(tierCol), stroke: "#1a0f0d", strokeThickness: 6
-			}).setOrigin(0.5, 1).setDepth(82).setScale(0.3);
-			label.setX(Phaser.Math.Clamp(r.cx, label.width / 2 + 6, W - label.width / 2 - 6));
-			const sub = t ? this.add.text(label.x, label.y + 22, `+${Math.round(t.charge * fuelSeconds(type))}s`, {
-				fontFamily: "Arial", fontStyle: "bold", fontSize: "16px", color: "#ffffff", stroke: "#1a0f0d", strokeThickness: 5
+			// solo los segundos de combustible que trae (el nombre está en la colección)
+			const sub = t ? this.add.text(Phaser.Math.Clamp(r.cx, 40, W - 40), r.y - (isNew ? 26 : 0), `+${Math.round(t.charge * fuelSeconds(type))}s`, {
+				fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: css(tierCol), stroke: "#1a0f0d", strokeThickness: 5
 			}).setOrigin(0.5, 1).setDepth(82).setAlpha(0) : null;
-			this.tweens.add({ targets: label, scale: 1, duration: 220, ease: "Back.easeOut" });
-			this.tweens.add({ targets: label, y: label.y - 50, alpha: 0, delay: 650, duration: 450, onComplete: () => label.destroy() });
 			if (sub) {
 				this.tweens.add({ targets: sub, alpha: 1, y: sub.y - 14, duration: 200, delay: 120 });
 				this.tweens.add({ targets: sub, y: sub.y - 60, alpha: 0, delay: 750, duration: 450, onComplete: () => sub.destroy() });
@@ -1195,8 +1494,9 @@ export default class DigTest extends Phaser.Scene {
 		if (slot === CORE) this.coreEquipped();
 	}
 
-	/** Primera vez que se crea un tipo de gema: rayos de luz, "¡NUEVA!", confeti. */
+	/** Primera vez que se crea un tipo de gema: rayos de luz, estrella, confeti. */
 	private discoverFx(slot: number, type: number) {
+		sfx.play("discover");
 		const r = this.slotRect(slot);
 		const tierCol = TIER_COLORS[tierOf(type)];
 		// rayos girando detrás de la gema
@@ -1209,9 +1509,9 @@ export default class DigTest extends Phaser.Scene {
 		this.confettiFx.explode(36, r.cx, r.cy);
 		this.starFx.setParticleTint(tierCol);
 		this.time.delayedCall(250, () => this.starFx.explode(10, r.cx, r.cy));
-		// cartel "¡NUEVA!" pegado al casillero
-		const badge = this.add.text(r.cx, r.y + 6, "¡NUEVA!", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "20px", color: "#1a0f0d", backgroundColor: "#ffd23f", padding: { x: 7, y: 3 }
+		// estrella de "nueva" pegada al casillero
+		const badge = this.add.text(r.cx, r.y + 6, "★", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "38px", color: "#ffd23f", stroke: "#1a0f0d", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(83).setScale(0).setAngle(-8);
 		badge.setX(Phaser.Math.Clamp(r.cx, badge.width / 2 + 6, W - badge.width / 2 - 6));
 		this.tweens.add({ targets: badge, scale: 1.15, duration: 260, delay: 150, ease: "Back.easeOut" });
@@ -1220,7 +1520,6 @@ export default class DigTest extends Phaser.Scene {
 		// la gema se balancea y el contador de la colección late
 		this.time.delayedCall(450, () => this.tweens.add({ targets: this.slotFill[slot], angle: { from: -14, to: 14 }, duration: 160, yoyo: true, repeat: 2,
 			onComplete: () => this.slotFill[slot].setAngle(0) }));
-		this.tweens.add({ targets: this.hud, scale: 1.08, duration: 120, yoyo: true, repeat: 1 });
 		// pausa dramática: un pelín de cámara lenta
 		this.tweens.timeScale = 0.55;
 		this.time.delayedCall(220, () => { this.tweens.timeScale = 1; });
@@ -1229,7 +1528,7 @@ export default class DigTest extends Phaser.Scene {
 	/** "Cambio de marcha": la gema nueva sube la velocidad máxima; se muestra junto al velocímetro con un empujón. */
 	private gearUp(ratio: number) {
 		const { x, y, w } = SPEEDO;
-		const t = this.add.text(x + w / 2, y - 8, `VELOCIDAD\n×${ratio.toFixed(1)}`, {
+		const t = this.add.text(x + w / 2, y - 8, `▲ ×${ratio.toFixed(1)}`, {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#7ff6ff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 6, lineSpacing: -2
 		}).setOrigin(0.5, 1).setDepth(60).setScale(0.3);
@@ -1251,8 +1550,6 @@ export default class DigTest extends Phaser.Scene {
 		if (k < 1) {
 			this.gearUp(1 / k);
 			// más potente: la palanca baja y se invita a subirla
-			// después del aviso "Núcleo: ..." que sale cuando la gema llega
-			this.time.delayedCall(500, () => this.flash(`¡Más potencia! Sube la palanca (máx. ${Math.round(corePower(core.color) * 100)}%)`, "#7ff6ff"));
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			const arrow = this.add.text(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 6, "▲", {
 				fontFamily: "Arial", fontSize: "34px", color: "#7ff6ff", stroke: "#000000", strokeThickness: 5
@@ -1276,7 +1573,7 @@ export default class DigTest extends Phaser.Scene {
 
 	private collectBug(b: { img: Phaser.GameObjects.Image; row: number }) {
 		this.worldBugs = this.worldBugs.filter(x => x !== b);
-		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.boardBugs[i]);
+		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
 		if (slot < 0) {
 			// sin sitio: se escapa por el costado
 			this.tweens.add({ targets: b.img, x: b.img.x < W / 2 ? -60 : W + 60, angle: 90, duration: 700, onComplete: () => b.img.destroy() });
@@ -1293,11 +1590,99 @@ export default class DigTest extends Phaser.Scene {
 			targets: b.img, x: r.cx, y: r.cy, scale: 1, duration: 450, ease: "Cubic.easeIn",
 			onComplete: () => {
 				bug.ready = true;
+				sfx.play("bugLand");
 				this.tweens.add({ targets: b.img, scaleX: 1.2, scaleY: 0.85, duration: 90, yoyo: true });
-				if (!this.bugTipShown) { this.bugTipShown = true; this.flash("¡Un bicho! Tócalo varias veces para aplastarlo", "#ffb3a7"); }
+				if (!this.bugTipShown) { this.bugTipShown = true; this.tapHint(r.cx, r.cy, 0xffb3a7); }
 			}
 		});
 		this.updateSlots();
+	}
+
+	/** Sin combustible: no hay gema en el núcleo ni gemas con carga en el tablero (ni gemas llegando). */
+	private outOfFuel() {
+		if (this.tokens[CORE] || this.hiddenSlots.size) return false;
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i];
+			if (t && (t.charge >= 0.01 || this.arriving[i] > 0.001)) return false;
+		}
+		return true;
+	}
+
+	/** Reserva baja: la gema del núcleo está por agotarse y quedan pocas gemas con carga en el tablero. */
+	private lowFuel() {
+		const core = this.tokens[CORE];
+		if (!core || core.charge >= LOW_FUEL_CORE || this.hiddenSlots.size) return false;
+		let n = 0;
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i];
+			if (t && (t.charge >= 0.01 || this.arriving[i] > 0.001)) n++;
+		}
+		return n <= LOW_FUEL_BOARD_GEMS;
+	}
+
+	/** Bichos de rescate: sin combustible llega uno; con la reserva baja llegan más seguido (hasta LOW_FUEL_MAX_BUGS). */
+	private rescueCheck(delta: number) {
+		const out = this.outOfFuel(), low = !out && this.lowFuel();
+		const bugs = this.boardBugs.filter(b => b).length;
+		if ((!out && !low) || bugs >= (out ? 1 : LOW_FUEL_MAX_BUGS)) { this.rescueWait = 0; return; }
+		this.rescueWait += delta;
+		if (this.rescueWait < (out ? RESCUE_DELAY : LOW_FUEL_BUG_EVERY)) return;
+		this.rescueWait = 0;
+		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
+		if (slot < 0) return;
+		// entra caminando desde el costado de la pantalla
+		const r = this.slotRect(slot);
+		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
+		const hpText = this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
+		}).setOrigin(1, 1).setDepth(36);
+		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
+		this.boardBugs[slot] = bug;
+		this.tweens.add({ targets: img, y: { from: r.cy - 6, to: r.cy + 6 }, duration: 90, yoyo: true, repeat: 4 });
+		this.tweens.add({
+			targets: img, x: r.cx, duration: 800, ease: "Sine.easeOut",
+			onComplete: () => {
+				bug.ready = true;
+				sfx.play("bugLand");
+				this.tweens.add({ targets: img, scaleX: 1.2, scaleY: 0.85, duration: 90, yoyo: true });
+				this.tapHint(r.cx, r.cy, 0xffb3a7);
+			}
+		});
+		this.updateSlots();
+	}
+
+	/** Al aplastar un bicho sin combustible (o con la reserva baja): suelta gemas de bajo nivel que vuelan a casilleros libres. */
+	private dropRescueGems(x: number, y: number) {
+		const low = [0, 1, 2].filter(t => this.unlocked[t]);
+		const types = low.length ? low : [0];
+		let dropped = 0;
+		for (let k = 0; k < RESCUE_GEMS; k++) {
+			const type = Phaser.Utils.Array.GetRandom(types);
+			const slot = this.findSlot(this.tokens, type);
+			if (slot < 0) break;
+			const tok = this.tokens[slot]!;
+			const add = Math.min(RESCUE_CHARGE, 1 - tok.charge);
+			if (add <= 0) continue;
+			tok.charge += add;
+			this.arriving[slot] += add;
+			dropped++;
+			const r = this.slotRect(slot);
+			const gem = this.add.image(x, y, gemKey(type)).setDepth(48).setScale(0.3);
+			const glow = this.add.circle(x, y, 22, GEM_TYPES[type].color, 0.5).setDepth(47).setBlendMode(Phaser.BlendModes.ADD);
+			// salta del bicho y luego vuela a su casillero
+			this.tweens.add({ targets: [gem, glow], y: y - 70 - k * 20, x: x + (k - (RESCUE_GEMS - 1) / 2) * 50, scale: 1.1,
+				duration: 260, ease: "Back.easeOut" });
+			this.tweens.add({
+				targets: [gem, glow], x: r.cx, y: r.cy, scale: 0.9, delay: 380 + k * 120, duration: 380, ease: "Cubic.easeIn",
+				onComplete: () => {
+					gem.destroy(); glow.destroy();
+					this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
+					this.starFx.explode(6, r.cx, r.cy);
+					this.tweens.add({ targets: this.slotFill[slot], scale: 1.5, duration: 120, yoyo: true });
+					this.updateSlots();
+				}
+			});
+		}
 	}
 
 	/** Los bichos en el tablero se mueven: patitas (giro) y pequeños pasos dentro del casillero. */
@@ -1321,6 +1706,7 @@ export default class DigTest extends Phaser.Scene {
 		this.burstFx.explode(6, x, y);
 		this.cameras.main.shake(60, 0.002);
 		if (bug.hp > 0) {
+			sfx.play("bugHit");
 			// golpe: se aplasta un momento y parpadea en rojo
 			this.tweens.killTweensOf(bug.img);
 			bug.img.setScale(1);
@@ -1329,9 +1715,18 @@ export default class DigTest extends Phaser.Scene {
 			this.time.delayedCall(70, () => bug.img.clearTint());
 			return;
 		}
-		// ¡splat!
+		this.killBug(i);
+	}
+
+	/** Aplasta del todo el bicho del casillero `i` (splat, monedas). */
+	private killBug(i: number) {
+		const bug = this.boardBugs[i];
+		if (!bug) return;
+		const x = bug.img.x, y = bug.img.y;
 		this.boardBugs[i] = null;
 		bug.hpText.destroy();
+		sfx.play("bugSquash");
+		if (this.outOfFuel() || this.lowFuel()) this.time.delayedCall(200, () => this.dropRescueGems(x, y));
 		this.tweens.killTweensOf(bug.img);
 		this.tweens.add({ targets: bug.img, scaleX: 1.6, scaleY: 0.2, alpha: 0, duration: 260, ease: "Cubic.easeOut", onComplete: () => bug.img.destroy() });
 		const splat = this.add.circle(x, y, 30, 0x8a4a1a, 0.85).setDepth(34).setScale(0.3);
@@ -1345,48 +1740,549 @@ export default class DigTest extends Phaser.Scene {
 		for (let k = 0; k < BUG_COINS; k++) {
 			const coin = this.add.image(x, y, "coin").setDepth(46);
 			this.tweens.add({
-				targets: coin, x: 110, y: 126, scale: 0.6, duration: 520, delay: 120 + k * 80, ease: "Cubic.easeIn",
-				onComplete: () => { coin.destroy(); this.coins++; }
+				targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 120 + k * 80, ease: "Cubic.easeIn",
+				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); }
 			});
 		}
-		const label = this.add.text(x, y - 30, "¡SPLAT!", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "26px", color: "#9be35a", stroke: "#1a0f0d", strokeThickness: 6
-		}).setOrigin(0.5).setDepth(47).setScale(0.4);
-		this.tweens.add({ targets: label, scale: 1, duration: 160, ease: "Back.easeOut" });
-		this.tweens.add({ targets: label, y: y - 80, alpha: 0, delay: 400, duration: 500, onComplete: () => label.destroy() });
 		this.updateSlots();
 	}
 
+	// ---------- trituradora (destruir gemas) ----------
+
+	private crusherGlow!: Phaser.GameObjects.Arc;
+	private crusherGears: Phaser.GameObjects.Image[] = [];
+	private crusherCoin!: Phaser.GameObjects.Image;
+	private crusherText!: Phaser.GameObjects.Text;
+	private crusherSpin = 0;          // giro extra de los engranajes tras moler (se apaga solo)
+	private crusherHot = false;       // hay una gema arrastrada encima
+	private crushTaught = false;      // ya destruyó una gema: deja de enseñar el gesto
+	private stuckMs = 0;              // tiempo con el tablero lleno y sin parejas
+
+	private crushRect() {
+		const { x, y, w, h } = CRUSH_BOX;
+		return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+	}
+
+	private inCrusher(x: number, y: number) {
+		const r = this.crushRect();
+		return x >= r.x - 10 && x <= r.x + r.w + 10 && y >= r.y - 10 && y <= r.y + r.h + 10;
+	}
+
+	/** Engranaje de la trituradora (pixel art). */
+	private buildCrusherTextures() {
+		this.canvasTex("crushGear", 32, 32, ctx => {
+			const c = 16;
+			const teeth = (r: number, w: number, color: string) => {
+				ctx.fillStyle = color;
+				for (let k = 0; k < 6; k++) { ctx.save(); ctx.translate(c, c); ctx.rotate(k * Math.PI / 3); ctx.fillRect(-w / 2, -r, w, r); ctx.restore(); }
+			};
+			const disc = (r: number, color: string) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(c, c, r, 0, Math.PI * 2); ctx.fill(); };
+			teeth(16, 10, "#0a0e14"); disc(12.5, "#0a0e14");      // contorno
+			teeth(14, 6, "#9aa6ba"); disc(10.5, "#9aa6ba");       // metal
+			ctx.fillStyle = "#dfe7f2"; ctx.beginPath(); ctx.arc(c, c, 10.5, Math.PI * 1.0, Math.PI * 1.5); ctx.lineTo(c, c); ctx.fill();   // brillo arriba-izq.
+			disc(5.5, "#0a0e14"); disc(4, "#5c6678"); disc(1.8, "#0a0e14");   // eje
+		}, false);
+	}
+
+	/** Casillero de la trituradora, a la derecha de los modificadores: dos engranajes que muelen la gema que le sueltes. */
+	private buildCrusher() {
+		const r = this.crushRect();
+		const g = this.add.graphics().setDepth(30);
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
+		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
+		g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+		// franja de peligro abajo
+		const sx = r.x + 6, sw = r.w - 12, sy = r.y + r.h - 15, sh = 8;
+		g.fillStyle(0xf2c94c, 1); g.fillRect(sx, sy, sw, sh);
+		g.fillStyle(0x1a1d24, 1);
+		for (let x = sx - 8; x < sx + sw; x += 10) {
+			const cl = (v: number) => Phaser.Math.Clamp(v, sx, sx + sw);
+			g.fillTriangle(cl(x), sy + sh, cl(x + 5), sy, cl(x + 10), sy);
+			g.fillTriangle(cl(x), sy + sh, cl(x + 10), sy, cl(x + 5), sy + sh);
+		}
+		this.crusherGlow = this.add.circle(r.cx, r.cy, 38, 0xff5a3c, 0).setDepth(30.5).setBlendMode(Phaser.BlendModes.ADD);
+		this.crusherGears = [-1, 1].map(s => this.add.image(r.cx + s * 13, r.cy - 5, "crushGear").setDepth(34.1).setScale(0.85).setAngle(s > 0 ? 30 : 0));
+		this.crusherCoin = this.add.image(r.cx - 14, r.y - 20, "coin").setScale(0.75).setDepth(81).setVisible(false);
+		this.crusherText = this.add.text(r.cx - 2, r.y - 20, "", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "20px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 5
+		}).setOrigin(0, 0.5).setDepth(81).setVisible(false);
+	}
+
+	/** ¿El tablero está lleno (todos los casilleros abiertos ocupados)? */
+	private boardFull() {
+		for (let i = 0; i < SLOTS; i++) if (this.slotOpen[i] && !this.slotBlocked(i) && !this.tokens[i]) return false;
+		return true;
+	}
+
+	private updateCrusher(delta: number) {
+		if (this.crusherGears.length < 2) return;
+		this.crusherSpin = Math.max(0, this.crusherSpin - delta * 0.0015);
+		const speed = 0.03 + (this.crusherHot ? 0.3 : 0) + this.crusherSpin;   // grados por ms
+		this.crusherGears[0].angle += speed * delta;
+		this.crusherGears[1].angle -= speed * delta;
+		// tablero atascado (lleno y sin parejas): la trituradora late y enseña a arrastrarle una gema
+		const stuck = !this.drag && !this.exiting && this.boardFull() && !this.hasPair();
+		this.stuckMs = stuck ? this.stuckMs + delta : 0;
+		if (stuck && this.stuckMs >= CRUSH_HINT_AFTER) {
+			this.stuckMs = CRUSH_HINT_AFTER - CRUSH_HINT_EVERY;
+			this.crushHintFx();
+		}
+	}
+
+	/** Pista: la trituradora brilla y (hasta que la use) una gema fantasma viaja del tablero a la trituradora. */
+	private crushHintFx() {
+		const r = this.crushRect();
+		this.crusherSpin = Math.max(this.crusherSpin, 0.5);
+		this.tweens.add({ targets: this.crusherGlow, fillAlpha: { from: 0, to: 0.55 }, duration: 260, yoyo: true, repeat: 2 });
+		this.tweens.add({ targets: this.crusherGears, scale: 1.05, duration: 160, yoyo: true, repeat: 2 });
+		if (this.crushTaught) return;
+		// la gema más pobre del tablero es la candidata
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i];
+			if (!t || !this.canDrag(i)) continue;
+			const b = best >= 0 ? this.tokens[best]! : null;
+			if (!b || t.color < b.color || (t.color === b.color && t.charge < b.charge)) best = i;
+		}
+		if (best < 0) return;
+		const s = this.slotRect(best);
+		const ghost = this.add.image(s.cx, s.cy, gemKey(this.tokens[best]!.color)).setScale(1.25).setAlpha(0).setDepth(84);
+		const hand = this.textures.exists("tapHand") ? this.add.image(s.cx, s.cy + 14, "tapHand").setOrigin(0.4, 0).setDepth(85).setAlpha(0) : null;
+		const parts = hand ? [ghost, hand] : [ghost];
+		this.tweens.add({ targets: parts, alpha: 0.85, duration: 200 });
+		this.tweens.add({ targets: ghost, x: r.cx, y: r.cy, delay: 300, duration: 750, ease: "Sine.easeInOut" });
+		if (hand) this.tweens.add({ targets: hand, x: r.cx, y: r.cy + 14, delay: 300, duration: 750, ease: "Sine.easeInOut" });
+		this.tweens.add({ targets: parts, alpha: 0, delay: 1150, duration: 250, onComplete: () => parts.forEach(p => p.destroy()) });
+	}
+
+	/** Arrastrando una gema sobre la trituradora: brilla, acelera y muestra las monedas que devuelve. */
+	private crusherHover(on: boolean) {
+		if (on === this.crusherHot) return;
+		this.crusherHot = on;
+		const tok = on && this.drag ? this.tokens[this.drag.from] : null;
+		this.tweens.killTweensOf(this.crusherGlow);
+		this.crusherGlow.setFillStyle(0xff5a3c, tok ? 0.5 : 0);
+		this.crusherCoin.setVisible(!!tok);
+		this.crusherText.setVisible(!!tok).setText(tok ? `+${crushCoins(tok)}` : "");
+		if (this.drag) this.tweens.add({ targets: this.drag.img, scale: tok ? 1.2 : 1.5, duration: 100 });
+	}
+
+	/** Suelta una gema en la trituradora: se hunde entre los engranajes, se hace polvo y devuelve monedas. */
+	private crushGem(from: number, img: Phaser.GameObjects.Image) {
+		const tok = this.tokens[from];
+		if (!tok) { img.destroy(); this.updateSlots(); return; }
+		this.tokens[from] = null;
+		this.crushTaught = true; this.stuckMs = 0;
+		this.updateSlots();
+		const r = this.crushRect();
+		const color = GEM_TYPES[tok.color].color;
+		const n = crushCoins(tok);
+		this.tweens.add({
+			targets: img, x: r.cx, y: r.cy - 4, scale: 1, duration: 110, ease: "Cubic.easeOut",
+			onComplete: () => {
+				this.crusherSpin = 1.4;
+				sfx.play("rockSmash");
+				this.tweens.add({ targets: img, x: { from: r.cx - 3, to: r.cx + 3 }, duration: 40, yoyo: true, repeat: 3 });
+				this.tweens.add({ targets: img, scaleX: 0.25, scaleY: 0.1, y: r.cy + 6, angle: 30, duration: 280, ease: "Cubic.easeIn", onComplete: () => img.destroy() });
+				this.time.delayedCall(240, () => {
+					this.burstFx.setParticleTint(color);
+					this.burstFx.explode(16, r.cx, r.cy);
+					this.burstFx.setParticleTint(0x9a9daa);
+					this.burstFx.explode(8, r.cx, r.cy);
+					this.cameras.main.shake(110, 0.003);
+					const flies = Math.min(n, 8);
+					for (let k = 0; k < flies; k++) {
+						const amount = k === flies - 1 ? n - (flies - 1) : 1;
+						const coin = this.add.image(r.cx, r.cy, "coin").setDepth(46);
+						this.tweens.add({
+							targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 80 + k * 70, ease: "Cubic.easeIn",
+							onComplete: () => { coin.destroy(); this.coins += amount; this.bumpCoins(); }
+						});
+					}
+				});
+			}
+		});
+	}
+
+	/** Era nueva (mundo 5, 9…): la colección vuelve a empezar, ahora con gemas engarzadas. */
+	private newEraFx() {
+		const st = SETTINGS[settingOf(gemEra)];
+		const cx = W / 2, cy = 560;
+		sfx.play("discover");
+		const rays = this.add.image(cx, cy, "rays").setDepth(66).setTint(st.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
+		const gem = this.add.image(cx, cy, gemKey(0)).setDepth(67).setScale(0);
+		const name = this.add.text(cx, cy + 92, `GEMAS DE ${st.name.toUpperCase()}`, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: css(st.metal[2]), stroke: "#0a0e14", strokeThickness: 8
+		}).setOrigin(0.5).setDepth(67).setAlpha(0);
+		this.tweens.add({ targets: rays, scale: 1.6, alpha: 0.9, duration: 350, ease: "Back.easeOut" });
+		this.tweens.add({ targets: rays, angle: 200, duration: 3200 });
+		this.tweens.add({ targets: gem, scale: 2.6, duration: 450, ease: "Back.easeOut" });
+		this.tweens.add({ targets: gem, angle: { from: -10, to: 10 }, duration: 260, yoyo: true, repeat: 3, delay: 450 });
+		this.tweens.add({ targets: name, alpha: 1, delay: 300, duration: 300 });
+		this.confettiFx.explode(40, cx, cy);
+		this.starFx.setParticleTint(st.glow);
+		this.time.delayedCall(250, () => this.starFx.explode(14, cx, cy));
+		this.tweens.add({ targets: [rays, gem, name], alpha: 0, delay: 2800, duration: 500, onComplete: () => { rays.destroy(); gem.destroy(); name.destroy(); } });
+	}
+
+	// ---------- modificadores ----------
+
+	private slotBlocked(i: number) {
+		return !!this.boardBugs[i];
+	}
+
+	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
+	private modRect(k: number) {
+		const w = MOD_BOX.w, h = MOD_BOX.h, x = MOD_BOX.x + k * (w + MOD_BOX.gap), y = MOD_BOX.y;
+		return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+	}
+
+	private buildModSlots() {
+		const g = this.add.graphics().setDepth(30);
+		for (let k = 0; k < MOD_SLOTS; k++) {
+			const r = this.modRect(k);
+			g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
+			g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
+			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
+				.setInteractive({ useHandCursor: true })
+				.on("pointerdown", () => this.useMod(k));
+		}
+		this.modG = this.add.graphics().setDepth(34.2);
+	}
+
+	/** Tirada al fusionar: a veces sale un modificador, que vuela a un casillero libre junto al núcleo. */
+	private maybeDropMod(from: number, type: number) {
+		const k = this.boardMods.findIndex(m => !m);
+		if (k < 0) return;                                  // los dos casilleros ocupados: no sale nada
+		const tier = tierOf(type);
+		if (Math.random() >= MOD_CHANCE[tier]) return;
+		const kinds: ModKind[] = ["rayo", "bomba", "broca"];
+		const bugs = this.boardBugs.some(b => b);
+		const weights = [bugs ? 8 : 4, 2 + tier, 1 + tier];   // las fusiones altas dan más bombas y brocas
+		let roll = Math.random() * weights.reduce((a, b) => a + b, 0);
+		let n = 0;
+		while (n < kinds.length - 1 && (roll -= weights[n]) > 0) n++;
+		this.spawnMod(k, kinds[n], tier, from);
+	}
+
+	private spawnMod(k: number, kind: ModKind, tier: number, fromSlot: number) {
+		const r = this.modRect(k), f = this.slotRect(fromSlot);
+		const info = MOD_INFO[kind];
+		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5).setAlpha(0);
+		const img = this.add.image(f.cx, f.cy, info.tex).setDepth(35).setScale(0);
+		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
+			fontFamily: "Arial", fontSize: "10px", color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+		}).setOrigin(0.5, 0).setDepth(36).setAlpha(0);
+		const mod: BoardMod = { kind, tier, img, ring, label, ready: false, active: false, total: 0 };
+		this.boardMods[k] = mod;
+		this.tweens.add({
+			targets: img, x: r.cx, y: r.cy, scale: MOD_SCALE, angle: 360, duration: 520, delay: 260, ease: "Back.easeOut",
+			onComplete: () => {
+				if (this.boardMods[k] !== mod) return;
+				mod.ready = true;
+				img.setAngle(0);
+				ring.setAlpha(1); label.setAlpha(1);
+				const burst = this.add.circle(r.cx, r.cy, 24).setStrokeStyle(5, info.color, 1).setDepth(36);
+				this.tweens.add({ targets: burst, scale: 2, alpha: 0, duration: 320, onComplete: () => burst.destroy() });
+				this.starFx.setParticleTint(info.color);
+				this.starFx.explode(10, r.cx, r.cy);
+				sfx.play("modSpawn");
+				if (!this.modTipShown) this.tapHint(r.cx, r.cy, info.color);
+				this.modTipShown = true;
+			}
+		});
+	}
+
+	/** Los modificadores flotan y su anillo late; uno activo (broca) muestra su tiempo restante. */
+	private animateBoardMods(time: number) {
+		const g = this.modG;
+		g.clear();
+		this.boardMods.forEach((m, k) => {
+			if (!m || !m.ready) return;
+			const r = this.modRect(k);
+			const t = time / 1000 + k;
+			if (m.active) {
+				const left = this.drillBuffMs;
+				if (left <= 0) {
+					this.removeMod(k);
+					this.tweens.add({ targets: m.img, scale: 0, alpha: 0, duration: 200, onComplete: () => m.img.destroy() });
+					return;
+				}
+				// se vacía de arriba abajo con el tiempo
+				const f = Math.min(1, left / m.total), inset = 4, h = (r.h - inset * 2) * f;
+				g.fillStyle(MOD_INFO[m.kind].color, 0.35);
+				g.fillRoundedRect(r.x + inset, r.y + r.h - inset - h, r.w - inset * 2, h, 8);
+				m.img.setPosition(r.cx, r.cy).setAngle(Math.sin(time / 40) * 4);
+				m.ring.setScale(1).setAlpha(left < 1500 && Math.floor(time / 150) % 2 ? 0.2 : 1);
+				m.label.setText(`${Math.ceil(left / 1000)}s`).setColor("#ffffff").setFontSize(13).setY(r.y + r.h - 18);
+				return;
+			}
+			m.img.setPosition(r.cx, r.cy + Math.sin(t * 3) * 3).setAngle(Math.sin(t * 2) * 6);
+			m.ring.setScale(1 + 0.08 * Math.sin(t * 5)).setAlpha(0.55 + 0.4 * Math.sin(t * 5));
+		});
+	}
+
+	private removeMod(k: number) {
+		const m = this.boardMods[k];
+		if (!m) return;
+		this.boardMods[k] = null;
+		this.tweens.killTweensOf(m.img);
+		m.ring.destroy(); m.label.destroy();
+		return m;
+	}
+
+	/** La roca que viene, si ya se ve en pantalla. */
+	private rockInView(): Rock | undefined {
+		const r = this.blockingRock();
+		if (!r) return undefined;
+		return r.img.y > -r.img.displayHeight * 0.5 && r.img.y < UI_Y - 80 ? r : undefined;
+	}
+
+	private useMod(k: number) {
+		const m = this.boardMods[k];
+		if (!m || !m.ready || m.active) return;
+		const s = this.modRect(k);
+		const info = MOD_INFO[m.kind];
+		const nope = () => {
+			sfx.play("nope");
+			this.iconPop(s.cx, s.cy - 30, "✕", "#ff6b5e", 30);
+			this.tweens.add({ targets: m.img, x: s.cx + 5, duration: 40, yoyo: true, repeat: 1 });
+		};
+
+		if (m.kind === "rayo") {
+			// fulmina todos los bichos del tablero y le da un chispazo a la roca que viene
+			const bugs = this.boardBugs.map((b, j) => b ? j : -1).filter(j => j >= 0);
+			const rock = this.rockInView();
+			if (!bugs.length && !rock) { nope(); return; }
+			this.removeMod(k);
+			this.tweens.add({ targets: m.img, scale: 1.6, alpha: 0, duration: 220, onComplete: () => m.img.destroy() });
+			this.cameras.main.flash(80, 180, 250, 255);
+			sfx.play("rayo");
+			bugs.forEach((j, n) => {
+				const b = this.boardBugs[j]!;
+				this.time.delayedCall(n * 70, () => {
+					this.drawBolt(s.cx, s.cy, b.img.x, b.img.y, info.color);
+					this.time.delayedCall(60, () => this.killBug(j));
+				});
+			});
+			if (rock) {
+				this.time.delayedCall(bugs.length * 70, () => {
+					if (!this.rocks.includes(rock)) return;
+					this.drawBolt(s.cx, s.cy, rock.x, rock.img.y + rock.img.displayHeight * 0.45, info.color);
+					this.damageRock(rock, RAYO_ROCK + 0.02 * m.tier, info.color);
+				});
+			}
+			return;
+		}
+
+		if (m.kind === "bomba") {
+			// revienta los bichos más duros del tablero (hasta BOMBA_BUGS) y vuela hasta la roca que viene
+			const targets = this.boardBugs.map((b, j) => b ? j : -1).filter(j => j >= 0)
+				.sort((a, b) => this.boardBugs[b]!.hp - this.boardBugs[a]!.hp).slice(0, BOMBA_BUGS);
+			const rock = this.rockInView();
+			if (!targets.length && !rock) { nope(); return; }
+			this.removeMod(k);
+			const boom = (x: number, y: number, size: number) => {
+				const c = this.add.circle(x, y, size, info.color, 0.9).setDepth(48).setBlendMode(Phaser.BlendModes.ADD);
+				this.tweens.add({ targets: c, scale: 2.6, alpha: 0, duration: 300, onComplete: () => c.destroy() });
+				this.burstFx.setParticleTint(info.color);
+				this.burstFx.explode(16, x, y);
+				this.cameras.main.shake(180, 0.007);
+				sfx.play("bomba");
+			};
+			targets.forEach((j, n) => {
+				const b = this.boardBugs[j]!;
+				const shard = this.add.image(s.cx, s.cy, info.tex).setDepth(48).setScale(0.5);
+				this.tweens.add({
+					targets: shard, x: b.img.x, y: b.img.y, angle: 360, duration: 300, delay: n * 90, ease: "Cubic.easeIn",
+					onComplete: () => { shard.destroy(); boom(b.img.x, b.img.y, 34); this.killBug(j); }
+				});
+			});
+			if (!rock) { m.img.destroy(); return; }
+			const tx = rock.x, ty = rock.img.y + rock.img.displayHeight * 0.45;
+			this.tweens.add({ targets: m.img, x: tx, duration: 420, ease: "Linear" });
+			this.tweens.add({ targets: m.img, angle: 540, scale: 1.4, duration: 420 });
+			this.tweens.add({
+				targets: m.img, y: { from: s.cy, to: ty }, duration: 420, ease: "Quad.easeIn",
+				onComplete: () => {
+					m.img.destroy();
+					boom(tx, ty, 50);
+					this.chunkFx.explode(14, tx, ty);
+					const frac = (BOMBA_ROCK + 0.04 * m.tier) * (rock.red ? 0.7 : 1);
+					this.damageRock(rock, frac, info.color);
+				}
+			});
+			return;
+		}
+
+		// broca diamante: muele mucho más rápido y no se calienta con los jefes.
+		// Se queda en su casillero mientras dura, vaciándose con el tiempo.
+		const ms = BROCA_MS + 1000 * m.tier;
+		this.drillBuffMs += ms;
+		sfx.play("broca");
+		this.heat = 0;
+		const running = this.boardMods.findIndex(o => o?.active);
+		if (running >= 0) {
+			// ya hay una activa: esta se suma a su tiempo
+			const o = this.boardMods[running]!;
+			o.total = this.drillBuffMs;
+			const to = this.modRect(running);
+			this.removeMod(k);
+			this.tweens.add({ targets: m.img, x: to.cx, y: to.cy, scale: 0.4, alpha: 0, duration: 300, onComplete: () => m.img.destroy() });
+		} else {
+			m.active = true;
+			m.total = this.drillBuffMs;
+			this.tweens.add({ targets: m.img, scale: MOD_SCALE * 1.25, duration: 120, yoyo: true });
+		}
+		// destello que viaja hasta la broca
+		const spark = this.add.image(s.cx, s.cy, "star").setDepth(48).setScale(2).setTint(info.color).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({
+			targets: spark, x: W / 2, y: TIP_Y - 20, duration: 380, ease: "Cubic.easeIn",
+			onComplete: () => {
+				spark.destroy();
+				const c = this.add.circle(W / 2, TIP_Y - 20, 30, info.color, 0.9).setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
+				this.tweens.add({ targets: c, scale: 3, alpha: 0, duration: 350, onComplete: () => c.destroy() });
+				this.starFx.setParticleTint(info.color);
+				this.starFx.explode(18, W / 2, TIP_Y - 10);
+				this.kickCabin(30);
+			}
+		});
+	}
+
+	/** Daño de un modificador a una roca: fracción de su vida máxima, con destello y texto. */
+	private damageRock(r: Rock, frac: number, col: number) {
+		if (!this.rocks.includes(r) || r.hp <= 0) return;
+		const tx = r.x, ty = r.img.y + r.img.displayHeight * 0.45;
+		r.hp -= r.maxHp * frac;
+		const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });
+		this.sparkFx.explode(16, tx, ty);
+		this.chunkFx.explode(8, tx, ty);
+		this.cameras.main.shake(140, 0.005);
+		const t = this.add.text(Phaser.Math.Clamp(tx + 70, 130, W - 130), ty - 20, `-${Math.round(frac * 100)}%`, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: css(col), stroke: "#000000", strokeThickness: 6
+		}).setOrigin(0.5).setDepth(47).setScale(0.4);
+		this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 500, duration: 450, onComplete: () => t.destroy() });
+		this.afterRockDamage(r);
+	}
+
+	/** Rayo en zigzag entre dos puntos. */
+	private drawBolt(x1: number, y1: number, x2: number, y2: number, col: number) {
+		const g = this.add.graphics().setDepth(49).setBlendMode(Phaser.BlendModes.ADD);
+		const len = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+		const pts: { x: number; y: number }[] = [];
+		const segs = Math.max(4, Math.round(len / 40));
+		for (let k = 0; k <= segs; k++) {
+			const f = k / segs, off = k === 0 || k === segs ? 0 : Phaser.Math.Between(-16, 16);
+			pts.push({ x: x1 + (x2 - x1) * f + nx * off, y: y1 + (y2 - y1) * f + ny * off });
+		}
+		for (const [w, c] of [[9, col], [3, 0xffffff]] as [number, number][]) {
+			g.lineStyle(w, c, 1);
+			g.beginPath(); g.moveTo(pts[0].x, pts[0].y);
+			pts.slice(1).forEach(p => g.lineTo(p.x, p.y));
+			g.strokePath();
+		}
+		this.tweens.add({ targets: g, alpha: 0, duration: 260, delay: 60, onComplete: () => g.destroy() });
+	}
+
+
 	// ---------- rocas ----------
 
-	private spawnRowRock(row: number) {
+	/**
+	 * Tirada determinista de la fila `row`: decoración lateral y si aparece una roca (o jefe).
+	 * `st` (última roca / próximo jefe) se actualiza. Se usa igual para crear las rocas y para
+	 * anticiparlas en el minimapa, así el pronóstico coincide siempre con lo que saldrá.
+	 */
+	private rollRockRow(row: number, st: { last: number; nextBoss: number }) {
 		const rng = new Phaser.Math.RandomDataGenerator([`rock-${row}`]);
-		// decorativas a los lados
+		let decor: { x: number; tex: number; scale: number; flip: boolean } | null = null;
 		if (row > 1 && rng.frac() < 0.07) {
 			const side = rng.frac() < 0.5;
 			const x = side ? rng.between(20, SHAFT_L * T - 50) : rng.between((SHAFT_R + 1) * T + 50, W - 20);
-			const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(rng.realInRange(0.55, 0.8))
-				.setFlipX(rng.frac() < 0.5).setDepth(1.5);
+			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 0.8), flip = rng.frac() < 0.5;
+			decor = { x, tex, scale, flip };
+		}
+		// con el jefe final invocado no salen más rocas desde un poco antes de él
+		if (this.finalRow >= 0 && row >= this.finalRow - FINAL_CLEAR) return { rng, decor, rock: false, red: false };
+		// jefe (roca roja) en su metro, si hay un poco de espacio con la roca anterior
+		const red = row >= st.nextBoss && row - st.last >= 10;
+		if (!red && (row < ROCK_FROM || row - st.last < ROCK_MIN_GAP || rng.frac() >= ROCK_CHANCE)) return { rng, decor, rock: false, red: false };
+		if (red) st.nextBoss = row + BOSS_EVERY + rng.between(-BOSS_JITTER, BOSS_JITTER);
+		st.last = row;
+		return { rng, decor, rock: true, red };
+	}
+
+	private spawnRowRock(row: number) {
+		if (row <= this.rockScanRow) return;
+		this.rockScanRow = row;
+		const st = { last: this.lastRockRow, nextBoss: this.nextBossRow };
+		const { rng, decor, rock: hasRock, red } = this.rollRockRow(row, st);
+		this.lastRockRow = st.last; this.nextBossRow = st.nextBoss;
+		// decorativas a los lados
+		if (decor) {
+			const img = this.add.image(decor.x, -300, `rock${decor.tex}`).setOrigin(0.5, 0).setScale(decor.scale)
+				.setFlipX(decor.flip).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
+		if (row === this.finalRow) { this.spawnFinalBoss(row); return; }
 		// rocas que bloquean el canal
-		// jefe (roca roja) en su metro, si hay un poco de espacio con la roca anterior
-		const red = row >= this.nextBossRow && row - this.lastRockRow >= 10;
-		if (!red && (row < ROCK_FROM || row - this.lastRockRow < ROCK_MIN_GAP || rng.frac() >= ROCK_CHANCE)) return;
-		if (red) this.nextBossRow = row + BOSS_EVERY + rng.between(-BOSS_JITTER, BOSS_JITTER);
-		this.lastRockRow = row;
+		if (!hasRock) return;
 		for (let k = -1; k <= ROCK_ROWS + (red ? 2 : 0); k++) this.noGemRows.add(row + k);
 		const x = W / 2 + rng.between(-20, 20);
-		const scale = red ? RED_SCALE : 1.45;
+		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca
+		const scale = boss ? this.bossFx.scale : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
-		if (red) img.setTint(0xff6a55);
+		if (boss) { const n = this.bossFx.dress(img, T); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
+		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
 		const bar = this.add.graphics().setDepth(6);
-		const hp = rockHp(row) * (red ? RED_HP_MUL : 1);
+		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
 		const dpsText = this.add.text(x, -300, "", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#ffffff", stroke: "#000000", strokeThickness: 4
 		}).setOrigin(0.5, 0).setDepth(6);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
+		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
+		this.rocks.push(rock);
+	}
+
+	/** Las rocas se endurecen en cada mundo. */
+	private worldHp() { return Math.pow(WORLD_HP_GROWTH, this.world - 1); }
+
+	/** Tablero completo: el guardián del mundo queda fijado entre FINAL_MIN_AHEAD y FINAL_MAX_AHEAD m más abajo. */
+	private summonFinal() {
+		if (this.finalRow >= 0 || this.exiting || !this.slotOpen.every(o => o)) return;
+		const here = Math.ceil(this.depthPx / T);
+		const ahead = Phaser.Math.Between(FINAL_MIN_AHEAD, FINAL_MAX_AHEAD);
+		this.finalRow = Math.max(here + ahead, this.rockScanRow + 2, this.lastRockRow + ROCK_ROWS + 8);
+		this.rockForecast.key = -2;     // el minimapa vuelve a pronosticar sin rocas tras el jefe
+		this.time.delayedCall(900, () => {
+			sfx.play("bossSummon");
+			this.cameras.main.shake(500, 0.006);
+			this.tweens.add({ targets: this.miniFinalLabel, scale: 1.4, duration: 200, yoyo: true, repeat: 3 });
+		});
+	}
+
+	/** Jefe final: roca gigante que tapa el canal. Usa las mismas reglas que un jefe rojo. */
+	private spawnFinalBoss(row: number) {
+		const x = W / 2;
+		const src = this.textures.get(FINAL_BOSS_TEX).getSourceImage() as { width: number };
+		const scale = FINAL_BOSS_W / src.width;
+		const img = this.add.image(x, -900, FINAL_BOSS_TEX).setOrigin(0.5, 0).setScale(scale).setDepth(3).setTint(0xff6a55);
+		const rows = Math.ceil(img.displayHeight / T);
+		for (let k = -1; k <= rows + 30 + MYSTERY_M; k++) this.noGemRows.add(row + k);   // jefe + túnel misterioso
+		const crackScale = img.displayWidth * 0.8 / this.textures.get("crack1").getSourceImage().width;
+		const crack = this.add.image(x, -900, "crack1").setOrigin(0.5, 0).setScale(crackScale).setDepth(3.1).setVisible(false);
+		const bar = this.add.graphics().setDepth(6);
+		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
+		const dpsText = this.add.text(x, -900, "", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: "#ffffff", stroke: "#000000", strokeThickness: 5
+		}).setOrigin(0.5, 0).setDepth(6);
+		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
+			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
 		this.rocks.push(rock);
 	}
@@ -1406,6 +2302,7 @@ export default class DigTest extends Phaser.Scene {
 		// chispas y polvo en el punto de contacto
 		if (time - r.hitT > 45) {
 			r.hitT = time;
+			sfx.play("grindTick", this.throttle);
 			this.sparkFx.explode(3, W / 2 + Phaser.Math.Between(-30, 30), TIP_Y - 4);
 			this.emitters[bandIndexForRow(r.row)].explode(2, W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - 6);
 			const base = r.red ? (r.green ? 0x7dff8a : 0xff6a55) : 0xffffff;
@@ -1424,43 +2321,170 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (r.red && !r.green && f <= RED_GREEN_AT && r.hp > 0) {
 			r.green = true;
+			sfx.play("bossGreen");
 			r.img.setTint(0x7dff8a);
 			const ring = this.add.circle(r.x, r.img.y + r.img.displayHeight / 2, 60).setStrokeStyle(6, 0x7dff8a, 1).setDepth(7);
 			this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
-			this.flash("¡Roca en verde! A toda potencia", "#9dff6b");
+			this.iconPop(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 10, "▲", "#9dff6b", 40);
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 		}
 		r.crack.setTexture(f > 0.66 ? "crack1" : f > 0.33 ? "crack2" : "crack3");
 		if (r.hp <= 0 && this.rocks.includes(r)) this.breakRock(r);
 	}
 
-	/** El jugador toca la roca: ayuda al taladro mientras la está moliendo. */
+	/** El taladro está apoyado en esta roca (moliendo, sobrecalentado o sin combustible). */
+	private inContact(r: Rock) {
+		return !this.exiting && this.rocks.includes(r) && r.hp > 0 && this.blockingRock() === r && this.depthPx >= r.row * T + 14 - 1;
+	}
+
+	/** El jugador toca la roca: ayuda al taladro mientras está apoyado en ella. Con un jefe en fase roja, calienta. */
 	private tapRock(r: Rock, px: number, py: number) {
 		if (r.hp <= 0 || !this.rocks.includes(r)) return;
-		const engaged = this.grinding && this.blockingRock() === r;
-		if (!engaged) {
+		const over = this.overheatMs > 0;
+		if (!this.inContact(r) || over) {
 			this.tweens.add({ targets: [r.img, r.crack], x: r.x + 5, duration: 40, yoyo: true, repeat: 1 });
-			this.flash("Acércate con el taladro para romperla", "#c9ced6");
+			this.iconPop(px, py - 20, over ? "♨" : "✕", over ? "#ff6b5e" : "#c9ced6", 28);
+			sfx.play("nope");
 			return;
 		}
-		const dmg = r.maxHp * TAP_DMG;
-		r.hp -= dmg;
+		this.lastTapAt = this.time.now; this.tapsDone++;
+		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.red ? TAP_DMG_BOSS : TAP_DMG);
+		if (r.red && !r.green && this.drillBuffMs <= 0) {
+			this.heat += TAP_HEAT * upg.heat();
+			if (this.heat >= 1) this.overheat();
+		}
+		sfx.play("tapRock");
 		this.recoil = Math.min(this.recoil, -1.5 * DP);
 		this.kickCabin(25);
-		// golpe: rebote de la roca, destello y chispas donde tocó
-		this.tweens.killTweensOf([r.img, r.crack]);
-		r.img.setScale(r.scale); r.crack.setScale(r.scale);
-		this.tweens.add({ targets: [r.img, r.crack], scaleX: r.scale * 0.94, scaleY: r.scale * 1.05, duration: 60, yoyo: true });
+		this.squashRock(r);
+		// golpe: destello y chispas donde tocó
 		const hit = this.add.circle(px, py, 16, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: hit, scale: 2.2, alpha: 0, duration: 160, onComplete: () => hit.destroy() });
 		this.sparkFx.explode(6, px, py);
 		this.chunkFx.explode(2, px, py);
 		this.cameras.main.shake(50, 0.0015);
-		const t = this.add.text(px + Phaser.Math.Between(-12, 12), py - 10, `-${Math.round(TAP_DMG * 100)}%`, {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "20px", color: "#ffffff", stroke: "#000000", strokeThickness: 5
-		}).setOrigin(0.5).setDepth(47);
-		this.tweens.add({ targets: t, y: t.y - 45, alpha: 0, duration: 520, ease: "Cubic.easeOut", onComplete: () => t.destroy() });
 		this.afterRockDamage(r);
+	}
+
+	private squashRock(r: Rock, k = 1) {
+		this.tweens.killTweensOf([r.img, r.crack]);
+		const cs = r.crackScale ?? r.scale;
+		r.img.setScale(r.scale); r.crack.setScale(cs);
+		this.tweens.add({ targets: r.img, scaleX: r.scale * (1 - 0.06 * k), scaleY: r.scale * (1 + 0.05 * k), duration: 60, yoyo: true });
+		this.tweens.add({ targets: r.crack, scaleX: cs * (1 - 0.06 * k), scaleY: cs * (1 + 0.05 * k), duration: 60, yoyo: true });
+		this.bossFx.hit(r.img, k);
+	}
+
+	/** Cada frame: mano que enseña a tocar la roca y grietas de punto débil en los jefes. */
+	private updateTapHelp(time: number) {
+		const b = this.blockingRock();
+		const touching = b && this.inContact(b) ? b : null;
+		if (touching !== this.contactRock) {
+			this.contactRock = touching; this.contactSince = time;
+			this.nextWeakAt = time + WEAK_FIRST_MS;
+		}
+		// punto débil
+		const w = this.weak;
+		if (w) {
+			const age = time - w.born;
+			if (w.r !== touching || age >= w.life) this.clearWeak(time);
+			else {
+				const x = w.r.img.x + w.ox, y = w.r.img.y + w.oy;
+				const pop = Math.min(1, age / 140), left = 1 - age / w.life;
+				w.img.setPosition(x, y).setScale(w.scale * pop * (1 + 0.12 * Math.sin(time / 65)))
+					.setAlpha(left < 0.3 && Math.floor(time / 70) % 2 ? 0.5 : 1);
+				w.ring.clear().lineStyle(5, left < 0.3 ? 0xff6b5e : 0xfff2a8, 0.9)
+					.beginPath().arc(x, y, 40, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left).strokePath();
+			}
+		} else if (touching && touching.red && time >= this.nextWeakAt) this.spawnWeak(touching, time);
+		// mano de "toca aquí"
+		if (!touching) return;
+		const learned = this.tapsDone >= TAP_LEARNED;
+		if (learned && !touching.red) return;
+		if (time - Math.max(this.lastTapAt, this.contactSince, this.tapHintAt) < (learned ? TAP_HINT_IDLE_LEARNED : TAP_HINT_IDLE)) return;
+		if (this.overheatMs > 0 && !this.weak) return;
+		const p = this.weak ? { x: this.weak.img.x, y: this.weak.img.y } : this.rockTapPoint(touching);
+		this.tapHintAt = time + 2200;
+		this.tapHand(p.x, p.y);
+	}
+
+	/** Punto visible de la roca donde sugerir el toque (bajo la punta, a un lado de la broca). */
+	private rockTapPoint(r: Rock) {
+		const y = Math.min(r.img.y + r.img.displayHeight * 0.55, UI_Y - 70, TIP_Y + 110);
+		return { x: Phaser.Math.Clamp(r.x + Math.min(90, r.img.displayWidth * 0.25), 60, W - 60), y: Math.max(y, TIP_Y + 30) };
+	}
+
+	private spawnWeak(r: Rock, time: number) {
+		const top = r.img.y;
+		const y0 = TIP_Y + 35, y1 = Math.min(top + r.img.displayHeight - 35, UI_Y - 60);
+		if (y1 - y0 < 30) { this.nextWeakAt = time + 400; return; }
+		const half = Math.max(40, Math.min(r.img.displayWidth * 0.32, 210));
+		const side = Math.random() < 0.5 ? -1 : 1;
+		const wp = this.bossFx.weakPoint(r.img, y0, y1, 60, W - 60);   // en el jefe rocoso, sobre sus grietas naranjas
+		const x = wp ? wp.x : Phaser.Math.Clamp(r.x + side * Phaser.Math.Between(25, Math.round(half)), 60, W - 60);
+		const y = wp ? wp.y : Phaser.Math.Between(y0, y1);
+		const scale = r.final ? 1.25 : 1.1;
+		const img = this.add.image(x, y, "weakSpot").setDepth(6).setScale(0).setAngle(Phaser.Math.Between(0, 359))
+			.setBlendMode(Phaser.BlendModes.ADD)
+			.setInteractive(new Phaser.Geom.Circle(32, 32, 42), Phaser.Geom.Circle.Contains);
+		img.on("pointerdown", () => this.hitWeak());
+		const ring = this.add.graphics().setDepth(6.1);
+		this.weak = { img, ring, r, ox: x - r.img.x, oy: y - r.img.y, born: time, life: WEAK_LIFE_MS * (r.final ? 0.85 : 1), scale };
+		sfx.play("weakSpawn");
+		this.sparkFx.explode(4, x, y);
+		if (!this.weakTipShown) {   // la primera vez se enseña con la mano
+			this.weakTipShown = true;
+			this.weak.life += 900;
+			this.tapHintAt = time + 2200;
+			this.tapHand(x, y);
+		}
+	}
+
+	private clearWeak(time: number) {
+		const w = this.weak;
+		if (!w) return;
+		this.weak = null;
+		w.ring.destroy();
+		w.img.disableInteractive();
+		this.tweens.add({ targets: w.img, alpha: 0, scale: w.img.scale * 0.5, duration: 160, onComplete: () => w.img.destroy() });
+		this.nextWeakAt = time + Phaser.Math.Between(WEAK_GAP_MS[0], WEAK_GAP_MS[1]);
+	}
+
+	/** Tocó la grieta a tiempo: golpe fuerte al jefe y el taladro se enfría. */
+	private hitWeak() {
+		const w = this.weak;
+		if (!w) return;
+		const r = w.r, x = w.img.x, y = w.img.y, now = this.time.now;
+		this.weak = null;
+		w.ring.destroy(); w.img.destroy();
+		this.nextWeakAt = now + Phaser.Math.Between(WEAK_GAP_MS[0], WEAK_GAP_MS[1]);
+		if (!this.rocks.includes(r) || r.hp <= 0) return;
+		this.lastTapAt = now; this.tapsDone++;
+		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG);
+		this.heat = Math.max(0, this.heat - WEAK_COOL);
+		sfx.play("weakHit");
+		this.recoil = Math.min(this.recoil, -3 * DP);
+		this.kickCabin(45);
+		this.squashRock(r, 2);
+		const flashC = this.add.circle(x, y, 26, 0xfff2a8, 1).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: flashC, scale: 3.2, alpha: 0, duration: 260, ease: "Cubic.easeOut", onComplete: () => flashC.destroy() });
+		const ring = this.add.circle(x, y, 30).setStrokeStyle(6, 0xffd23f, 1).setDepth(7);
+		this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
+		this.starFx.setParticleTint(0xffd23f);
+		this.starFx.explode(14, x, y);
+		this.sparkFx.explode(16, x, y);
+		this.chunkFx.explode(6, x, y);
+		this.cameras.main.shake(140, 0.005);
+		this.afterRockDamage(r);
+	}
+
+	/** Mano que toca sobre el punto (con el anillo de tapHint): enseña que se puede tocar. */
+	private tapHand(x: number, y: number) {
+		this.tapHint(x, y, 0xfff2a8);
+		const hand = this.add.image(x, y + 18, "tapHand").setOrigin(0.4, 0).setDepth(85).setAlpha(0);
+		this.tweens.add({ targets: hand, alpha: 1, duration: 150 });
+		this.tweens.add({ targets: hand, y, scaleX: 0.9, scaleY: 0.9, duration: 200, delay: 250, yoyo: true, hold: 120, repeat: 2, repeatDelay: 180,
+			onComplete: () => this.tweens.add({ targets: hand, alpha: 0, duration: 200, onComplete: () => hand.destroy() }) });
 	}
 
 	/** Borde rojo latiendo mientras una roca roja (aún no verde) está cerca o se está moliendo. */
@@ -1472,7 +2496,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (danger && !danger.warned) {
 			danger.warned = true;
-			this.bossBanner();
+			this.bossBanner(!!danger.final);
 		}
 		const target = danger ? 1 : 0;
 		this.alertLevel += (target - this.alertLevel) * Math.min(1, dt * 4);
@@ -1538,12 +2562,13 @@ export default class DigTest extends Phaser.Scene {
 	private kickCabin(v: number) { this.cabVel -= v; }
 
 	/** Entrada de jefe: cartel grande, sacudida y la pista de cómo vencerlo. */
-	private bossBanner() {
-		const t1 = this.add.text(W / 2, 430, "⚠ ¡JEFE ROCOSO! ⚠", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "46px", color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
+	private bossBanner(final = false) {
+		sfx.play(final ? "finalAlert" : "bossAlert");
+		const t1 = this.add.text(W / 2, 430, final ? "☠" : "⚠", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "110px", color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
 		}).setOrigin(0.5).setDepth(66).setScale(3).setAlpha(0);
-		const t2 = this.add.text(W / 2, 490, "Mantén la palanca bajo 60 % hasta que se ponga verde", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "20px", color: "#ffffff", stroke: "#000000", strokeThickness: 6
+		const t2 = this.add.text(W / 2, 510, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "34px", color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: 1, alpha: 1, duration: 260, ease: "Back.easeOut",
 			onComplete: () => this.cameras.main.shake(300, 0.008) });
@@ -1556,9 +2581,9 @@ export default class DigTest extends Phaser.Scene {
 	private overheat() {
 		this.heat = 1;
 		this.overheatMs = OVERHEAT_MS;
+		sfx.play("overheat");
 		this.cameras.main.shake(250, 0.007);
 		this.steamFx.explode(30, W / 2, TIP_Y - 150);
-		this.flash("¡SOBRECALENTADO! Baja la potencia", "#ff6b5e");
 	}
 
 	/** Medidor de calor junto a la roca roja y zona segura marcada en la palanca. */
@@ -1590,7 +2615,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1);
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower();
 		if (r.red) dmg = Math.min(dmg, r.maxHp * BOSS_IMPACT_CAP, r.hp * 0.95);   // al jefe nunca de un golpe
 		const oneShot = !r.red && dmg >= r.hp;
 		if (oneShot) {
@@ -1604,6 +2629,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.recoil = -Math.min(5, 1.5 + speed) * DP;   // la broca rebota hacia arriba
 		this.kickCabin(40 + Math.min(speed, 5) * 14);
+		sfx.play("rockHit", speed);
 		if (dmg < 0.05) return;
 		r.hp -= dmg;
 		this.afterRockDamage(r);
@@ -1611,7 +2637,7 @@ export default class DigTest extends Phaser.Scene {
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 		const pct = Math.round((dmg / r.maxHp) * 100);
-		const t = this.add.text(W / 2 + 90, TIP_Y - 20, `¡IMPACTO! -${pct}%`, {
+		const t = this.add.text(W / 2 + 90, TIP_Y - 20, `-${pct}%`, {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: `${20 + Math.min(14, speed * 2)}px`, color: "#ffd23f", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47).setScale(0.4);
 		this.tweens.add({ targets: t, scale: 1, duration: 140, ease: "Back.easeOut" });
@@ -1623,40 +2649,41 @@ export default class DigTest extends Phaser.Scene {
 		const cy = r.img.y + r.img.displayHeight / 2;
 		this.cameras.main.shake(180, 0.008);
 		this.cameras.main.flash(90, 255, 240, 200);
+		sfx.play("rockSmash");
 		this.sparkFx.explode(30, W / 2, TIP_Y);
 		this.chunkFx.explode(14, r.x, cy);
 		this.tweens.timeScale = 0.4;                         // golpe seco: un instante a cámara lenta
 		this.time.delayedCall(90, () => { this.tweens.timeScale = 1; });
-		const t = this.add.text(W / 2 + 100, TIP_Y - 30, speed > 14 ? "¡DE UN GOLPE!\n¡BRUTAL!" : "¡DE UN GOLPE!", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#ffd23f", align: "center",
-			stroke: "#000000", strokeThickness: 7, lineSpacing: -4
-		}).setOrigin(0.5).setDepth(47).setScale(0.3).setAngle(-6);
-		this.tweens.add({ targets: t, scale: 1.1, duration: 160, ease: "Back.easeOut" });
-		this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, delay: 550, duration: 450, onComplete: () => t.destroy() });
+		if (speed > 14) this.sparkFx.explode(20, r.x, cy);
 	}
 
 	private drawRockBar(r: Rock, y: number) {
 		const g = r.bar;
 		g.clear();
 		r.dpsText.setVisible(false);
-		if (r.hp <= 0 || r.hp >= r.maxHp || y > UI_Y - 60) return;
-		const w = 120, bx = r.x - w / 2, by = y + r.img.displayHeight + 6;
+		if (r.hp <= 0 || (r.final ? y > UI_Y - 40 : r.hp >= r.maxHp || y > UI_Y - 60)) return;
+		const w = r.final ? 460 : 120, bx = r.x - w / 2, by = r.final ? 150 : y + Math.min(r.img.displayHeight, 200) + 6;   // el jefe rocoso es alto: barra sobre su cuerpo
+		const bh = r.final ? 14 : 8;
 		const grindingThis = this.grinding && this.blockingRock() === r;
-		r.dpsText.setPosition(r.x, by + 14).setVisible(true)
-			.setText(this.overheatMs > 0 ? "¡SOBRECALENTADO!" : r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001
-				? "¡BAJA LA POTENCIA!" : grindingThis ? `-${r.dps.toFixed(1)}/s` : "sube la palanca")
+		r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true)
+			.setText(this.overheatMs > 0 ? "♨ ▼" : r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001
+				? "▼ ▼" : grindingThis ? `-${r.dps.toFixed(1)}/s` : "▲")
 			.setColor(this.overheatMs > 0 || (r.red && !r.green && this.throttle > SAFE_THROTTLE + 0.001) ? "#ff6b5e"
 				: grindingThis ? (r.dps >= 3 ? "#9dff6b" : r.dps >= 1.5 ? "#ffd23f" : "#ffb3a7") : "#c9ced6");
-		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, 14, 5);
+		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
 		const f = Math.max(0, r.hp / r.maxHp);
-		g.fillStyle(f > 0.5 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, w * f, 8, 3);
+		g.fillStyle(f > 0.5 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
+		if (r.final) { g.lineStyle(2, 0xff4a3a, 0.9); g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5); }
 	}
 
 	private breakRock(r: Rock) {
-		const cx = r.x, cy = r.img.y + r.img.displayHeight / 2;
+		const cx = r.x, cy = Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80);
+		this.bossFx.shatter(r.img, UI_Y);
+		const bottomPx = r.row * T + r.img.displayHeight;     // fondo de la roca (en px de mundo)
 		r.img.setVisible(false); r.crack.setVisible(false); r.bar.clear();
 		r.img.destroy(); r.crack.destroy(); r.bar.destroy(); r.dpsText.destroy();
 		this.rocks = this.rocks.filter(x => x !== r);
+		sfx.play(r.final ? "finalBreak" : r.red ? "bigBreak" : "rockBreak");
 		// estallido
 		this.chunkFx.explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
@@ -1666,7 +2693,7 @@ export default class DigTest extends Phaser.Scene {
 		this.cameras.main.shake(220, 0.008);
 		// boost
 		this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
-		this.flash("¡Roca destruida! BOOST", "#ffd23f");
+		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.cameras.main.shake(600, 0.014); }
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		for (let k = 0; k < n; k++) {
@@ -1675,8 +2702,8 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({
 				targets: coin, x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist, duration: 260, ease: "Cubic.easeOut",
 				onComplete: () => this.tweens.add({
-					targets: coin, x: 110, y: 126, scale: 0.6, duration: 420, delay: k * 45, ease: "Cubic.easeIn",
-					onComplete: () => { coin.destroy(); this.coins++; this.tweens.add({ targets: this.hud, scale: 1.04, duration: 60, yoyo: true }); }
+					targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 420, delay: k * 45, ease: "Cubic.easeIn",
+					onComplete: () => { coin.destroy(); if (!r.final) this.coins++; this.bumpCoins(); }
 				})
 			});
 			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
@@ -1685,6 +2712,124 @@ export default class DigTest extends Phaser.Scene {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47);
 		this.tweens.add({ targets: label, y: cy - 90, alpha: 0, duration: 900, ease: "Cubic.easeOut", onComplete: () => label.destroy() });
+		if (r.final) {
+			this.coins += n;     // ya cuentan: la escena se reinicia antes de que lleguen todas las monedas
+			this.worldExit(bottomPx);
+		}
+	}
+
+	// =====================================================================
+	// Paso al mundo siguiente
+	// =====================================================================
+
+	/**
+	 * El taladro atraviesa los restos del guardián y sigue solo por un túnel misterioso
+	 * (MYSTERY_M m sin gemas ni enemigos): se va oscureciendo, flotan motas violetas y
+	 * algo late bajo tierra. Al final frena, retumba y se abre el abismo.
+	 */
+	private worldExit(bottomPx: number) {
+		if (this.exiting) return;
+		this.exiting = true;
+		this.heat = 0; this.overheatMs = 0;
+		this.cameras.main.flash(300, 255, 255, 255);
+		// motas violetas que suben lentamente por el túnel
+		this.mysteryFx = this.add.particles(0, 0, "px", {
+			x: { min: SHAFT_L * T, max: (SHAFT_R + 1) * T }, y: { min: 200, max: UI_Y - 40 },
+			speedY: { min: -60, max: -20 }, speedX: { min: -12, max: 12 }, lifespan: 2600,
+			alpha: { start: 0.9, end: 0 }, scale: { min: 0.5, max: 1.1 },
+			tint: [0xb48cff, 0x7f6bff, 0xe0c8ff], blendMode: Phaser.BlendModes.ADD, frequency: 70, emitting: false
+		}).setDepth(9.5);
+		// latido violeta desde abajo
+		const glow = this.add.image(W / 2, UI_Y + 40, "softGlow").setTint(0x7a4ad0).setBlendMode(Phaser.BlendModes.ADD)
+			.setDepth(9.4).setScale(10, 4).setAlpha(0);
+		const p = { d: this.depthPx, k: 0 };
+		const target = bottomPx + T * (4 + MYSTERY_M);
+		this.time.delayedCall(900, () => {
+			this.mysteryFx?.start();
+			const t = this.add.text(W / 2, 300, "…el túnel sigue solo…", {
+				fontFamily: "Arial", fontStyle: "italic", fontSize: "30px", color: "#d9c2ff", stroke: "#000000", strokeThickness: 6
+			}).setOrigin(0.5).setDepth(66).setAlpha(0);
+			this.tweens.add({ targets: t, alpha: 1, duration: 900, yoyo: true, hold: 1800, onComplete: () => t.destroy() });
+		});
+		this.tweens.add({
+			targets: p, d: target, k: 1, delay: 500, duration: MYSTERY_MS, ease: "Sine.easeInOut",
+			onUpdate: () => {
+				this.depthPx = p.d; this.digRows();
+				this.mystery = Math.min(1, p.k * 2.2);
+				glow.setAlpha(Math.min(0.55, p.k * 0.8) * (0.7 + 0.3 * Math.sin(this.time.now / 260)));
+			},
+			onComplete: () => {
+				// retumba y se abre el abismo
+				this.cameras.main.shake(800, 0.005);
+				this.tweens.add({ targets: glow, alpha: 0.9, scaleY: 6, duration: 700 });
+				this.time.delayedCall(800, () => { this.mysteryFx?.stop(); this.fallToNextWorld(); });
+			}
+		});
+	}
+
+	/** Se abre un abismo bajo la broca y el taladro cae al mundo siguiente. */
+	private fallToNextWorld() {
+		const hole = this.add.graphics().setDepth(4).setPosition(W / 2, TIP_Y - 30);
+		const hw = (SHAFT_R - SHAFT_L + 1) * T / 2, depth = H - TIP_Y + 60;
+		hole.fillStyle(0x05030a, 1);
+		hole.beginPath(); hole.moveTo(-hw, 0);
+		for (let k = 0; k <= 8; k++) hole.lineTo(-hw + (2 * hw * k) / 8, (k % 2) * 14);
+		hole.lineTo(W / 2 + 40, depth); hole.lineTo(-W / 2 - 40, depth); hole.closePath(); hole.fillPath();
+		hole.fillStyle(0x4a2a7a, 0.6); hole.fillEllipse(0, depth * 0.55, hw * 2.2, depth * 0.5);
+		hole.setScale(0.05, 1);
+		this.tweens.add({ targets: hole, scaleX: 1, duration: 260, ease: "Back.easeOut" });
+		sfx.play("fall");
+		this.chunkFx.explode(24, W / 2, TIP_Y);
+		this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(30, W / 2, TIP_Y);
+		this.cameras.main.shake(350, 0.01);
+		const d = { y: 0 };
+		this.tweens.add({
+			targets: d, y: H, delay: 250, duration: 900, ease: "Quad.easeIn",
+			onUpdate: () => { this.dropY = d.y; this.drill.setAngle(d.y / H * 10); }
+		});
+		this.time.delayedCall(700, () => {
+			this.cameras.main.fadeOut(500, 0, 0, 0);
+			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => { save.flush(this.coins); this.scene.start("Garage", this.nextWorldCarry()); });
+		});
+	}
+
+	private nextWorldCarry(): WorldCarry {
+		const board = this.tokens.slice(0, SLOTS).filter((t): t is Token => !!t)
+			.sort((a, b) => b.color - a.color || b.charge - a.charge).slice(0, WORLD_KEEP_SLOTS)
+			.map(t => ({ ...t }));
+		const core = this.tokens[CORE];
+		if (eraOf(this.world + 1) !== eraOf(this.world))   // empieza una era: no pasan gemas (vienen las engarzadas)
+			return { world: this.world + 1, coins: this.coins, unlocked: [], board: [], core: null, newEra: true };
+		return { world: this.world + 1, coins: this.coins, unlocked: [...this.unlocked], board, core: core ? { ...core } : null };
+	}
+
+	/** Al llegar a un mundo nuevo: el taladro cae desde el cielo y se anuncia el mundo. */
+	private enterWorldFx() {
+		this.cameras.main.fadeIn(500, 0, 0, 0);
+		this.dropY = -TIP_Y - 100;
+		const d = { y: this.dropY };
+		this.tweens.add({
+			targets: d, y: 0, delay: 250, duration: 1000, ease: "Bounce.easeOut",
+			onUpdate: () => { this.dropY = d.y; },
+			onComplete: () => { this.dropY = 0; this.cameras.main.shake(200, 0.006); sfx.play("land"); this.time.delayedCall(150, () => sfx.play("world")); }
+		});
+		const th = worldTheme(this.world);
+		const t1 = this.add.text(W / 2, 330, `MUNDO ${this.world}`, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "64px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 10
+		}).setOrigin(0.5).setDepth(66).setScale(2.5).setAlpha(0);
+		const t2 = this.add.text(W / 2, 395, th.name, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: "#f2c94c", stroke: "#000000", strokeThickness: 6, align: "center"
+		}).setOrigin(0.5, 0).setDepth(66).setAlpha(0);
+		this.tweens.add({ targets: t1, scale: 1, alpha: 1, delay: 300, duration: 350, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t2, alpha: 1, delay: 650, duration: 300 });
+		this.tweens.add({ targets: [t1, t2], alpha: 0, y: "-=30", delay: 3000, duration: 500, onComplete: () => { t1.destroy(); t2.destroy(); } });
+		if (gemEra > 0 && (this.world - 1) % ERA_WORLDS === 0) this.time.delayedCall(1300, () => this.newEraFx());
+	}
+
+	/** Colores de las capas según el mundo (se aplican antes de generar las texturas del terreno). */
+	private applyWorldTheme() {
+		const th = worldTheme(this.world);
+		BANDS.forEach((b, i) => { const c = th.bands[i] ?? th.bands[th.bands.length - 1]; b.base = c[0]; b.dark = c[1]; b.light = c[2]; });
 	}
 
 	private mergeBoost(type: number, slot = -1) {
@@ -1718,7 +2863,7 @@ export default class DigTest extends Phaser.Scene {
 				this.sparkFx.explode(16, tx, ty);
 				this.chunkFx.explode(8, tx, ty);
 				this.cameras.main.shake(140, 0.005);
-				const t = this.add.text(tx + 70, ty - 20, `¡FUSIÓN! -${Math.round(frac * 100)}%`, {
+				const t = this.add.text(tx + 70, ty - 20, `-${Math.round(frac * 100)}%`, {
 					fontFamily: "Arial", fontStyle: "bold", fontSize: "24px", color: css(col), stroke: "#000000", strokeThickness: 6
 				}).setOrigin(0.5).setDepth(47).setScale(0.4);
 				t.setX(Phaser.Math.Clamp(t.x, 130, W - 130));
@@ -1740,6 +2885,7 @@ export default class DigTest extends Phaser.Scene {
 			duration: 320, ease: "Cubic.easeOut",
 			onComplete: () => this.collectGem(g)
 		});
+		sfx.play("bossDrop");
 		const sp = this.add.circle(sx, sy, 18, 0xffffff, 0.8).setDepth(39).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: sp, scale: 2, alpha: 0, duration: 200, onComplete: () => sp.destroy() });
 	}
@@ -1786,8 +2932,6 @@ export default class DigTest extends Phaser.Scene {
 
 	private coreEquipped() {
 		this.tweens.add({ targets: this.coreGlow, scale: 2.2, duration: 160, yoyo: true });
-		const core = this.tokens[CORE];
-		if (core) this.flash(`Núcleo: ${GEM_TYPES[core.color].name} · ${Math.round(core.charge * fuelSeconds(core.color))}s`, "#7ff6ff");
 	}
 
 	private spawnRowGem(row: number) {
@@ -1827,7 +2971,7 @@ export default class DigTest extends Phaser.Scene {
 			if (t && t.color === type && t.charge < 0.999 && (slot < 0 || t.charge < toks[slot]!.charge)) slot = i;
 		}
 		if (slot < 0) {
-			slot = toks.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.boardBugs[i]);
+			slot = toks.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
 			if (slot >= 0) toks[slot] = { color: type, charge: 0 };
 		}
 		return slot;
@@ -1854,7 +2998,7 @@ export default class DigTest extends Phaser.Scene {
 		// el tipo i "abre gemela" si todas sus gemas del tablero están al 100 % y el núcleo no la absorbería
 		const twinReady = (i: number) => i + 1 < GEM_TYPES.length && onBoard(i).length > 0
 			&& onBoard(i).every(t => t.charge >= 0.999);
-		const freeSlots = virt.slice(0, SLOTS).filter((t, i) => t === null && this.slotOpen[i] && !this.boardBugs[i]).length;
+		const freeSlots = virt.slice(0, SLOTS).filter((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i)).length;
 		const onBoard = (i: number) => tokens.filter(t => t.color === i);
 		const pair = this.hasPair(virt);
 
@@ -1911,14 +3055,17 @@ export default class DigTest extends Phaser.Scene {
 		// (el núcleo nunca se recarga con gemas recolectadas)
 		const slot = this.findSlot(this.tokens, g.type);
 		if (slot < 0) {
-			this.flash("Tablero lleno: ¡fusiona!", "#ffd23f");
+			this.iconPop(g.img.x, g.img.y - 30, "✕", "#ffd23f", 30);
 			this.tweens.add({ targets: g.img, y: g.img.y - 60, alpha: 0, duration: 400, onComplete: () => g.img.destroy() });
 			return;
 		}
 		this.gemsWithoutPair = this.hasPair() ? 0 : this.gemsWithoutPair + 1;
+		sfx.play("gem", g.type);
 		const tok = this.tokens[slot]!;
 		const opensSlot = tok.charge === 0;   // primera gema de ese casillero
-		const add = Math.min(CHARGE_PER_GEM, 1 - tok.charge);
+		const lucky = Math.random() < upg.luck();   // tienda: "Suerte" → la gema carga el doble
+		const add = Math.min(CHARGE_PER_GEM * (lucky ? 2 : 1), 1 - tok.charge);
+		if (lucky) this.iconPop(g.img.x, g.img.y - 30, "×2", "#c9a6ff", 30);
 		tok.charge += add;
 		this.arriving[slot] += add;
 		const r = this.slotRect(slot);
@@ -1946,7 +3093,7 @@ export default class DigTest extends Phaser.Scene {
 		this.catalogItems = [];
 		const bg = this.add.rectangle(0, 0, 690, 860, 0x15171c, 0.96).setRounded(26).setStrokeStyle(3, 0xffd23f, 0.8)
 			.setInteractive().on("pointerdown", () => this.toggleCatalog());
-		const title = this.add.text(0, -392, "COLECCIÓN DE GEMAS", {
+		const title = this.add.text(0, -392, gemEra > 0 ? `GEMAS DE ${SETTINGS[settingOf(gemEra)].name.toUpperCase()}` : "COLECCIÓN DE GEMAS", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "30px", color: "#ffd23f"
 		}).setOrigin(0.5);
 		const hint = this.add.text(0, 400, "2 gemas iguales → la siguiente gema. Cada gema nueva empieza a caer.", {
@@ -1987,6 +3134,7 @@ export default class DigTest extends Phaser.Scene {
 	private toggleCatalog() {
 		const show = !this.catalog.visible;
 		this.catalog.setVisible(show);
+		sfx.play("click");
 		if (!show) return;
 		GEM_TYPES.forEach((g, i) => {
 			const it = this.catalogItems[i];
@@ -2000,16 +3148,55 @@ export default class DigTest extends Phaser.Scene {
 	// HUD / debug
 	// =====================================================================
 
+	private mergedNow = false;   // la última suelta fue una fusión (ya sonó "merge")
+	private muteBtn!: Phaser.GameObjects.Container;
+	private muteIcon!: Phaser.GameObjects.Graphics;
+
+	/** Botón de silencio arriba a la izquierda (también tecla M). */
+	private buildMuteButton() {
+		const bg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		this.muteIcon = this.add.graphics();
+		this.muteBtn = this.add.container(48, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
+			.setInteractive({ useHandCursor: true });
+		this.muteBtn.on("pointerdown", () => this.toggleMute());
+		this.drawMuteIcon();
+	}
+
+	private toggleMute() {
+		sfx.toggleMute();
+		if (!sfx.muted) sfx.play("click");
+		this.drawMuteIcon();
+		this.tweens.add({ targets: this.muteBtn, scale: 1.15, duration: 70, yoyo: true });
+	}
+
+	private drawMuteIcon() {
+		const g = this.muteIcon;
+		g.clear();
+		g.fillStyle(0xffffff, 1);
+		g.fillRect(-14, -6, 8, 12);
+		g.fillTriangle(-7, -6, 4, -15, 4, 15);
+		g.fillTriangle(-7, -6, 4, 15, -7, 6);
+		if (sfx.muted) {
+			g.lineStyle(4, 0xff6b5e, 1);
+			g.lineBetween(9, -7, 19, 7); g.lineBetween(19, -7, 9, 7);
+		} else {
+			g.lineStyle(3, 0xffffff, 1);
+			g.beginPath(); g.arc(4, 0, 9, -0.9, 0.9); g.strokePath();
+			g.beginPath(); g.arc(4, 0, 16, -0.9, 0.9); g.strokePath();
+		}
+	}
+
 	private buildHud() {
-		const hg = this.add.graphics().setDepth(20);
-		this.drawPanel(hg, 12, 12, 214, 148, 14);
-		this.add.zone(12, 12, 214, 148).setOrigin(0, 0).setDepth(21)
-			.setInteractive({ useHandCursor: true }).on("pointerdown", () => this.toggleCatalog());
-		this.hud = this.add.text(26, 24, "", {
-			fontFamily: "Arial", fontStyle: "bold", fontSize: "18px", color: "#ffffff", lineSpacing: 2,
-			stroke: "#0a0e14", strokeThickness: 4
-		}).setDepth(21);
-		this.warn = this.add.text(W / 2 + 110, 70, "", {
+		// contador de monedas: el objetivo principal, grande y arriba
+		this.textures.get("coinHud").setFilter(Phaser.Textures.FilterMode.NEAREST);   // pixel art nítido
+		this.coinIcon = this.add.image(0, COIN_Y, "coinHud").setDepth(21);
+		this.coinText = this.add.text(0, COIN_Y + 2, "0", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "56px", color: "#ffffff",
+			stroke: "#0a0e14", strokeThickness: 8
+		}).setOrigin(0, 0.5).setDepth(21);
+		this.layoutCoinHud();
+		this.buildMinimap();
+		this.warn = this.add.text(W / 2, 112, "", {
 			fontFamily: "Arial", fontStyle: "bold", fontSize: "26px", color: "#ff6b5e", align: "center", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5, 0).setDepth(25).setVisible(false);
 		this.msg = this.add.text(W / 2, UI_Y - 70, "", {
@@ -2017,6 +3204,153 @@ export default class DigTest extends Phaser.Scene {
 		}).setOrigin(0.5).setDepth(45).setAlpha(0);
 		// degradado oscuro bajo la UI para que el tablero "flote" sobre el terreno
 		this.add.image(0, UI_Y - 140, "uiShade").setOrigin(0, 0).setDepth(29);
+	}
+
+	/** Centra icono + número arriba de la pantalla. */
+	private layoutCoinHud() {
+		const gap = 14, iw = this.coinIcon.displayWidth;
+		const total = iw + gap + this.coinText.width;
+		const x0 = W / 2 - total / 2;
+		this.coinIcon.setX(x0 + iw / 2);
+		this.coinText.setX(x0 + iw + gap);
+	}
+
+	/** El número sube de a poco hasta el valor real (y baja al pagar). */
+	private updateCoinHud(dt: number) {
+		if (this.coinShown === this.coins) return;
+		const d = this.coins - this.coinShown;
+		const step = Math.max(1, Math.abs(d) * Math.min(1, dt * 10));
+		this.coinShown = d > 0 ? Math.min(this.coins, this.coinShown + step) : Math.max(this.coins, this.coinShown - step);
+		this.coinText.setText(fmtCoins(this.coinShown));
+		this.layoutCoinHud();
+	}
+
+	private bumpCoins() {
+		sfx.play("coin");
+		this.tweens.killTweensOf(this.coinIcon);
+		this.coinIcon.setScale(1);
+		this.tweens.add({ targets: this.coinIcon, scale: 1.18, duration: 70, yoyo: true });
+	}
+
+	private buildMinimap() {
+		const { x, y, w, h } = MINI;
+		const g = this.add.graphics().setDepth(30);
+		this.drawPanel(g, x, y, w, h, 18);
+		this.drawWell(g, x + 10, y + 12, w - 20, h - 22, 10);
+		this.miniG = this.add.graphics().setDepth(31);
+		this.miniRockG = this.add.graphics().setDepth(32.5);
+		this.miniDepth = this.add.text(x + w / 2, y - 6, "0m", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "22px", color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
+		}).setOrigin(0.5, 1).setDepth(31);
+		this.worldText = this.add.text(x + w / 2, y - 32, `MUNDO ${this.world}`, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "15px", color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
+		}).setOrigin(0.5, 1).setDepth(31);
+		this.miniFinalLabel = this.add.text(0, 0, "", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "12px", color: "#ff8a7a", align: "center", stroke: "#0a0e14", strokeThickness: 4
+		}).setOrigin(0.5, 0).setDepth(32.6).setVisible(false);
+		for (let i = 0; i < 2; i++) this.miniLabels.push(this.add.text(0, 0, "", {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: "13px", color: "#ffffff", align: "center", stroke: "#0a0e14", strokeThickness: 4
+		}).setOrigin(0.5, 0).setDepth(32).setVisible(false));
+	}
+
+	/** Rocas que aún no existen pero ya están decididas (misma tirada que spawnRowRock). */
+	private forecastRocks(toRow: number) {
+		const key = this.rockScanRow * 10000 + toRow;
+		if (this.rockForecast.key === key) return this.rockForecast.list;
+		const st = { last: this.lastRockRow, nextBoss: this.nextBossRow };
+		const list: { row: number; red: boolean }[] = [];
+		for (let row = Math.max(0, this.rockScanRow + 1); row <= toRow; row++) {
+			const r = this.rollRockRow(row, st);
+			if (r.rock) list.push({ row, red: r.red });
+		}
+		this.rockForecast = { key, list };
+		return list;
+	}
+
+	private drawMinimap(time: number) {
+		const { x, y, w, h, behind, ahead } = MINI;
+		const ix = x + 14, iw = w - 28, iy = y + 18, ih = h - 34;
+		const m = this.depthPx / T;
+		const top = m - behind, span = behind + ahead;
+		const toY = (row: number) => iy + (row - top) / span * ih;
+		const g = this.miniG;
+		g.clear();
+		this.miniDepth.setText(`${Math.max(0, Math.floor(m))}m`);
+		// capas (lo ya excavado, más oscuro)
+		const tipY = toY(m);
+		this.miniLabels.forEach(l => l.setVisible(false));
+		let li = 0;
+		for (let b = 0; b < BANDS.length; b++) {
+			const from = Math.max(top, BANDS[b].from), to = Math.min(top + span, b + 1 < BANDS.length ? BANDS[b + 1].from : Infinity);
+			if (to <= from) continue;
+			const y0 = toY(from), y1 = toY(to);
+			const c = BANDS[b].base;
+			g.fillStyle(shade(c, 0.45), 1); g.fillRect(ix, y0, iw, Math.max(0, Math.min(y1, tipY) - y0));
+			if (y1 > tipY) { const s0 = Math.max(y0, tipY); g.fillStyle(shade(c, 1.15), 1); g.fillRect(ix, s0, iw, y1 - s0); }
+			// nombre y metro de la capa que viene
+			if (BANDS[b].from > m && BANDS[b].from < top + span && li < this.miniLabels.length) {
+				g.fillStyle(0xffffff, 0.8); g.fillRect(ix, y0 - 1, iw, 2);
+				const lab = this.miniLabels[li++];
+				lab.setText(`${BANDS[b].name}\n${BANDS[b].from}m`).setPosition(ix + iw / 2, y0 + 3).setVisible(y0 + 34 < iy + ih);
+			}
+		}
+		// el túnel excavado
+		g.fillStyle(0x000000, 0.35); g.fillRect(ix + iw / 2 - 4, iy, 8, Math.max(0, tipY - iy));
+		// marcas cada 10 m
+		g.fillStyle(0xffffff, 0.35);
+		for (let k = Math.ceil(top / 10) * 10; k < top + span; k += 10) g.fillRect(ix, toY(k), k % 50 === 0 ? 14 : 8, 2);
+		// rocas: las que ya existen y las que vienen
+		const rocks: { row: number; red: boolean }[] = this.rocks.filter(r => r.hp > 0).map(r => ({ row: r.row, red: r.red }));
+		rocks.push(...this.forecastRocks(Math.ceil(top + span)));
+		const pulse = 0.5 + 0.5 * Math.sin(time / 180);
+		const rg = this.miniRockG;
+		rg.clear();
+		for (const r of rocks) {
+			const ry = toY(r.row + ROCK_ROWS / 2);
+			if (ry < iy + 4 || ry > iy + ih - 4) continue;
+			const cx = ix + iw / 2;
+			if (r.red) {
+				rg.fillStyle(0xff3b2f, 0.25 + 0.3 * pulse); rg.fillCircle(cx, ry, 14 + 3 * pulse);
+				rg.fillStyle(0x1a0f0d, 1); rg.fillCircle(cx, ry, 11);
+				rg.fillStyle(0xff4a3a, 1); rg.fillCircle(cx, ry, 9);
+				rg.fillStyle(0xffffff, 0.6); rg.fillCircle(cx - 3, ry - 3, 2.5);
+			} else {
+				rg.fillStyle(0x1a0f0d, 1); rg.fillCircle(cx, ry, 8);
+				rg.fillStyle(0xe0342a, 1); rg.fillCircle(cx, ry, 6);
+			}
+		}
+		// jefe final: calavera grande y, debajo, el abismo hacia el mundo siguiente
+		this.miniFinalLabel.setVisible(false);
+		if (this.finalRow >= 0) {
+			const cx = ix + iw / 2;
+			const fy = toY(this.finalRow + 4);
+			const mys = Math.max(iy, toY(this.finalRow + 9));
+			const abyss = Math.max(iy, toY(this.finalRow + 9 + MYSTERY_M));
+			if (mys < iy + ih && abyss > mys) { g.fillStyle(0x2a1a4a, 0.85); g.fillRect(ix, mys, iw, Math.min(abyss, iy + ih) - mys); }
+			if (abyss < iy + ih) {
+				g.fillStyle(0x05030a, 1); g.fillRect(ix, abyss, iw, iy + ih - abyss);
+				g.fillStyle(0x7a4ad0, 0.35 + 0.2 * pulse); g.fillRect(ix, abyss, iw, 3);
+			}
+			if (fy >= iy + 4 && fy <= iy + ih - 4) {
+				rg.fillStyle(0xff3b2f, 0.3 + 0.3 * pulse); rg.fillCircle(cx, fy, 22 + 4 * pulse);
+				rg.fillStyle(0x1a0f0d, 1); rg.fillCircle(cx, fy, 18);
+				rg.fillStyle(0xff4a3a, 1); rg.fillCircle(cx, fy, 15);
+				rg.fillStyle(0x1a0f0d, 1); rg.fillRect(cx - 8, fy - 4, 5, 5); rg.fillRect(cx + 3, fy - 4, 5, 5); rg.fillRect(cx - 6, fy + 6, 12, 3);
+				this.miniFinalLabel.setText(`GUARDIÁN\nMUNDO ${this.world + 1} ↓`).setPosition(cx, Math.min(fy + 24, iy + ih - 30)).setVisible(true);
+			} else if (fy > iy + ih - 4) {
+				// todavía fuera de vista: flecha roja latiendo en el borde inferior
+				const by = iy + ih - 4;
+				rg.fillStyle(0xff3b2f, 0.6 + 0.4 * pulse); rg.fillTriangle(cx - 12, by - 14, cx + 12, by - 14, cx, by);
+				this.miniFinalLabel.setText(`GUARDIÁN\n${this.finalRow}m`).setPosition(cx, by - 46).setVisible(true);
+				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 84) l.setVisible(false); });   // que no se encimen
+			}
+		}
+		// el taladro: flecha blanca
+		if (tipY >= iy && tipY <= iy + ih) {
+			const cx = ix + iw / 2;
+			rg.fillStyle(0x0a0e14, 1); rg.fillTriangle(cx - 9, tipY - 12, cx + 9, tipY - 12, cx, tipY + 3);
+			rg.fillStyle(0xffffff, 1); rg.fillTriangle(cx - 6, tipY - 10, cx + 6, tipY - 10, cx, tipY);
+		}
 	}
 
 	private speedBarRect(i: number) {
@@ -2093,10 +3427,50 @@ export default class DigTest extends Phaser.Scene {
 	private updateLighting(time: number) {
 		const m = this.depthPx / T;
 		this.darkLevel = Phaser.Math.Clamp((m - 4) / 140, 0, 1);
-		this.darkness.setAlpha(this.darkLevel * 0.82);
+		this.darkness.setAlpha(Math.max(this.darkLevel * 0.82, this.mystery * 0.9));
 		const on = this.drilling ? 1 : 0.55;
 		const flicker = 0.92 + 0.08 * Math.sin(time / 47) * Math.sin(time / 131);
-		this.beams.forEach(b => b.setAlpha((0.1 + 0.28 * this.darkLevel) * on * flicker));
+		this.beams.forEach(b => b.setAlpha((0.1 + 0.28 * this.darkLevel) * on * flicker * (this.dropY === 0 ? 1 : 0)));
+	}
+
+	/** Calor: la gema del núcleo (casillero y ojo de buey) tiembla más cuanto más caliente; sobrecalentada, a tope y rojiza. */
+	private shakeCoreGem(hot: boolean) {
+		const fill = this.slotFill[CORE], r = this.slotRect(CORE);
+		if (!hot) {
+			if (this.coreShaking) {
+				this.coreShaking = false;
+				fill.setPosition(r.cx, r.cy).setAngle(0).clearTint();
+				this.coreGem.setX(this.coreGlow.x).setAngle(0);
+			}
+			return;
+		}
+		this.coreShaking = true;
+		const over = this.overheatMs > 0;
+		const a = over ? 4 : 1 + 2.5 * (this.heat - HEAT_SHAKE_FROM) / (1 - HEAT_SHAKE_FROM);
+		const j = () => Phaser.Math.FloatBetween(-a, a);
+		if (!this.hiddenSlots.has(CORE) && this.drag?.from !== CORE && this.arriving[CORE] < 0.001) {
+			fill.setPosition(r.cx + j(), r.cy + j()).setAngle(j() * 2);
+			if (over && Math.floor(this.time.now / 120) % 2) fill.setTint(0xff9a8a); else fill.clearTint();
+		}
+		this.coreGem.setX(this.coreGlow.x + j() * 0.5).setAngle(j() * 2);
+	}
+
+	/** Icono que salta y se desvanece (reemplaza a los avisos de texto). */
+	private iconPop(x: number, y: number, icon: string, color: string, size = 36) {
+		const t = this.add.text(x, y, icon, {
+			fontFamily: "Arial", fontStyle: "bold", fontSize: `${size}px`, color, stroke: "#000000", strokeThickness: 6, align: "center"
+		}).setOrigin(0.5).setDepth(85).setScale(0.3);
+		this.tweens.add({ targets: t, scale: 1, duration: 160, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 500, duration: 400, onComplete: () => t.destroy() });
+	}
+
+	/** Pista de "toca aquí": anillo que se cierra sobre el objetivo, tres veces. */
+	private tapHint(x: number, y: number, color: number) {
+		const ring = this.add.circle(x, y, 34).setStrokeStyle(5, color, 1).setDepth(84);
+		const dot = this.add.circle(x, y, 9, 0xffffff, 0.9).setDepth(84).setAlpha(0);
+		this.tweens.add({ targets: ring, scale: { from: 1.8, to: 0.7 }, alpha: { from: 0, to: 1 }, duration: 450, repeat: 2, repeatDelay: 250 });
+		this.tweens.add({ targets: dot, alpha: { from: 0, to: 0.9 }, scale: { from: 1.5, to: 0.8 }, duration: 200, delay: 300,
+			yoyo: true, repeat: 2, repeatDelay: 500, onComplete: () => { ring.destroy(); dot.destroy(); } });
 	}
 
 	private flash(text: string, color: string) {
@@ -2126,6 +3500,65 @@ export default class DigTest extends Phaser.Scene {
 		draw(tex.getContext());
 		tex.refresh();
 		if (nearest) tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+	}
+
+	/**
+	 * Placeholder del jefe final: golem de roca en pixel art (115×92, se ve a FINAL_BOSS_W px de ancho).
+	 * Si Preload ya cargó arte con la clave FINAL_BOSS_TEX, no se dibuja nada y se usa ese arte.
+	 */
+	private buildFinalBossTexture() {
+		if (this.textures.exists(FINAL_BOSS_TEX)) return;
+		const BW = 115, BH = 92;
+		const pal = ["#2b2c33", "#4f515c", "#737684", "#9a9daa", "#c4c6d0", "#e1e3ea"];
+		const rng = new Phaser.Math.RandomDataGenerator(["finalboss"]);
+		const bumps = Array.from({ length: 18 }, () => rng.realInRange(-0.05, 0.08));
+		const horn = (x: number, y: number, hx: number) => { const dx = Math.abs(x + 0.5 - hx); return y >= 1 + dx * 1.7 && y < BH * 0.32 && dx < 8; };
+		const inside = (x: number, y: number) => {
+			const nx = (x + 0.5 - BW / 2) / (BW / 2 - 1), ny = (y + 0.5 - BH * 0.56) / (BH * 0.44 - 1);
+			const a = Math.atan2(ny, nx), k = Math.floor(((a + Math.PI) / (2 * Math.PI)) * 18) % 18;
+			return nx * nx + ny * ny - (ny > 0.55 ? 0.35 : 0) <= 1 + bumps[k] || horn(x, y, BW * 0.24) || horn(x, y, BW * 0.76);
+		};
+		const mask: boolean[][] = [];
+		for (let y = 0; y < BH; y++) { mask.push([]); for (let x = 0; x < BW; x++) mask[y].push(inside(x, y)); }
+		this.canvasTex(FINAL_BOSS_TEX, BW, BH, ctx => {
+			const px = (x: number, y: number, c: string, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+			for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) {
+				if (!mask[y][x]) continue;
+				const edge = !mask[y - 1]?.[x] || !mask[y + 1]?.[x] || !mask[y][x - 1] || !mask[y][x + 1];
+				if (edge) { px(x, y, pal[0]); continue; }
+				// placas de roca: bandas de luz con algo de ruido
+				const plate = Math.sin(x * 0.35 + Math.sin(y * 0.2) * 2) * 0.12;
+				const light = -((x - BW / 2) / BW) * 0.9 - ((y - BH / 2) / BH) * 1.5 + plate + rng.realInRange(-0.12, 0.12);
+				px(x, y, light > 0.55 ? pal[5] : light > 0.3 ? pal[4] : light > 0 ? pal[3] : light > -0.35 ? pal[2] : pal[1]);
+			}
+			// grietas propias
+			for (let l = 0; l < 7; l++) {
+				let x = rng.between(12, BW - 13), y = rng.between(14, BH - 12);
+				for (let k = 0; k < 7; k++) { if (mask[y]?.[x]) px(x, y, pal[0]); x += rng.between(-1, 1); y += rng.between(0, 1); }
+			}
+			// ojos: cuencas oscuras, brillo y cejas enojadas
+			const eyes = [Math.round(BW * 0.37), Math.round(BW * 0.63)], ey = Math.round(BH * 0.42);
+			eyes.forEach((ex, i) => {
+				px(ex - 6, ey - 3, "#120c0c", 12, 8);
+				px(ex - 5, ey - 2, "#ff8a1e", 10, 6);
+				px(ex - 4, ey - 1, "#ffe14a", 8, 4);
+				px(ex - 1, ey, "#ffffff", 2, 2);
+				const dir = i === 0 ? 1 : -1;
+				for (let k = 0; k < 12; k++) px(ex - 6 + k, ey - 7 + Math.floor((dir > 0 ? k : 11 - k) / 3), pal[0], 1, 3);
+			});
+			// boca con dientes
+			const my = Math.round(BH * 0.66), mx0 = Math.round(BW * 0.3), mx1 = Math.round(BW * 0.7);
+			px(mx0, my, "#120c0c", mx1 - mx0, 9);
+			px(mx0 + 1, my + 3, "#5a1010", mx1 - mx0 - 2, 5);
+			for (let x = mx0 + 2; x < mx1 - 2; x += 5) { px(x, my, pal[4], 3, 3); px(x + 1, my + 3, pal[4], 1, 1); }
+			for (let x = mx0 + 4; x < mx1 - 2; x += 5) px(x, my + 7, pal[3], 3, 2);
+			// cristales incrustados (más adelante serán criaturas rocosas con arte propio)
+			for (const [cx, cy] of [[14, 50], [100, 46], [26, 72], [90, 74], [57, 18]] as [number, number][]) {
+				if (!mask[cy]?.[cx]) continue;
+				px(cx - 1, cy - 4, "#1a3a4a", 3, 9); px(cx - 3, cy - 1, "#1a3a4a", 7, 3);
+				px(cx, cy - 3, "#7ff6ff", 1, 7); px(cx - 2, cy, "#7ff6ff", 5, 1); px(cx, cy - 2, "#ffffff", 1, 2);
+			}
+		});
 	}
 
 	private buildSpriteTextures() {
@@ -2258,6 +3691,34 @@ export default class DigTest extends Phaser.Scene {
 			const col: Record<string, string> = { o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" };
 			rows.forEach((r, y) => [...r].forEach((ch, x) => { if (col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * P, y * P, P, P); } }));
 		});
+		this.canvasTex("powerIcon", 44, 44, ctx => {
+			ctx.lineCap = "round";
+			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
+				ctx.strokeStyle = c; ctx.lineWidth = lw;
+				ctx.beginPath(); ctx.arc(22, 24, 14, -Math.PI / 2 + 0.75, -Math.PI / 2 - 0.75 + Math.PI * 2); ctx.stroke();
+				ctx.beginPath(); ctx.moveTo(22, 6); ctx.lineTo(22, 22); ctx.stroke();
+			}
+		}, false);
+		this.canvasTex("weakSpot", 64, 64, ctx => {
+			const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+			g.addColorStop(0, "rgba(255,250,215,1)"); g.addColorStop(0.35, "rgba(255,190,60,0.7)"); g.addColorStop(1, "rgba(255,110,20,0)");
+			ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+			ctx.lineJoin = "round"; ctx.lineCap = "round";
+			const arms = [[[32, 32], [26, 22], [29, 14], [24, 5]], [[32, 32], [41, 27], [48, 31], [58, 24]],
+				[[32, 32], [36, 42], [31, 50], [35, 60]], [[32, 32], [22, 36], [13, 33], [5, 38]]];
+			for (const [c, lw] of [["rgba(120,40,0,0.85)", 7], ["#fffbe8", 3]] as [string, number][]) {
+				ctx.strokeStyle = c; ctx.lineWidth = lw;
+				for (const a of arms) { ctx.beginPath(); a.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); }
+			}
+		}, false);
+		this.canvasTex("tapHand", 56, 56, ctx => {
+			const rows = [".....oo.......", "....owwo......", "....owwo......", "....owwo......", "....owwooo....", "....owwowwooo.",
+				".oo.owwowwowwo", "owwoowwwwwwwwo", "owwwowwwwwwwwo", ".owwwwwwwwwwwo", "..owwwwwwwwwwo", "...owwwwwwwwo.", "....owwwwwwo..", "....oooooooo.."];
+			rows.forEach((row, y) => [...row].forEach((ch, x) => {
+				if (ch === ".") return;
+				ctx.fillStyle = ch === "o" ? "#1a1a1a" : "#ffffff"; ctx.fillRect(x * 4, y * 4, 4, 4);
+			}));
+		});
 		this.canvasTex("star", 16, 16, ctx => {
 			ctx.fillStyle = "#ffffff";
 			ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(10, 6); ctx.lineTo(16, 8); ctx.lineTo(10, 10);
@@ -2273,7 +3734,41 @@ export default class DigTest extends Phaser.Scene {
 			// cerradura
 			px(4, 6, 2, 2, "#2b2b2b"); px(4.5, 8, 1, 1, "#2b2b2b");
 		});
-		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g), true));   // pixel art: filtro nearest
+		// modificadores
+		const modBase = (ctx: CanvasRenderingContext2D, edge: string) => {
+			ctx.fillStyle = "#0a0e14"; ctx.beginPath(); ctx.arc(28, 28, 26, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#1b2636"; ctx.beginPath(); ctx.arc(28, 28, 22, 0, Math.PI * 2); ctx.fill();
+			ctx.strokeStyle = edge; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(28, 28, 23, 0, Math.PI * 2); ctx.stroke();
+		};
+		const poly = (ctx: CanvasRenderingContext2D, pts: number[], fill: string, line = "#0a0e14") => {
+			ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+			for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
+			ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = line; ctx.lineWidth = 2.5; ctx.stroke();
+		};
+		this.canvasTex("modRayo", 56, 56, ctx => {
+			modBase(ctx, "#7ff6ff");
+			poly(ctx, [32, 8, 16, 31, 26, 31, 21, 48, 40, 23, 29, 23], "#ffe14d");
+			poly(ctx, [30, 13, 21, 27, 25, 27], "#fff7c2", "#fff7c2");
+		}, false);
+		this.canvasTex("modBomba", 56, 56, ctx => {
+			modBase(ctx, "#ff9f43");
+			ctx.fillStyle = "#0a0e14"; ctx.beginPath(); ctx.arc(26, 32, 14, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#3a3f4c"; ctx.beginPath(); ctx.arc(26, 32, 12, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#8a93a6"; ctx.beginPath(); ctx.arc(21, 27, 4, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#6b6f7a"; ctx.fillRect(31, 15, 7, 7);
+			ctx.strokeStyle = "#c99a2e"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(35, 15); ctx.quadraticCurveTo(38, 8, 43, 10); ctx.stroke();
+			poly(ctx, [44, 4, 46, 9, 51, 10, 46, 12, 44, 17, 42, 12, 37, 10, 42, 9], "#ffd23f", "#ff6b2e");
+		}, false);
+		this.canvasTex("modBroca", 56, 56, ctx => {
+			modBase(ctx, "#9dff6b");
+			poly(ctx, [14, 14, 42, 14, 42, 20, 14, 20], "#a9bccf");
+			poly(ctx, [15, 20, 41, 20, 28, 49], "#c8fbff");
+			ctx.strokeStyle = "#5fc7d9"; ctx.lineWidth = 3;
+			for (const [a, b, c, d] of [[18, 26, 36, 22], [21, 33, 35, 30], [24, 40, 32, 38]]) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); }
+			poly(ctx, [24, 22, 28, 22, 26, 30], "#ffffff", "#ffffff");
+		}, false);
+		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, settingOf(gemEra)), true));
+		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
 	/** Dibuja una gema (forma + degradado + contorno + brillo) centrada en un lienzo de 64×64. */
@@ -2282,13 +3777,14 @@ export default class DigTest extends Phaser.Scene {
 	 * rasterizada a 33×33 y luego se pinta píxel a píxel: contorno oscuro, facetas de la
 	 * corona con luz desde arriba-izquierda, mesa central clara, líneas de faceta y destellos.
 	 */
-	private paintGem(out: CanvasRenderingContext2D, g: GemType) {
+	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
 		const S = 33, P = 2;
 		const small = document.createElement("canvas");
 		small.width = S; small.height = S;
 		const ctx = small.getContext("2d")!;
 		ctx.translate(S / 2, S / 2);
-		ctx.scale(S / 64, S / 64);
+		const inner = setting ? 0.8 : 1;   // engarzada: la piedra es más chica y el engarce la rodea
+		ctx.scale(S / 64 * inner, S / 64 * inner);
 		const poly = (n: number, r: number, start: number) => {
 			ctx.beginPath();
 			for (let k = 0; k < n; k++) {
@@ -2435,6 +3931,105 @@ export default class DigTest extends Phaser.Scene {
 		}
 		const sx = Math.round(cx - S * 0.14), sy = Math.round(cy - S * 0.18);
 		if (dist[sy]?.[sx] >= 2) { px(sx, sy, "#ffffff"); px(sx - 1, sy, "rgba(255,255,255,0.5)"); px(sx + 1, sy, "rgba(255,255,255,0.5)"); px(sx, sy - 1, "rgba(255,255,255,0.5)"); px(sx, sy + 1, "rgba(255,255,255,0.5)"); }
+		if (setting) this.paintSetting(out, dist, cx, cy, S, P, setting);
+	}
+
+	/** Engarce en pixel art alrededor de una gema ya pintada (rejilla S×S de P px): aro de metal, garras y adornos. */
+	private paintSetting(out: CanvasRenderingContext2D, dist: number[][], cx: number, cy: number, S: number, P: number, kind: number) {
+		const st = SETTINGS[kind];
+		const [dk, md, lt, hi] = st.metal;
+		const LINE = 0x0a0e14;
+		const px = (x: number, y: number, c: number, a = 1) => {
+			if (x < 0 || y < 0 || x >= S || y >= S) return;
+			out.globalAlpha = a; out.fillStyle = css(c); out.fillRect(x * P, y * P, P, P); out.globalAlpha = 1;
+		};
+		// distancia hacia afuera de la piedra (8 vecinos: aro parejo)
+		const od: number[][] = dist.map(row => row.map(d => d >= 0 ? 0 : Infinity));
+		const q: [number, number][] = [];
+		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (od[y][x] === 0) q.push([x, y]);
+		for (let k = 0; k < q.length; k++) {
+			const [x, y] = q[k];
+			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+				const nx = x + dx, ny = y + dy;
+				if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+				if (od[ny][nx] > od[y][x] + 1) { od[ny][nx] = od[y][x] + 1; q.push([nx, ny]); }
+			}
+		}
+		const O = (x: number, y: number) => (x < 0 || y < 0 || x >= S || y >= S) ? Infinity : od[y][x];
+		// luz desde arriba-izquierda, como la piedra
+		const light = (x: number, y: number) => { const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1; return -(dx * 0.62 + dy * 0.78) / l; };
+		const metal = (l: number) => l > 0.55 ? lt : l > -0.3 ? md : dk;
+		// recorre un rayo desde el centro hasta el primer píxel que cumple `ok`
+		const ray = (deg: number, ok: (x: number, y: number) => boolean): [number, number] | null => {
+			const a = deg * Math.PI / 180;
+			for (let t = 0; t < S; t += 0.5) {
+				const x = Math.round(cx + Math.cos(a) * t), y = Math.round(cy + Math.sin(a) * t);
+				if (x < 0 || y < 0 || x >= S || y >= S) return null;
+				if (ok(x, y)) return [x, y];
+			}
+			return null;
+		};
+
+		// 1) aro: 2 píxeles de metal + contorno
+		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+			const o = od[y][x], l = light(x, y);
+			if (o === 1) px(x, y, l > 0.2 ? md : dk);
+			else if (o === 2) px(x, y, l > 0.85 ? hi : metal(l));
+			else if (o === 3) px(x, y, LINE);
+		}
+		// 2) adornos de cada engarce (por fuera del aro)
+		const spike = (deg: number, len: number, tip: number) => {
+			const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+			const start = ray(deg, (x, y) => O(x, y) >= 2);
+			if (!start) return;
+			for (let s = 0; s <= len; s++) {
+				const x = Math.round(start[0] + ca * s), y = Math.round(start[1] + sa * s);
+				const wide = s < len - 1;
+				if (wide) for (const [ox, oy] of [[-sa, ca], [sa, -ca]]) {
+					const wx = Math.round(x + ox), wy = Math.round(y + oy);
+					if (O(wx, wy) >= 3) px(wx, wy, light(wx, wy) > 0 ? lt : dk);
+				}
+				px(x, y, s === len ? tip : metal(light(x, y) + 0.3));
+			}
+		};
+		if (kind === 2) {
+			// Oro: corona de tres puntas arriba
+			for (const d of [-115, -90, -65]) spike(d, d === -90 ? 2 : 1, hi);
+		} else if (kind === 3) {
+			// Obsidiana: esquirlas afiladas alrededor y runas que brillan en el aro
+			for (const d of [-90, -30, 30, 90, 150, 210]) spike(d, 2, st.glow);
+			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (od[y][x] === 2 && (x * 7 + y * 13) % 6 === 0) px(x, y, st.glow);
+		} else if (kind === 4) {
+			// Estelar: destellos en las diagonales y polvo de estrellas en el aro
+			for (const d of [-135, -45, 45, 135]) {
+				const p = ray(d, (x, y) => O(x, y) >= 4);
+				if (!p) continue;
+				const [x, y] = [p[0] + Math.round(Math.cos(d * Math.PI / 180)), p[1] + Math.round(Math.sin(d * Math.PI / 180))];
+				for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) px(x + ox, y + oy, st.glow, 0.85);
+				px(x, y, 0xffffff);
+			}
+			for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (od[y][x] === 2 && (x * 5 + y * 11) % 7 === 0) px(x, y, hi);
+		}
+		// 3) garras que sujetan la piedra (montadas sobre el borde de la piedra)
+		const claws = kind === 1 || kind === 2 ? [-135, -45, 45, 135] : [-90, 0, 90, 180];
+		for (const d of claws) {
+			const e = ray(d, (x, y) => O(x, y) >= 1);
+			if (!e) continue;
+			const a = d * Math.PI / 180;
+			const ex = Math.round(e[0] - Math.cos(a)), ey = Math.round(e[1] - Math.sin(a));   // un píxel dentro de la piedra
+			// garra chica: punta clara sobre la piedra, base de metal y sombra hacia adentro
+			const ix = Math.round(ex - Math.cos(a)), iy = Math.round(ey - Math.sin(a));
+			if (O(ix, iy) === 0) px(ix, iy, LINE, 0.7);
+			px(ex, ey, hi);
+			px(e[0], e[1], lt);
+			const pxp = Math.round(-Math.sin(a)), pyp = Math.round(Math.cos(a));
+			px(e[0] + pxp, e[1] + pyp, md); px(e[0] - pxp, e[1] - pyp, md);
+		}
+		// 4) Acero: remaches en los ejes del aro
+		if (kind === 1) for (const d of [-90, 0, 90, 180]) {
+			const p = ray(d, (x, y) => O(x, y) === 2);
+			if (p) { px(p[0], p[1], hi); }
+		}
 	}
 
 	private buildTerrainTexture() {
