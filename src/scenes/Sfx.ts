@@ -6,6 +6,9 @@
 //   "sfx_rockBreak") en el asset pack y se usará ese archivo en vez del sintetizado.
 //   El motor del taladro es un loop: "sfx_drillLoop" (motor) y "sfx_grindLoop" (moler roca).
 // · Silencio: sfx.toggleMute() — se guarda en localStorage.
+// · MÚSICA DE FONDO: static/assets/audio/Neon Pursuit.mp3, en loop. Se descarga DESPUÉS de arrancar el
+//   juego (no pesa en la pantalla de carga) y suena en cuanto el audio está desbloqueado.
+//   Tiene su propio silencio: sfx.toggleMusic() — también se guarda.
 
 export type SfxName =
 	| "lever" | "leverOff" | "click" | "nope" | "pickup" | "drop"
@@ -19,6 +22,9 @@ export type SfxName =
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
+const MUSIC_KEY = "diggertron_music_off";
+const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3");
+const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
 	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720
@@ -44,6 +50,7 @@ class Sfx {
 
 	constructor() {
 		try { this.muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* sin localStorage */ }
+		try { this.musicOff = localStorage.getItem(MUSIC_KEY) === "1"; } catch { /* */ }
 	}
 
 	/** Llamar en create() de la escena (también tras scene.restart). */
@@ -64,7 +71,14 @@ class Sfx {
 			const d = this.noiseBuf.getChannelData(0);
 			for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 			this.eng = undefined;
+			this.musicGain = ctx.createGain();
+			this.musicGain.gain.value = 0;
+			this.musicGain.connect(ctx.destination);
+			this.musicSrc = undefined;
+			// cuando Phaser desbloquea el audio (primer toque) arranca la música si ya está descargada
+			ctx.addEventListener("statechange", () => this.startMusic());
 		}
+		this.loadMusic();
 		this.fileLoops = {};
 		scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
 			this.drill(false, 0, 0, false, false, false);
@@ -78,6 +92,47 @@ class Sfx {
 		if (this.scene) this.scene.sound.mute = this.muted;
 		if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.55, this.ctx.currentTime, 0.02);
 		return this.muted;
+	}
+
+	// ------------------------------------------------------------------ música de fondo
+
+	musicOff = false;
+	private musicGain?: GainNode;
+	private musicBuf?: AudioBuffer;
+	private musicSrc?: AudioBufferSourceNode;
+	private musicLoading = false;
+
+	/** Descarga diferida: se pide al entrar a la primera escena de juego, nunca en la carga inicial. */
+	private loadMusic() {
+		if (this.musicOff || this.musicBuf || this.musicLoading || !this.ctx) return;
+		this.musicLoading = true;
+		const ctx = this.ctx;
+		fetch(MUSIC_URL)
+			.then(r => { if (!r.ok) throw new Error(`música: HTTP ${r.status}`); return r.arrayBuffer(); })
+			.then(data => ctx.decodeAudioData(data))
+			.then(buf => { this.musicBuf = buf; this.startMusic(); })
+			.catch(err => console.warn("[sfx]", err))
+			.finally(() => { this.musicLoading = false; });
+	}
+
+	private startMusic() {
+		const ctx = this.ctx, g = this.musicGain;
+		if (!ctx || !g || !this.musicBuf || this.musicSrc || ctx.state !== "running") return;
+		const src = ctx.createBufferSource();
+		src.buffer = this.musicBuf; src.loop = true;
+		src.connect(g); src.start();
+		this.musicSrc = src;
+		g.gain.cancelScheduledValues(ctx.currentTime);
+		g.gain.setValueAtTime(0, ctx.currentTime);
+		g.gain.linearRampToValueAtTime(this.musicOff ? 0 : MUSIC_VOL, ctx.currentTime + 1.5);   // entra suave
+	}
+
+	toggleMusic() {
+		this.musicOff = !this.musicOff;
+		try { localStorage.setItem(MUSIC_KEY, this.musicOff ? "1" : "0"); } catch { /* */ }
+		if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(this.musicOff ? 0 : MUSIC_VOL, this.ctx.currentTime, 0.15);
+		if (!this.musicOff) this.loadMusic();
+		return this.musicOff;
 	}
 
 	private get ready() { return !!this.ctx && this.ctx.state === "running" && !!this.master; }
