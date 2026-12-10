@@ -98,6 +98,13 @@ class Sfx {
 		return this.muted;
 	}
 
+	/** Silencio total mientras se ve un anuncio (Poki): suspende el contexto de audio y lo reanuda al terminar. */
+	pauseForAd(on: boolean) {
+		if (this.scene) this.scene.sound.mute = on || this.muted;
+		if (!this.ctx) return;
+		(on ? this.ctx.suspend() : this.ctx.resume()).catch(() => { /* */ });
+	}
+
 	// ------------------------------------------------------------------ música de fondo
 
 	musicOff = false;

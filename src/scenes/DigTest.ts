@@ -1,3 +1,4 @@
+import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { BITS, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
@@ -640,6 +641,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	create(data?: Partial<WorldCarry> & { resume?: DigSnapshot }) {
+		poki.gameplayStart();
 		const resume = data?.resume ?? null;
 		const carry = !resume && data && data.world ? data as WorldCarry : null;
 		this.world = resume ? resume.world : carry ? carry.world : 1;
@@ -2417,7 +2419,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Hasta dónde llega el rayo: LASER_DIVE_M m, o el primer jefe/guardián que haya en el camino. */
 	private laserReach(): { target: number; boss: Rock | null } {
-		const max = this.depthPx + LASER_DIVE_M * T;
+		const max = this.depthPx + LASER_DIVE_M * upg.laser() * T;   // tienda: "Láser" perfora más
 		const boss = this.rocks.filter(r => r.red && r.hp > 0 && r.row * T + 14 >= this.depthPx - 1 && r.row * T + 14 <= max)
 			.sort((a, b) => a.row - b.row)[0] ?? null;
 		return { target: boss ? boss.row * T + 14 : max, boss };
@@ -2526,7 +2528,7 @@ export default class DigTest extends Phaser.Scene {
 			if (boss && this.rocks.includes(boss)) {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
-				this.damageRock(boss, boss.final ? LASER_FINAL : LASER_BOSS, LASER_COLOR);
+				this.damageRock(boss, (boss.final ? LASER_FINAL : LASER_BOSS) * upg.laser(), LASER_COLOR);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
 			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
@@ -3901,9 +3903,7 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play("gem", g.type);
 		const tok = this.tokens[slot]!;
 		const opensSlot = tok.charge === 0;   // primera gema de ese casillero
-		const lucky = Math.random() < upg.luck();   // tienda: "Suerte" → la gema carga el doble
-		const add = Math.min(CHARGE_PER_GEM * (lucky ? 2 : 1), 1 - tok.charge);
-		if (lucky) this.iconPop(g.img.x, g.img.y - 30, "×2", "#c9a6ff", 30);
+		const add = Math.min(CHARGE_PER_GEM, 1 - tok.charge);
 		tok.charge += add;
 		this.arriving[slot] += add;
 		const r = this.slotRect(slot);
