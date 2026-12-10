@@ -12,7 +12,7 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 //   Cada gema recolectada suma +10 % al casillero de su mismo tipo (o abre uno nuevo).
 //   Las gemas se ARRASTRAN con cualquier carga: sobre una igual → se fusionan en la siguiente
 //   de su línea (t → t+3) con la carga promedio; sobre una distinta → cambian de lugar.
-//   Tiempo de combustible = carga × 20 s × multiplicador del tipo (x1, x2.5, x5 ... x80).
+//   Tiempo de combustible = carga × 20 s × multiplicador del tipo (x1 ... x7.5), tope suave de 3 min.
 //   NÚCLEO (casillero de arriba): la gema equipada se gasta mientras perforas (más rápido
 //   con la palanca alta). Las gemas recolectadas solo cargan el tablero, nunca el núcleo.
 //   Sin gema en el núcleo la máquina no avanza.
@@ -149,12 +149,18 @@ const LOCK_PRICE = [
 	0, 0, 15, 25, 35,
 	0, 0, 50, 70, 100,
 ];
-// combustible: una gema al 100 % de carga dura FUEL_BASE × multiplicador de su nivel (palanca al 100 %)
+// combustible: una gema al 100 % de carga dura FUEL_BASE × multiplicador de su nivel (palanca al 100 %),
+// con tope suave: hasta FUEL_KNEE s crece tal cual; por encima se acerca de a poco a FUEL_CAP (3 min, pedido de Pat)
 const FUEL_BASE = 20;
-// multiplicador por tipo: sube parejo de x1 (Cuarzo) a x80 (Diamante), ~x1.26 por escalón
-const fuelMult = (t: number) => Math.pow(80, t / 19);
-const fmtMult = (t: number) => { const m = fuelMult(t); return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
-const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t) * eraFuel();
+const FUEL_TOP = 7.5;                // multiplicador del Diamante en la 1.ª era (~150 s crudo)
+const FUEL_KNEE = 120;               // s: desde aquí empieza a frenarse
+const FUEL_CAP = 180;                // s: duración máxima de una gema llena (nunca se alcanza del todo)
+// multiplicador por tipo: sube parejo de x1 (Cuarzo) a x7.5 (Diamante), ~x1.11 por escalón
+const fuelMult = (t: number) => Math.pow(FUEL_TOP, t / 19);
+const softCap = (s: number) => s <= FUEL_KNEE ? s : FUEL_KNEE + (FUEL_CAP - FUEL_KNEE) * (1 - Math.exp(-(s - FUEL_KNEE) / (FUEL_CAP - FUEL_KNEE)));
+const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
+// multiplicador que se muestra: duración real respecto al Cuarzo de la 1.ª era
+const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
 const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
 const CORE_BOX = { x: 77, y: 735, w: 115, h: 160 };
@@ -319,7 +325,7 @@ const SETTINGS: GemSetting[] = [
 const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Cake se queda en Cake, pero la fuerza sigue subiendo
 let gemEra = 0;                     // era del mundo actual (la fija create)
 const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_WORLDS);   // × daño a rocas por era (≈ ×6,6: el mundo 5 se siente como el 1)
-const ERA_FUEL = 1.5;               // × duración de cada gema por era
+const ERA_FUEL = 1.15;              // × duración de cada gema por era (antes del tope de FUEL_CAP)
 const ERA_HEAT_GUARD = 0.5;         // × gasto extra por calor por era (el engarce protege la piedra)
 const eraPower = () => Math.pow(ERA_POWER, gemEra);
 const eraFuel = () => Math.pow(ERA_FUEL, gemEra);
