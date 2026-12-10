@@ -2,9 +2,12 @@
 //
 // · Todo vive en el almacenamiento del jugador (Store.ts, clave SAVE_KEY). Las monedas del juego son las mismas de la tienda.
 // · MEJORAS (niveles 0..max): se leen con upg.* desde DigTest.
-//     power → daño al moler rocas   · tank → "Blindaje": la broca se desgasta menos (el id sigue siendo "tank" por los guardados)
+//     power → daño al moler rocas   · tank → "Blindaje": la broca se desgasta menos y el casco recibe menos daño
+//     (el id sigue siendo "tank" por los guardados)
 //     heat  → menos calor con jefes · luck → "Láser": el mega láser perfora más y daña más a los jefes
 //     (antes era "Suerte"; el id sigue siendo "luck" para no perder los niveles ya comprados)
+// · CASCO (hull 0..1): se guarda entre mundos; se daña excavando (DigTest) y se repara en el taller por tramos
+//   (HULL_REPAIR_STEP por toque, precio save.repairPrice(mundo)).
 // · ESTÉTICA: brocas y colores de pintura. Se hornean en una textura propia del vehículo
 //   (vehicleKey) a partir de "vehiculo" (Aseprite), recoloreando píxeles: no hace falta arte nuevo.
 //   Para usar arte propio más adelante basta con cargar texturas con la clave que devuelve vehicleKey.
@@ -55,15 +58,21 @@ export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
 	{ id: "magenta", name: "Magenta", price: 900, swatch: 0xd23aa8, hue: -100 },
 ];
 
+/** Reparación del casco en el taller: cada toque del botón repara este tramo. */
+export const HULL_REPAIR_STEP = 0.1;
+/** Precio de un tramo: sube con el mundo (en el mundo 1 un casco de 0 a 100 % sale ~120 monedas). */
+const HULL_PRICE_BASE = 12, HULL_PRICE_GROW = 1.3;
+
 export interface SaveData {
 	coins: number;
+	hull: number;   // vida del casco 0..1
 	lv: Record<UpgId, number>;
 	bit: string; paint: string;
 	ownedBits: string[]; ownedPaints: string[];
 }
 
 const fresh = (): SaveData => ({
-	coins: 0, lv: { power: 0, tank: 0, heat: 0, luck: 0 },
+	coins: 0, hull: 1, lv: { power: 0, tank: 0, heat: 0, luck: 0 },
 	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"],
 });
 
@@ -77,6 +86,7 @@ function load(): SaveData {
 		if (!raw) return d;
 		const s = JSON.parse(raw) as Partial<SaveData>;
 		if (typeof s.coins === "number" && s.coins >= 0) d.coins = Math.floor(s.coins);
+		if (typeof s.hull === "number" && Number.isFinite(s.hull)) d.hull = Phaser.Math.Clamp(s.hull, 0, 1);
 		for (const u of UPGRADES) {
 			const v = s.lv?.[u.id];
 			if (typeof v === "number") d.lv[u.id] = Phaser.Math.Clamp(Math.floor(v), 0, u.max);
@@ -110,6 +120,22 @@ export const save = {
 	},
 	flush(coins?: number) { if (coins !== undefined) data.coins = Math.max(0, Math.floor(coins)); write(); },
 	level: (id: UpgId) => data.lv[id],
+	/** Vida del casco 0..1. setHull se llama seguido desde el juego: se escribe junto con las monedas. */
+	hull: () => data.hull,
+	setHull(v: number) {
+		v = Phaser.Math.Clamp(v, 0, 1);
+		if (Math.abs(v - data.hull) > 1e-4) { data.hull = v; dirty = true; }
+	},
+	repairPrice: (world: number) => Math.round(HULL_PRICE_BASE * Math.pow(HULL_PRICE_GROW, Math.max(0, world - 1))),
+	/** Un toque del botón de reparar: +HULL_REPAIR_STEP por repairPrice monedas. false si está lleno o no alcanza. */
+	repairHull(world: number): boolean {
+		const p = save.repairPrice(world);
+		if (data.hull >= 0.999 || data.coins < p) return false;
+		data.coins -= p; data.hull = Math.min(1, data.hull + HULL_REPAIR_STEP);
+		if (data.hull > 0.995) data.hull = 1;
+		write();
+		return true;
+	},
 	nextPrice(id: UpgId) { const u = UPGRADES.find(x => x.id === id)!; return data.lv[id] >= u.max ? -1 : u.prices[data.lv[id]]; },
 	buyLevel(id: UpgId): boolean {
 		const p = save.nextPrice(id);
@@ -144,7 +170,7 @@ export const save = {
 /** Efectos de las mejoras, listos para multiplicar valores del juego. */
 export const upg = {
 	power: () => 1 + 0.15 * data.lv.power,          // ×daño al moler (nivel 5: +75 %)
-	armor: () => 1 - 0.13 * data.lv.tank,           // ×desgaste de la broca (Blindaje, nivel 5: −65 %)
+	armor: () => 1 - 0.13 * data.lv.tank,           // ×desgaste de la broca y ×daño al casco (Blindaje, nivel 5: −65 %)
 	bitWear: () => BITS.find(b => b.id === data.bit)?.wear ?? 1,   // ×desgaste según la broca equipada
 	heat: () => 1 - 0.12 * data.lv.heat,            // ×calor ganado (nivel 5: −60 %)
 	laser: () => 1 + 0.2 * data.lv.luck,            // ×metros que perfora el mega láser y ×daño a jefes (nivel 5: +100 %)
