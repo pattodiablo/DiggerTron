@@ -66,6 +66,7 @@ import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
+import { HullSkin } from "./HullDamage";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -227,6 +228,18 @@ const BIT_RED_MUL = 1.5;            // los choques contra jefes gastan más
 const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
 const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
 const BIT_BAR = { x: W / 2 - 150 - 18, y: TIP_Y - 170, w: 18, h: 160 };   // barra a la izquierda del taladro (el calor va a la derecha)
+// Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
+// Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
+const HULL_IMPACT_MIN = 3;          // m/s: los choques más lentos no dañan el casco
+const HULL_IMPACT = 0.0035;         // choque: HULL_IMPACT × (m/s − MIN)^EXP (a 15 m/s ≈ 9 %, contra jefes ×1,5)
+const HULL_IMPACT_EXP = 1.25;
+const HULL_RED_MUL = 1.5;
+const HULL_OVERHEAT_HIT = 0.08;     // al sobrecalentarse (estallido)
+const HULL_OVERHEAT = 0.025;        // /s sobrecalentado contra la roca
+const HULL_GRIND_HOT = 0.012;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor)
+const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
+const HULL_WEAK_LOSS = 0.3;
+const HULL_BAR = { x: BIT_BAR.x - 34, y: BIT_BAR.y, w: 14, h: BIT_BAR.h };   // a la izquierda de la de la broca
 const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
 /** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
 const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
@@ -583,12 +596,20 @@ export default class DigTest extends Phaser.Scene {
 	private bitSmokeT = 0;
 	private bitHinted = false;
 	private bitSparkT = 0;
+	private hullHp = 1;                 // 0..1, igual a save.hull() (0 = averiado: se lo lleva la grúa al taller)
+	private hullShown = 1;
+	private hullSkin: HullSkin | null = null;
+	private hullSmokeT = 0;
+	private hullSparkT = 0;
+	private hullWarned = false;
+	private towing = false;
 	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
 	private alertLevel = 0;            // 0..1 suavizado
 	private leverZoneG!: Phaser.GameObjects.Graphics;
 	private steamFx!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private hullSmokeFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // humo negro del casco dañado
 	private chunkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private sparkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 
@@ -683,6 +704,7 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
+		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -770,6 +792,11 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
 		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
+		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
+		this.hullSkin.set(this.hullHp);
+		// se cerró con el taladro averiado: la grúa se lo lleva apenas empieza
+		if (this.hullHp <= 0) { this.towing = true; this.time.delayedCall(900, () => this.towAway()); }
 		// iluminación: oscuridad que aumenta con la profundidad + faros del vehículo
 		this.darkness = this.add.image(0, 0, "darkness").setOrigin(0, 0).setDepth(5.5).setAlpha(0);
 		this.beams = [-1, 1].map(side => this.add.image(W / 2 + side * VEH_LAMP.x * DP, this.rigBase.vents, "beam")
@@ -819,6 +846,10 @@ export default class DigTest extends Phaser.Scene {
 			});
 			// atajo de prueba: K gasta la broca un 30 %
 			this.input.keyboard!.on("keydown-K", () => this.wearBit(0.3 / (upg.bitWear() * upg.armor())));
+			// dev: H daña el casco un 20 % (Mayús+H lo repara entero)
+			this.input.keyboard!.on("keydown-H", (e: KeyboardEvent) => {
+				if (e.shiftKey) { this.hullHp = 1; save.setHull(1); } else this.damageHull(0.2 / upg.armor());
+			});
 			// atajo de prueba: U desbloquea todas las gemas
 			this.input.keyboard!.on("keydown-U", () => { this.unlocked = this.unlocked.map(() => true); this.flash("Todas desbloqueadas (dev)", "#ffffff"); });
 			// atajo de prueba: J abre todos los candados (para probar el jefe final)
@@ -926,7 +957,7 @@ export default class DigTest extends Phaser.Scene {
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
-		const moving = this.drilling && core !== null && !this.exiting;      // sin combustible no avanza
+		const moving = this.drilling && core !== null && !this.exiting && !this.towing;      // sin combustible no avanza
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
@@ -953,10 +984,10 @@ export default class DigTest extends Phaser.Scene {
 			// sobrecalentado: no avanza ni muele, echa humo
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
-			if (this.blockingRock()) this.wearBit(BIT_OVERHEAT * dt);
+			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
 			this.burnFuel(dt);
 		} else if (moving) {
-			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() / band.hardness) * dt;
+			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -966,7 +997,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * (rock.final ? FINAL_ARMOR : 1);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? FINAL_ARMOR : 1);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -978,6 +1009,7 @@ export default class DigTest extends Phaser.Scene {
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
 				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
+					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
 				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
@@ -1118,6 +1150,7 @@ export default class DigTest extends Phaser.Scene {
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
+		this.updateHull(time, dt, moving);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
@@ -1721,6 +1754,10 @@ export default class DigTest extends Phaser.Scene {
 		this.steamFx = this.add.particles(0, 0, "px", {
 			speed: { min: 30, max: 90 }, angle: { min: 250, max: 290 }, lifespan: { min: 700, max: 1200 },
 			scale: { start: 2.5, end: 6 }, alpha: { start: 0.5, end: 0 }, tint: [0xffffff, 0xdddddd], emitting: false
+		}).setDepth(11);
+		this.hullSmokeFx = this.add.particles(0, 0, "px", {
+			speed: { min: 25, max: 80 }, angle: { min: 245, max: 295 }, lifespan: { min: 900, max: 1600 },
+			scale: { start: 3, end: 8 }, alpha: { start: 0.55, end: 0 }, tint: [0x2a2622, 0x3a3430, 0x1c1a18], emitting: false
 		}).setDepth(11);
 		this.confettiFx = this.add.particles(0, 0, "px", {
 			speed: { min: 200, max: 520 }, angle: { min: 225, max: 315 }, gravityY: 900,
@@ -3374,6 +3411,129 @@ export default class DigTest extends Phaser.Scene {
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 8, iy - 5, 16, 2); g.fillRect(ix - 5, iy + 1, 10, 2);
 	}
 
+	// =====================================================================
+	// Casco (hull): daño general del vehículo, aparte de la broca
+	// =====================================================================
+
+	/** Potencia según el casco: sano no afecta; por debajo de HULL_WEAK_AT pierde hasta HULL_WEAK_LOSS. */
+	private hullMul() {
+		if (this.hullHp >= HULL_WEAK_AT) return 1;
+		return 1 - HULL_WEAK_LOSS * (1 - this.hullHp / HULL_WEAK_AT);
+	}
+
+	/** Daña el casco (cantidad base × Blindaje). En 0 el taladro se avería y la grúa lo lleva al taller. */
+	private damageHull(base: number, hit = false) {
+		if (this.hullHp <= 0 || !(base > 0) || this.exiting || this.towing) return;
+		const was = this.hullHp;
+		this.hullHp = Math.max(0, this.hullHp - base * upg.armor());
+		save.setHull(this.hullHp);
+		// golpe que se nota: esquirlas de chapa del casco
+		if (hit && was - this.hullHp > 0.02) this.chunkFx.explode(3 + Math.round((was - this.hullHp) * 60), W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - Phaser.Math.Between(120, 260));
+		if (this.hullHp <= 0) this.breakdown();
+	}
+
+	/**
+	 * Cada frame: capa de daño sobre la pintura (por etapas), humo negro desde 50 %, chispas y
+	 * chisporroteo desde 25 %, y la barra del casco (solo si está dañado) a la izquierda de la de la broca.
+	 */
+	private updateHull(time: number, dt: number, active: boolean) {
+		const hp = this.hullHp;
+		this.hullShown += (hp - this.hullShown) * Math.min(1, dt * 6);
+		this.hullSkin?.set(this.hullShown);
+		this.hullSkin?.sync();
+		const top = this.drill.y + this.rigBase.y;   // borde de arriba del vehículo en pantalla
+		if (hp < 0.5 || this.towing) {
+			this.hullSmokeT -= dt;
+			if (this.hullSmokeT <= 0) {
+				const k = 1 - hp / 0.5;   // 0 a 50 % … 1 a 0 %
+				this.hullSmokeT = (active ? 0.45 : 0.8) - 0.33 * k;
+				this.hullSmokeFx.explode(1 + Math.round(k * 2), this.drill.x + Phaser.Math.Between(-90, 90), top + Phaser.Math.Between(80, 330));
+			}
+		}
+		if (hp < 0.25 && !this.towing) {
+			this.hullSparkT -= dt;
+			if (this.hullSparkT <= 0) {
+				this.hullSparkT = 0.25 + Math.random() * 0.9 * (hp / 0.25 + 0.3);
+				this.sparkFx.explode(2 + Math.round(Math.random() * 3), this.drill.x + Phaser.Math.Between(-100, 100), top + Phaser.Math.Between(60, 360));
+			}
+			if (!this.hullWarned) { this.hullWarned = true; sfx.play("coreCrack"); }
+		} else if (hp > 0.3) this.hullWarned = false;
+		this.drawHullBar(time);
+	}
+
+	/** Barra vertical del casco con un escudito encima (como la de la broca). Escondida con el casco sano. */
+	private drawHullBar(time: number) {
+		if (this.hullShown > 0.995 && this.hullHp > 0.995) return;
+		const g = this.bitG, { x, y: y0, w, h } = HULL_BAR;
+		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		const f = Phaser.Math.Clamp(this.hullShown, 0, 1);
+		const col = f > 0.5 ? 0xf2c94c : f > 0.25 ? 0xffb347 : 0xff3b30;
+		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
+		if (f < 0.25) {
+			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
+			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		}
+		// escudo (casco)
+		const ix = x + w / 2, iy = y0 - 30;
+		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
+		g.fillStyle(f < 0.25 ? 0xff5a3a : 0xc9ced6, 1);
+		g.fillRoundedRect(ix - 10, iy - 12, 20, 12, 3);
+		g.fillTriangle(ix - 10, iy - 2, ix + 10, iy - 2, ix, iy + 13);
+		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
+	}
+
+	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
+	private breakdown() {
+		if (this.towing) return;
+		this.towing = true;
+		this.grinding = false;
+		sfx.play("coreShatter"); sfx.play("rockSmash");
+		this.chunkFx.explode(26, W / 2, TIP_Y - 200);
+		this.sparkFx.explode(50, W / 2, TIP_Y - 160);
+		this.hullSmokeFx.explode(24, W / 2, TIP_Y - 240);
+		this.kickCabin(120);
+		this.shakeCam(420, 0.011);
+		save.flush(this.coins);
+		progress.flush();
+		this.time.delayedCall(1300, () => this.towAway());
+	}
+
+	/** La grúa: un cable con gancho baja desde arriba, engancha la cabina y sube el taladro. */
+	private towAway() {
+		const cable = this.add.graphics().setDepth(10.6);
+		const st = { hook: -40, lift: 0 };
+		const cabTop = () => this.rigBase.y + this.dropY + 4;
+		const draw = () => {
+			const y = Math.min(st.hook, cabTop());
+			cable.clear();
+			cable.lineStyle(6, 0x1a1c20, 1); cable.lineBetween(W / 2, -10, W / 2, y);
+			cable.lineStyle(2, 0x8a919c, 1); cable.lineBetween(W / 2 - 1, -10, W / 2 - 1, y);
+			// gancho
+			cable.fillStyle(0xf2c94c, 1); cable.fillRect(W / 2 - 12, y - 18, 24, 12);
+			cable.lineStyle(5, 0xc9ced6, 1);
+			cable.beginPath(); cable.arc(W / 2, y + 6, 10, Math.PI * 1.1, Math.PI * 0.1, true); cable.strokePath();
+		};
+		sfx.play("lever");
+		this.tweens.add({
+			targets: st, hook: cabTop(), duration: 700, ease: "Quad.easeOut", onUpdate: draw,
+			onComplete: () => {
+				sfx.play("click"); this.kickCabin(40);
+				this.tweens.add({
+					targets: st, lift: 1, delay: 300, duration: 1200, ease: "Quad.easeIn",
+					onUpdate: () => { this.dropY = -st.lift * (TIP_Y + 400); st.hook = cabTop(); draw(); this.drill.setAngle(Math.sin(this.time.now / 160) * 3 * st.lift); },
+					onComplete: () => {
+						this.cameras.main.fadeOut(400, 0, 0, 0);
+						this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+							const snap = this.snapshot();
+							save.flush(this.coins);
+							this.scene.start("Garage", { tow: snap && snap.stage === "dig" ? snap.dig : null });
+						});
+					}
+				});
+			}
+		});
+	}
+
 	private inDrill(x: number, y: number) {
 		const r = DRILL_DROP;
 		return !this.exiting && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
@@ -3415,6 +3575,7 @@ export default class DigTest extends Phaser.Scene {
 		this.overheatMs = OVERHEAT_MS;
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
+		this.damageHull(HULL_OVERHEAT_HIT);
 		this.shakeCam(250, 0.007);
 		this.steamFx.explode(30, W / 2, TIP_Y - 150);
 	}
@@ -3448,7 +3609,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * (r.final ? FINAL_ARMOR : 1);
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * (r.final ? FINAL_ARMOR : 1);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
@@ -3467,6 +3628,8 @@ export default class DigTest extends Phaser.Scene {
 		this.recoil = -Math.min(5, 1.5 + speed) * DP;   // la broca rebota hacia arriba
 		// choque contra roca dura: la broca se gasta según la velocidad (más contra jefes)
 		if (this.drillBuffMs <= 0) this.wearBit(BIT_IMPACT * Math.pow(Math.max(0, speed), BIT_IMPACT_EXP) * (r.red ? BIT_RED_MUL : 1));
+		// choque fuerte: el casco se abolla (aunque la broca diamante proteja la punta)
+		if (speed > HULL_IMPACT_MIN) this.damageHull(HULL_IMPACT * Math.pow(speed - HULL_IMPACT_MIN, HULL_IMPACT_EXP) * (r.red ? HULL_RED_MUL : 1), true);
 		this.kickCabin(40 + Math.min(speed, 5) * 14);
 		sfx.play("rockHit", speed);
 		if (dmg < 0.05) return;
