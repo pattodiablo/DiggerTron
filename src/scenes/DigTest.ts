@@ -75,8 +75,7 @@ const W = 720, H = 1280;
 // temblor de cámara: los golpes fuertes se suavizan (Pat, dic 2026) y dejan grietas en la "lente"
 const SHAKE_SOFT_FROM = 0.004;   // hasta aquí la intensidad queda igual
 const SHAKE_MAX = 0.005;         // tope tras suavizar
-const CRACK_FROM = 0.0075;       // intensidad original que deja grietas (salvo que se indique)
-const CRACK_SPEED = 10;          // m/s: choque contra roca a esta velocidad agrieta la pantalla
+const CRACK_FROM = 0.01;         // solo los temblores originalmente extremos dejan grietas
 const CRACK_MAX = 3, CRACK_HOLD = 900, CRACK_FADE = 1700, CRACK_DEPTH = 78;
 const T = 40, PX = 4, N = T / PX;   // tiles de 40 px con "pixeles" de 4 px (10×10)
 const COLS = 18;                    // 18 × 40 = 720
@@ -3213,7 +3212,7 @@ export default class DigTest extends Phaser.Scene {
 		if (dmg < 0.05) return;
 		r.hp -= dmg;
 		this.afterRockDamage(r);
-		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008, speed >= CRACK_SPEED);
+		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 		const pct = Math.round((dmg / r.maxHp) * 100);
@@ -3227,7 +3226,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
 	private oneShotFx(r: Rock, speed: number) {
 		const cy = r.img.y + r.img.displayHeight / 2;
-		this.shakeCam(180, 0.008, speed >= CRACK_SPEED);
+		this.shakeCam(180, 0.008);
 		this.cameras.main.flash(90, 255, 240, 200);
 		sfx.play("rockSmash");
 		this.sparkFx.explode(30, W / 2, TIP_Y);
@@ -4287,7 +4286,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crackAt = now;
 		this.crackCount++;
 		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
-		const k = Phaser.Math.Clamp((power - CRACK_FROM) / 0.012, 0, 1);     // 0 leve … 1 brutal
+		const k = Phaser.Math.Clamp((power - CRACK_FROM) / 0.01, 0, 1);     // 0 leve … 1 brutal
 		// impacto cerca de los bordes para no tapar el taladro
 		const ox = Math.random() < 0.5 ? R(30, 210) : R(W - 210, W - 30);
 		const oy = R(140, H - 360);
