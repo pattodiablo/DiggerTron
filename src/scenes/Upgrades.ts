@@ -107,6 +107,12 @@ export const save = {
 		data.coins -= p; data.lv[id]++; write();
 		return true;
 	},
+	/** Brocas en orden: cada una se puede comprar solo si ya tienes la anterior (las pinturas, libres). */
+	unlocked(kind: "bit" | "paint", id: string) {
+		if (kind !== "bit") return true;
+		const i = BITS.findIndex(b => b.id === id);
+		return i <= 0 || data.ownedBits.includes(BITS[i - 1].id);
+	},
 	owns: (kind: "bit" | "paint", id: string) => (kind === "bit" ? data.ownedBits : data.ownedPaints).includes(id),
 	equipped: (kind: "bit" | "paint") => kind === "bit" ? data.bit : data.paint,
 	/** Compra (si hace falta) y equipa. Devuelve false si no alcanzan las monedas. */
@@ -115,7 +121,7 @@ export const save = {
 		const item = list.find(x => x.id === id);
 		if (!item) return false;
 		if (!owned.includes(id)) {
-			if (data.coins < item.price) return false;
+			if (!save.unlocked(kind, id) || data.coins < item.price) return false;
 			data.coins -= item.price; owned.push(id);
 		}
 		if (kind === "bit") data.bit = id; else data.paint = id;

@@ -23,7 +23,7 @@ const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 });
 
 interface UpgCard { id: UpgId; box: Phaser.GameObjects.Container; pips: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; eff: Phaser.GameObjects.Text; }
-interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Text; }
+interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Text; lock: Phaser.GameObjects.Graphics; }
 
 export default class Garage extends Phaser.Scene {
 
@@ -421,9 +421,15 @@ export default class Garage extends Phaser.Scene {
 				const coin = this.add.image(-22, 34, "coinHud").setScale(0.42);
 				const price = this.add.text(-6, 35, fmt(it.price), txt(24, "#f2c94c", "#3a2a05")).setOrigin(0, 0.5);
 				const check = this.add.text(0, 34, "✔", txt(30, "#7cf07c")).setOrigin(0.5);
-				parts.push(coin, price, check, ring);
+				// bloqueada (broca cuya anterior aún no compraste): velo oscuro y candado, como los planetas
+				const lock = this.add.graphics();
+				lock.fillStyle(0x0b0e14, 0.62); lock.fillRoundedRect(-S / 2, -56, S, 112, 18);
+				lock.lineStyle(5, 0xcfd9e6, 0.9); lock.beginPath(); lock.arc(0, -8, 12, Math.PI, 0); lock.strokePath();
+				lock.fillStyle(0xcfd9e6, 0.95); lock.fillRoundedRect(-17, -8, 34, 26, 5);
+				lock.fillStyle(0x0b0e14, 1); lock.fillRect(-2, 0, 4, 10);
+				parts.push(coin, price, check, lock, ring);
 				const box = this.add.container(x, row.y, parts).setSize(S, 112).setInteractive({ useHandCursor: true });
-				const btn: SkinBtn = { kind: row.kind, id: it.id, box, ring, price, coin, check };
+				const btn: SkinBtn = { kind: row.kind, id: it.id, box, ring, price, coin, check, lock };
 				box.on("pointerdown", () => this.pickSkin(btn));
 				this.skins.push(btn);
 			});
@@ -433,6 +439,7 @@ export default class Garage extends Phaser.Scene {
 	private pickSkin(b: SkinBtn) {
 		if (save.equipped(b.kind) === b.id) return;
 		const had = save.owns(b.kind, b.id);
+		if (!had && !save.unlocked(b.kind, b.id)) return this.deny(b.box, b.price);
 		if (!save.buyOrEquip(b.kind, b.id)) return this.deny(b.box, b.price);
 		sfx.play(had ? "click" : "discover");
 		if (!had) { this.bumpCoins(); this.sparkle.setParticleTint(GOLD); this.sparkle.explode(16, b.box.x, b.box.y); }
@@ -488,7 +495,9 @@ export default class Garage extends Phaser.Scene {
 		for (const b of this.skins) {
 			const owned = save.owns(b.kind, b.id), on = save.equipped(b.kind) === b.id;
 			const item = (b.kind === "bit" ? BITS : PAINTS).find(x => x.id === b.id)!;
-			b.coin.setVisible(!owned); b.price.setVisible(!owned);
+			const locked = !owned && !save.unlocked(b.kind, b.id);
+			b.lock.setVisible(locked);
+			b.coin.setVisible(!owned && !locked); b.price.setVisible(!owned && !locked);
 			b.price.setColor(coins >= item.price ? "#f2c94c" : "#8a6f3a");
 			b.check.setVisible(on);
 			b.ring.clear();
