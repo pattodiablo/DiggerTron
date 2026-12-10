@@ -20,7 +20,8 @@ export type SfxName =
 	| "modSpawn" | "rayo" | "bomba" | "broca"
 	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
-	| "locked" | "pay" | "unlock";
+	| "locked" | "pay" | "unlock"
+	| "laserFeed" | "laserReady" | "laserFire";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -396,6 +397,16 @@ class Sfx {
 				this.tone("sawtooth", 392, 392, 0.16, 0.04, i * 0.18, 0.01);
 			}
 			this.tone("square", 587, 587, 0.2, 0.06, 0.36, 0.01);
+		},
+		// mega láser
+		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },
+		laserReady: () => { this.arp("square", 784, [0, 4, 7, 12, 16, 19], 0.05, 0.07); this.tone("sine", 1568, 1568, 0.4, 0.05, 0.3); },
+		laserFire: () => {
+			this.tone("sawtooth", 200, 2400, 0.3, 0.08);                 // carga
+			this.tone("sawtooth", 1800, 90, 1.1, 0.12, 0.3);              // disparo
+			this.tone("square", 110, 40, 1.2, 0.12, 0.3);
+			this.noise(1.1, 0.4, "bandpass", 3000, 300, 0.8, 0.3, 0.02);
+			this.thud(0.5, 0.35, 70); this.rubble(20, 0.15, 0.4, 0.9);
 		},
 		bossGreen: () => this.arp("square", 440, [0, 5, 9, 12], 0.06, 0.08),
 		coreCrack: () => { for (let i = 0; i < 3; i++) this.noise(0.04, 0.1, "bandpass", 3000 + i * 600, undefined, 5, i * 0.12); },
