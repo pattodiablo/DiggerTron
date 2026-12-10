@@ -187,6 +187,7 @@ const ROCK_BAR_MAX_Y = 716;        // más abajo los tapan el núcleo y el table
 const CRIT_BASE = 0.04, CRIT_PER_SPEED = 0.015, CRIT_SPEED_CAP = 20, CRIT_THROTTLE = 0.08, CRIT_BIT = 0.15, CRIT_POWER_UPG = 0.1;
 const CRIT_MAX = 0.5;               // tope de probabilidad
 const CRIT_MUL = 2.5;               // daño ×2,5
+const CRIT_NUM_SCALE = 100;         // el número del crítico: vida interna ×100 ("2,48" → 248)
 const CRIT_BOSS_CAP = 0.75;         // con crítico, un jefe puede perder hasta 3/4 de su vida en el choque
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
 const TAP_DMG_BOSS = 0.025;         // toque a un jefe rojo…
@@ -3451,7 +3452,7 @@ export default class DigTest extends Phaser.Scene {
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
-		if (crit) this.critFx(r);
+		if (crit) this.critFx(r, dmg);
 		const oneShot = !r.red && dmg >= r.hp;
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
@@ -3487,24 +3488,28 @@ export default class DigTest extends Phaser.Scene {
 		return Phaser.Math.Clamp(c, 0, CRIT_MAX);
 	}
 
-	/** "CRITICAL HIT!" grande en pantalla con destello y un instante de cámara lenta. */
-	private critFx(r: Rock) {
-		const x = W / 2, y = TIP_Y - 150;
-		this.cameras.main.flash(120, 255, 210, 90);
-		this.shakeCam(220, 0.009);
-		this.tweens.timeScale = 0.35;
-		this.time.delayedCall(140, () => { this.tweens.timeScale = 1; });
+	/** Crítico estilo ARPG: el daño como número grande amarillo que salta en arco desde la roca y se desvanece,
+	 *  con un destello corto en la roca y un golpe seco. Sin cartel ni cámara lenta. */
+	private critFx(r: Rock, dmg: number) {
+		const x0 = r.x + Phaser.Math.Between(-20, 20), y0 = TIP_Y - 10;
 		sfx.play("weakHit");
-		const ring = this.add.circle(x, TIP_Y, 50).setStrokeStyle(8, 0xffd23f, 1).setDepth(65).setBlendMode(Phaser.BlendModes.ADD);
-		this.tweens.add({ targets: ring, scale: 3.2, alpha: 0, duration: 420, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
-		this.sparkFx.explode(30, x, TIP_Y);
-		if (r.img.active) this.tweens.add({ targets: r.img, alpha: 0.4, duration: 60, yoyo: true, repeat: 1 });
-		const t = this.add.text(x, y, "CRITICAL\nHIT!", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#ffe14a", stroke: "#7a1200", strokeThickness: 12, align: "center",
-			shadow: { offsetX: 0, offsetY: 6, color: "#000000", blur: 0, fill: true, stroke: true }
-		}).setOrigin(0.5).setDepth(66).setScale(0.2).setAngle(-8);
-		this.tweens.add({ targets: t, scale: 1, angle: -4, duration: 260, ease: "Back.easeOut" });
-		this.tweens.add({ targets: t, y: y - 70, alpha: 0, scale: 1.15, delay: 850, duration: 450, onComplete: () => t.destroy() });
+		if (r.img.active) {
+			r.img.setTint(0xffe9a0);
+			this.time.delayedCall(70, () => { if (r.img.active) { r.img.clearTint(); if (r.green) r.img.setTint(0x7dff8a); } });
+		}
+		this.sparkFx.explode(16, W / 2, TIP_Y);
+		const dir = Math.random() < 0.5 ? -1 : 1;                // sale hacia un lado para no tapar a la roca
+		const t = this.add.text(x0, y0, `${Math.max(1, Math.round(dmg * CRIT_NUM_SCALE))}`, {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(58), color: "#ffffff", stroke: "#6b1d00", strokeThickness: 10,
+			shadow: { offsetX: 0, offsetY: 5, color: "#000000", blur: 0, fill: true, stroke: true }
+		}).setOrigin(0.5).setDepth(66).setScale(0.3);
+		t.setTint(0xfff6b0, 0xfff6b0, 0xffb020, 0xffb020);       // degradado amarillo → naranja
+		this.tweens.add({ targets: t, scale: 1.25, duration: 110, ease: "Quad.easeOut", yoyo: false,
+			onComplete: () => this.tweens.add({ targets: t, scale: 1, duration: 120, ease: "Quad.easeIn" }) });
+		this.tweens.add({ targets: t, x: x0 + dir * Phaser.Math.Between(110, 160), duration: 900, ease: "Linear" });
+		this.tweens.add({ targets: t, y: y0 - 150, duration: 380, ease: "Quad.easeOut",
+			onComplete: () => this.tweens.add({ targets: t, y: y0 - 60, duration: 520, ease: "Quad.easeIn" }) });
+		this.tweens.add({ targets: t, alpha: 0, delay: 700, duration: 300, onComplete: () => t.destroy() });
 	}
 
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
