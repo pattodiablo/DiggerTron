@@ -3627,11 +3627,7 @@ export default class DigTest extends Phaser.Scene {
 		// la gema recarga el casillero del tablero de su tipo con menos carga; si no, abre uno nuevo
 		// (el núcleo nunca se recarga con gemas recolectadas)
 		const slot = this.findSlot(this.tokens, g.type);
-		if (slot < 0) {
-			this.iconPop(g.img.x, g.img.y - 30, "✕", "#ffd23f", 30);
-			this.tweens.add({ targets: g.img, y: g.img.y - 60, alpha: 0, duration: 400, onComplete: () => g.img.destroy() });
-			return;
-		}
+		if (slot < 0) { this.bounceOffFullBoard(g); return; }
 		this.gemsWithoutPair = this.hasPair() ? 0 : this.gemsWithoutPair + 1;
 		sfx.play("gem", g.type);
 		const tok = this.tokens[slot]!;
@@ -4070,6 +4066,39 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.coreGem.setX(this.coreGlow.x + j() * 0.5).setAngle(j() * 2);
 		if (over) this.coreGem.setTint(red);
+	}
+
+	/** Sin lugar en el tablero: la gema vuela hacia él, choca contra el borde (que se ilumina en rojo) y se rompe en esquirlas. */
+	private bounceOffFullBoard(g: WorldGem) {
+		const color = TIER_COLORS[tierOf(g.type)];
+		const tx = Phaser.Math.Clamp(g.img.x, MATCH_X + 40, MATCH_X + MATCH_W - 40), ty = UI_Y - 4;
+		this.tweens.add({
+			targets: g.img, x: tx, y: ty, scale: 0.8, duration: 380, ease: "Cubic.easeIn",
+			onComplete: () => {
+				g.img.destroy();
+				sfx.play("tapRock");
+				// el borde del tablero se enciende en rojo: "no cabe"
+				const edge = this.add.rectangle(MATCH_X + MATCH_W / 2, UI_Y + UI_H / 2, MATCH_W, UI_H)
+					.setStrokeStyle(5, 0xff6b5e, 1).setFillStyle(0xff6b5e, 0.12).setDepth(37);
+				this.tweens.add({ targets: edge, alpha: 0, duration: 380, ease: "Quad.easeIn", onComplete: () => edge.destroy() });
+				// destello y esquirlas que rebotan hacia arriba y caen
+				const flash = this.add.circle(tx, ty, 18, 0xffffff, 0.9).setDepth(81).setBlendMode(Phaser.BlendModes.ADD);
+				this.tweens.add({ targets: flash, scale: 1.7, alpha: 0, duration: 160, onComplete: () => flash.destroy() });
+				this.burstFx.setParticleTint(color);
+				this.burstFx.explode(10, tx, ty);
+				const n = 6;
+				for (let k = 0; k < n; k++) {
+					const a = -Math.PI + (k + 0.5) / n * Math.PI + Phaser.Math.FloatBetween(-0.25, 0.25);   // abanico hacia arriba
+					const d = Phaser.Math.Between(35, 70), sz = Phaser.Math.Between(6, 11);
+					const shard = this.add.triangle(tx, ty, 0, 0, sz, sz * 0.35, sz * 0.3, sz * 1.2, color)
+						.setStrokeStyle(2, 0xffffff, 0.6).setDepth(80).setAngle(Phaser.Math.Between(0, 360));
+					this.tweens.add({ targets: shard, x: tx + Math.cos(a) * d, duration: 520, ease: "Cubic.easeOut" });
+					this.tweens.add({ targets: shard, y: ty + Math.sin(a) * d * 0.9, duration: 220, ease: "Quad.easeOut", yoyo: true, hold: 0 });
+					this.tweens.add({ targets: shard, angle: shard.angle + Phaser.Math.Between(-300, 300), alpha: 0, scale: 0.4,
+						delay: 150, duration: 370, onComplete: () => shard.destroy() });
+				}
+			}
+		});
 	}
 
 	/** Icono que salta y se desvanece (reemplaza a los avisos de texto). */
