@@ -181,6 +181,9 @@ const ROCK_BOOST_MS = 2500;
 // lento: rasguña; rápido y con buena gema: las rocas normales revientan de un golpe
 const ROCK_IMPACT = 0.3, ROCK_IMPACT_EXP = 1.3;
 const BOSS_IMPACT_CAP = 0.5;        // un jefe pierde como mucho la mitad de su vida en el choque
+const ROCK_BAR_SHOW = 2200;         // ms que la barrita de vida sigue visible tras un golpe
+const ROCK_BAR_FADE = 450;          // ms del desvanecido al final
+const ROCK_BAR_HOLD = 280;          // ms que el tramo blanco (daño recién hecho) espera antes de vaciarse
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
 const TAP_DMG_BOSS = 0.025;         // toque a un jefe rojo…
 const TAP_DMG_FINAL = 0.012;        // …y al guardián final
@@ -436,6 +439,7 @@ interface Rock {
 	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Text;
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
+	hitAt?: number; ghost?: number;          // barra de vida: último golpe y tramo blanco que se vacía tras él
 }
 interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; }
 interface Decor { img: Phaser.GameObjects.Image; row: number; }
@@ -2761,7 +2765,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
-	/** Daño de un modificador a una roca: fracción de su vida máxima, con destello y texto. */
+	/** Daño de un modificador a una roca: fracción de su vida máxima, con destello (la barrita de vida muestra cuánto). */
 	private damageRock(r: Rock, frac: number, col: number) {
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
 		const tx = r.x, ty = r.img.y + r.img.displayHeight * 0.45;
@@ -2771,11 +2775,6 @@ export default class DigTest extends Phaser.Scene {
 		this.sparkFx.explode(16, tx, ty);
 		this.chunkFx.explode(8, tx, ty);
 		this.shakeCam(140, 0.005);
-		const t = this.add.text(Phaser.Math.Clamp(tx + 70, 130, W - 130), ty - 20, `-${Math.round(frac * 100)}%`, {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
-		}).setOrigin(0.5).setDepth(47).setScale(0.4);
-		this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
-		this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 500, duration: 450, onComplete: () => t.destroy() });
 		this.afterRockDamage(r);
 	}
 
@@ -2923,6 +2922,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private afterRockDamage(r: Rock) {
+		r.hitAt = this.time.now;   // muestra la barrita de vida un rato
 		const f = r.hp / r.maxHp;
 		// el jefe va soltando gemas a medida que pierde vida
 		while (r.red && r.hp > 0 && f <= r.dropAt) {
@@ -3391,12 +3391,6 @@ export default class DigTest extends Phaser.Scene {
 		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
-		const pct = Math.round((dmg / r.maxHp) * 100);
-		const t = this.add.text(W / 2 + 90, TIP_Y - 20, `-${pct}%`, {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(20 + Math.min(14, speed * 2)), color: "#ffd23f", stroke: "#000000", strokeThickness: 6
-		}).setOrigin(0.5).setDepth(47).setScale(0.4);
-		this.tweens.add({ targets: t, scale: 1, duration: 140, ease: "Back.easeOut" });
-		this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 450, duration: 450, onComplete: () => t.destroy() });
 	}
 
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
@@ -3412,23 +3406,37 @@ export default class DigTest extends Phaser.Scene {
 		if (speed > 14) this.sparkFx.explode(20, r.x, cy);
 	}
 
+	/** Barrita de vida bajo la roca/jefe: aparece al recibir daño (o mientras se muele) y se desvanece sola.
+	 *  El tramo blanco es el daño recién hecho: se queda un instante y se vacía hasta la vida real. */
 	private drawRockBar(r: Rock, y: number) {
 		const g = r.bar;
 		g.clear();
 		r.dpsText.setVisible(false);
-		if (r.hp <= 0 || (r.final ? y > UI_Y - 40 : r.hp >= r.maxHp || y > UI_Y - 60)) return;
-		const w = r.final ? 460 : 120, bx = r.x - w / 2, by = r.final ? 150 : y + Math.min(r.img.displayHeight, 200) + 6;   // el jefe rocoso es alto: barra sobre su cuerpo
-		const bh = r.final ? 14 : 8;
-		const grindingThis = this.grinding && this.blockingRock() === r;
-		r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true)
-			.setText(this.overheatMs > 0 ? "♨ ▼" : r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001
-				? "▼ ▼" : grindingThis ? `-${r.dps.toFixed(1)}/s` : "▲")
-			.setColor(this.overheatMs > 0 || (r.red && !r.green && this.throttle > SAFE_THROTTLE + 0.001) ? "#ff6b5e"
-				: grindingThis ? (r.dps >= 3 ? "#9dff6b" : r.dps >= 1.5 ? "#ffd23f" : "#ffb3a7") : "#c9ced6");
-		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
 		const f = Math.max(0, r.hp / r.maxHp);
-		g.fillStyle(f > 0.5 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
-		if (r.final) { g.lineStyle(2, 0xff4a3a, 0.9); g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5); }
+		if (r.hp <= 0 || r.hp >= r.maxHp || y > UI_Y - (r.final ? 40 : 60)) { r.ghost = f; return; }
+		const now = this.time.now, since = now - (r.hitAt ?? -1e9);
+		const grindingThis = this.grinding && this.blockingRock() === r;
+		// el tramo blanco se queda un momento y luego baja hasta la vida real
+		if (r.ghost === undefined || r.ghost < f) r.ghost = f;
+		else if (since > ROCK_BAR_HOLD) r.ghost = Math.max(f, r.ghost - this.game.loop.delta / 1000 * 0.9);
+		let a = 1;
+		if (!r.final && !grindingThis) {
+			if (since > ROCK_BAR_SHOW) return;
+			a = Math.min(1, (ROCK_BAR_SHOW - since) / ROCK_BAR_FADE);
+		}
+		const pop = since < 140 ? 1 - since / 140 : 0;                 // al golpear la barra engorda un instante
+		const w = r.final ? 460 : 120, bx = r.x - w / 2, by0 = r.final ? 150 : y + Math.min(r.img.displayHeight, 200) + 6;   // el jefe rocoso es alto: barra sobre su cuerpo
+		const bh = (r.final ? 14 : 10) + Math.round(pop * 6), by = by0 - Math.round(pop * 3);
+		g.setAlpha(a);
+		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
+		if (r.ghost > f) { g.fillStyle(0xffffff, 0.9); g.fillRoundedRect(bx, by, Math.max(4, w * r.ghost), bh, 3); }
+		g.fillStyle(f > 0.5 ? 0x7ddc4a : f > 0.25 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
+		g.fillStyle(0xffffff, 0.25); g.fillRect(bx + 2, by + 1, Math.max(0, w * f - 4), Math.max(2, bh * 0.3));   // brillo
+		if (pop > 0) { g.lineStyle(2, 0xffffff, pop); g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5); }
+		else if (r.final) { g.lineStyle(2, 0xff4a3a, 0.9); g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5); }
+		// avisos con iconos, sin números: sobrecalentado o jefe rojo con demasiada potencia
+		const hot = this.overheatMs > 0, redHot = r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001;
+		if (hot || redHot) r.dpsText.setPosition(r.x, by + bh + 6).setAlpha(a).setVisible(true).setText(hot ? "♨ ▼" : "▼ ▼").setColor("#ff6b5e");
 	}
 
 	private breakRock(r: Rock) {
@@ -3674,12 +3682,6 @@ export default class DigTest extends Phaser.Scene {
 				this.sparkFx.explode(16, tx, ty);
 				this.chunkFx.explode(8, tx, ty);
 				this.shakeCam(140, 0.005);
-				const t = this.add.text(tx + 70, ty - 20, `-${Math.round(frac * 100)}%`, {
-					fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
-				}).setOrigin(0.5).setDepth(47).setScale(0.4);
-				t.setX(Phaser.Math.Clamp(t.x, 130, W - 130));
-				this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
-				this.tweens.add({ targets: t, y: t.y - 60, alpha: 0, delay: 500, duration: 450, onComplete: () => t.destroy() });
 				this.afterRockDamage(r);
 			}
 		});
