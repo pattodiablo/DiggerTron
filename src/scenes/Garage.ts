@@ -17,13 +17,14 @@ const HOLE_Y = 526;                  // y en pantalla del piso del hangar (fila 
 const HOLE_ROW = 1400, BASE_ROWS = 1494;
 const PLANET_Y = 46, COIN_Y = 136;
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
+const PAINT_COLS = 6;   // pinturas por fila en el taller
 const fmt = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });
 
 interface UpgCard { id: UpgId; box: Phaser.GameObjects.Container; pips: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; eff: Phaser.GameObjects.Text; }
-interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Text; lock: Phaser.GameObjects.Graphics; }
+interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Text; lock: Phaser.GameObjects.Graphics; w: number; h: number; }
 
 export default class Garage extends Phaser.Scene {
 
@@ -387,10 +388,11 @@ export default class Garage extends Phaser.Scene {
 	private buildSkins() {
 		const rows: { kind: "bit" | "paint"; y: number; list: { id: string; price: number; swatch: number }[] }[] = [
 			{ kind: "bit", y: 896, list: BITS },
-			{ kind: "paint", y: 1022, list: PAINTS },
+			{ kind: "paint", y: 1028, list: PAINTS },   // pinturas: botones chicos en 2 filas de PAINT_COLS
 		];
 		for (const row of rows) {
 			// icono de la fila (broca / pincel), a la izquierda
+			const small = row.kind === "paint";
 			const ri = this.add.graphics().setPosition(52, row.y);
 			ri.fillStyle(SLOT, 1); ri.fillCircle(0, 0, 30);
 			if (row.kind === "bit") { ri.fillStyle(0xc9ced6, 1); ri.fillTriangle(-14, -14, 14, -14, 0, 20); }
@@ -399,11 +401,12 @@ export default class Garage extends Phaser.Scene {
 				ri.fillStyle(0xc9ced6, 1); ri.fillRect(-7, -9, 14, 8);
 				ri.fillStyle(0xe0443a, 1); ri.fillTriangle(-7, -9, 7, -9, 0, -24);
 			}
-			const S = 128, x0 = 112;
+			const S = small ? 86 : 128, SH = small ? 68 : 112, GAP = small ? 8 : 10, x0 = 112, R = small ? 14 : 18;
 			row.list.forEach((it, k) => {
-				const x = x0 + k * (S + 10) + S / 2;
+				const col = small ? k % PAINT_COLS : k, line = small ? Math.floor(k / PAINT_COLS) : 0;
+				const x = x0 + col * (S + GAP) + S / 2, y = small ? row.y - (SH + GAP) / 2 + line * (SH + GAP) : row.y;
 				const bg = this.add.graphics();
-				bg.fillStyle(PANEL, 1); bg.fillRoundedRect(-S / 2, -56, S, 112, 18);
+				bg.fillStyle(PANEL, 1); bg.fillRoundedRect(-S / 2, -SH / 2, S, SH, R);
 				const ring = this.add.graphics();
 				const parts: Phaser.GameObjects.GameObject[] = [bg];
 				if (row.kind === "bit") {
@@ -413,23 +416,24 @@ export default class Garage extends Phaser.Scene {
 					parts.push(img);
 				} else {
 					const sw = this.add.graphics();
-					sw.fillStyle(0x000000, 0.35); sw.fillCircle(3, -10, 30);
-					sw.fillStyle(it.swatch, 1); sw.fillCircle(0, -13, 30);
-					sw.fillStyle(0xffffff, 0.35); sw.fillCircle(-10, -23, 9);
+					sw.fillStyle(0x000000, 0.35); sw.fillCircle(2, -9, 19);
+					sw.fillStyle(it.swatch, 1); sw.fillCircle(0, -11, 19);
+					sw.fillStyle(0xffffff, 0.35); sw.fillCircle(-6, -17, 6);
 					parts.push(sw);
 				}
-				const coin = this.add.image(-22, 34, "coinHud").setScale(0.42);
-				const price = this.add.text(-6, 35, fmt(it.price), txt(24, "#f2c94c", "#3a2a05")).setOrigin(0, 0.5);
-				const check = this.add.text(0, 34, "✔", txt(30, "#7cf07c")).setOrigin(0.5);
+				const py = small ? 20 : 34;
+				const coin = this.add.image(small ? -18 : -22, py, "coinHud").setScale(small ? 0.32 : 0.42);
+				const price = this.add.text(small ? -6 : -6, py + 1, fmt(it.price), txt(small ? 19 : 24, "#f2c94c", "#3a2a05")).setOrigin(0, 0.5);
+				const check = this.add.text(0, py, "✔", txt(small ? 22 : 30, "#7cf07c")).setOrigin(0.5);
 				// bloqueada (broca cuya anterior aún no compraste): velo oscuro y candado, como los planetas
 				const lock = this.add.graphics();
-				lock.fillStyle(0x0b0e14, 0.62); lock.fillRoundedRect(-S / 2, -56, S, 112, 18);
+				lock.fillStyle(0x0b0e14, 0.62); lock.fillRoundedRect(-S / 2, -SH / 2, S, SH, R);
 				lock.lineStyle(5, 0xcfd9e6, 0.9); lock.beginPath(); lock.arc(0, -8, 12, Math.PI, 0); lock.strokePath();
 				lock.fillStyle(0xcfd9e6, 0.95); lock.fillRoundedRect(-17, -8, 34, 26, 5);
 				lock.fillStyle(0x0b0e14, 1); lock.fillRect(-2, 0, 4, 10);
 				parts.push(coin, price, check, lock, ring);
-				const box = this.add.container(x, row.y, parts).setSize(S, 112).setInteractive({ useHandCursor: true });
-				const btn: SkinBtn = { kind: row.kind, id: it.id, box, ring, price, coin, check, lock };
+				const box = this.add.container(x, y, parts).setSize(S, SH).setInteractive({ useHandCursor: true });
+				const btn: SkinBtn = { kind: row.kind, id: it.id, box, ring, price, coin, check, lock, w: S, h: SH };
 				box.on("pointerdown", () => this.pickSkin(btn));
 				this.skins.push(btn);
 			});
@@ -502,7 +506,7 @@ export default class Garage extends Phaser.Scene {
 			b.check.setVisible(on);
 			b.ring.clear();
 			b.ring.lineStyle(on ? 5 : 3, on ? GOLD : EDGE, on ? 1 : 0.35);
-			b.ring.strokeRoundedRect(-64, -56, 128, 112, 18);
+			b.ring.strokeRoundedRect(-b.w / 2, -b.h / 2, b.w, b.h, b.w < 100 ? 14 : 18);
 		}
 	}
 

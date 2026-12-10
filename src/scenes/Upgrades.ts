@@ -41,8 +41,16 @@ export const BITS: (Cosmetic & { ramp: number[] | null })[] = [
 export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
 	{ id: "amarillo", name: "Amarillo", price: 0, swatch: 0xf2ce34, hue: null },
 	{ id: "rojo", name: "Rojo", price: 300, swatch: 0xe0443a, hue: -42 },
+	{ id: "naranja", name: "Naranja", price: 350, swatch: 0xf08a24, hue: -20 },
+	{ id: "lima", name: "Lima", price: 450, swatch: 0x9bdc3a, hue: 35 },
 	{ id: "azul", name: "Azul", price: 500, swatch: 0x3f7be0, hue: 175 },
 	{ id: "verde", name: "Verde", price: 500, swatch: 0x4fc45a, hue: 72 },
+	{ id: "rosa", name: "Rosa", price: 600, swatch: 0xf27ab6, hue: -72, sat: 0.75 },
+	{ id: "morado", name: "Morado", price: 650, swatch: 0x8a4fe0, hue: -135 },
+	{ id: "cian", name: "Cian", price: 700, swatch: 0x34c6e8, hue: 140 },
+	{ id: "turquesa", name: "Turquesa", price: 700, swatch: 0x2fc9a6, hue: 115 },
+	{ id: "plata", name: "Plata", price: 900, swatch: 0xb8bec8, hue: 0, sat: 0.06 },
+	{ id: "magenta", name: "Magenta", price: 900, swatch: 0xd23aa8, hue: -100 },
 ];
 
 export interface SaveData {
