@@ -1,5 +1,5 @@
 import { sfx } from "./Sfx";
-import { save, upg, vehicleKey } from "./Upgrades";
+import { BITS, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -4283,6 +4283,9 @@ export default class DigTest extends Phaser.Scene {
 	private screenCrack(power: number) {
 		const now = this.time.now;
 		if (this.crackCount >= CRACK_MAX || now - this.crackAt < 350) return;
+		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 % (y con menos rayos)
+		const bit = Math.max(0, BITS.findIndex(b => b.id === save.equipped("bit")));
+		if (Math.random() > [1, 0.7, 0.45, 0.25][Math.min(bit, 3)]) return;
 		this.crackAt = now;
 		this.crackCount++;
 		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
@@ -4291,7 +4294,7 @@ export default class DigTest extends Phaser.Scene {
 		const ox = Math.random() < 0.5 ? R(30, 210) : R(W - 210, W - 30);
 		const oy = R(140, H - 360);
 		const g = this.add.graphics().setDepth(CRACK_DEPTH);
-		const n = R(6, 8) + Math.round(k * 3);
+		const n = Math.max(4, R(6, 8) + Math.round(k * 3) - bit);
 		const rays: { x: number; y: number }[][] = [];
 		const line = (pts: { x: number; y: number }[], w0: number) => {
 			for (let j = 1; j < pts.length; j++) {
