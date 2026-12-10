@@ -32,11 +32,16 @@ export interface Cosmetic { id: string; name: string; price: number; swatch: num
 
 /** Brocas: recolorean la capa "broca" según su luminosidad (rampa de 5 tonos, oscuro → claro). */
 /** wear: × desgaste de la broca en el juego (las mejores se gastan menos). */
-export const BITS: (Cosmetic & { ramp: number[] | null; wear: number })[] = [
+export const BITS: (Cosmetic & { ramp: number[] | null; wear: number; dmg?: number })[] = [
 	{ id: "acero", name: "Acero", price: 0, swatch: 0x9aa3ad, ramp: null, wear: 1 },
 	{ id: "oro", name: "Oro", price: 400, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8], wear: 0.8 },
 	{ id: "cristal", name: "Cristal", price: 900, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff], wear: 0.62 },
 	{ id: "magma", name: "Magma", price: 1800, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a], wear: 0.45 },
+	// 2.ª fila (boceto de Pat, dic 2026): versiones oscuras y más fuertes; además muelen más (dmg)
+	{ id: "titanio", name: "Titanio", price: 3000, swatch: 0x56606e, ramp: [0x0c0f14, 0x262d38, 0x4c5666, 0x8692a4, 0xd0d8e4], wear: 0.38, dmg: 1.1 },
+	{ id: "ambar", name: "Ámbar", price: 4800, swatch: 0xc07a14, ramp: [0x1a0c02, 0x4e2a06, 0x9a5a0c, 0xd8962a, 0xffd474], wear: 0.32, dmg: 1.2 },
+	{ id: "esmeralda", name: "Esmeralda", price: 7500, swatch: 0x2aa848, ramp: [0x041a0c, 0x0c4c20, 0x1e9238, 0x62d85a, 0xd4ffae], wear: 0.27, dmg: 1.32 },
+	{ id: "rubi", name: "Rubí", price: 12000, swatch: 0xc0142e, ramp: [0x160206, 0x4e0612, 0xa20e28, 0xe83c4c, 0xffaaae], wear: 0.22, dmg: 1.45 },
 ];
 
 /** Pinturas: giran el tono de los píxeles amarillos/naranjas de la carrocería (hue en grados). */
@@ -146,6 +151,7 @@ export const upg = {
 	power: () => 1 + 0.15 * data.lv.power,          // ×daño al moler (nivel 5: +75 %)
 	armor: () => 1 - 0.13 * data.lv.tank,           // ×desgaste de la broca (Blindaje, nivel 5: −65 %)
 	bitWear: () => BITS.find(b => b.id === data.bit)?.wear ?? 1,   // ×desgaste según la broca equipada
+	bitPower: () => BITS.find(b => b.id === data.bit)?.dmg ?? 1,   // ×daño al moler según la broca (solo las de la 2.ª fila)
 	heat: () => 1 - 0.12 * data.lv.heat,            // ×calor ganado (nivel 5: −60 %)
 	laser: () => 1 + 0.2 * data.lv.luck,            // ×metros que perfora el mega láser y ×daño a jefes (nivel 5: +100 %)
 };

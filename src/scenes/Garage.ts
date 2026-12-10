@@ -436,25 +436,25 @@ export default class Garage extends Phaser.Scene {
 			this.skins.push(btn);
 		});
 
-		// BROCAS: rejilla de tarjetas abajo, con la broca de verdad y el precio encima
-		const S = 112, SH = 142, G = 11, x0 = 120, y = 890;
-		const tag = this.add.graphics().setPosition(73, y);   // etiqueta de la fila (broca), a la izquierda
+		// BROCAS: rejilla de 2 filas × 4 abajo (como el boceto), con la broca de verdad y el precio encima
+		const S = 112, SH = 112, G = 11, x0 = 120, BY = 852, GY = 10;
+		const tag = this.add.graphics().setPosition(73, BY + (SH + GY) / 2);   // etiqueta de la fila (broca), a la izquierda
 		tag.fillStyle(CARD, 1); tag.fillRoundedRect(-32, -30, 64, 60, 22);
 		tag.lineStyle(3, EDGE, 0.75); tag.strokeRoundedRect(-32, -30, 64, 60, 22);
 		tag.fillStyle(0xdfe6ee, 1); tag.fillRoundedRect(-9, -16, 18, 8, 2);
 		for (let k = 0; k < 3; k++) tag.fillTriangle(-9 + k * 1.5, -6 + k * 8, 9 - k * 1.5, -9 + k * 8, 9 - k * 1.5, -3 + k * 8);
 		tag.fillTriangle(-6, 15, 6, 15, 0, 22);
 		BITS.forEach((it, k) => {
-			const x = x0 + k * (S + G) + S / 2;
+			const x = x0 + (k % 4) * (S + G) + S / 2, y = BY + Math.floor(k / 4) * (SH + GY);
 			const bg = this.add.graphics();
 			bg.fillStyle(0x000000, 0.45); bg.fillRoundedRect(-S / 2 + 3, -SH / 2 + 5, S, SH, 22);
 			bg.fillStyle(CARD, 1); bg.fillRoundedRect(-S / 2, -SH / 2, S, SH, 22);
 			// la broca de verdad, recortada del vehículo con esa pieza
-			const img = this.add.image(0, -6, vehicleKey(this, it.id, "amarillo"), "broca_0").setOrigin(0.5, 0.82).setScale(1.55);
+			const img = this.add.image(0, -4, vehicleKey(this, it.id, "amarillo"), "broca_0").setOrigin(0.5, 0.82).setScale(1.22);
 			img.setCrop(8, 124, 64, 78);
-			const coin = this.add.image(-24, 6, "coinHud").setScale(0.36);
-			const price = this.add.text(-10, 7, fmt(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
-			const check = this.add.text(0, SH / 2 - 22, "✔", txt(28, "#7cf07c")).setOrigin(0.5);
+			const coin = this.add.image(-28, 4, "coinHud").setScale(0.34);
+			const price = this.add.text(-15, 5, fmt(it.price), txt(20, "#ffffff")).setOrigin(0, 0.5);
+			const check = this.add.text(0, SH / 2 - 18, "✔", txt(26, "#7cf07c")).setOrigin(0.5);
 			// bloqueada (broca cuya anterior aún no compraste): velo oscuro y candado, como los planetas
 			const lock = this.add.graphics();
 			lock.fillStyle(0x0b0e14, 0.62); lock.fillRoundedRect(-S / 2, -SH / 2, S, SH, 22);
@@ -496,7 +496,7 @@ export default class Garage extends Phaser.Scene {
 	}
 
 	private buildPlay() {
-		const BW = 330, BH = 128, x = 120 + BW / 2, y = 1092;
+		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112;
 		const bg = this.greenButton(BW, BH, 30);
 		const label = this.carry ? `Mundo ${this.carry.world}` : "Excavar";
 		const t = this.add.text(0, -8, label, txt(54, "#ffffff", "#163a0e")).setOrigin(0.5);

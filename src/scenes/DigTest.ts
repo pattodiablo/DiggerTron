@@ -235,7 +235,7 @@ const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
-const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * eraPower();   // tienda: "Potencia"   // moler: según la gema
+const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * upg.bitPower() * eraPower();   // tienda: "Potencia" y broca   // moler: según la gema
 const ROCK_ROWS = 4;                // filas que ocupa (no salen gemas ahí)
 
 // ---------- Jefe final y mundos ----------
@@ -4572,9 +4572,9 @@ export default class DigTest extends Phaser.Scene {
 	private screenCrack(power: number) {
 		const now = this.time.now;
 		if (this.crackCount >= CRACK_MAX || now - this.crackAt < 350) return;
-		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 % (y con menos rayos)
+		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 %, Titanio 18 % … Rubí 5 % (y con menos rayos)
 		const bit = Math.max(0, BITS.findIndex(b => b.id === save.equipped("bit")));
-		if (Math.random() > [1, 0.7, 0.45, 0.25][Math.min(bit, 3)]) return;
+		if (Math.random() > [1, 0.7, 0.45, 0.25, 0.18, 0.12, 0.08, 0.05][Math.min(bit, 7)]) return;
 		this.crackAt = now;
 		this.crackCount++;
 		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
@@ -4583,7 +4583,7 @@ export default class DigTest extends Phaser.Scene {
 		const ox = Math.random() < 0.5 ? R(30, 210) : R(W - 210, W - 30);
 		const oy = R(140, H - 360);
 		const g = this.add.graphics().setDepth(CRACK_DEPTH);
-		const n = Math.max(4, R(6, 8) + Math.round(k * 3) - bit);
+		const n = Math.max(3, R(6, 8) + Math.round(k * 3) - bit);
 		const rays: { x: number; y: number }[][] = [];
 		const line = (pts: { x: number; y: number }[], w0: number) => {
 			for (let j = 1; j < pts.length; j++) {
