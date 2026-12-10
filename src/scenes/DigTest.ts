@@ -203,6 +203,9 @@ const COOL_RATE = 0.45;             // enfriamiento/s
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
+// sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
+// (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
+const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
 const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * eraPower();   // tienda: "Potencia"   // moler: según la gema
@@ -535,6 +538,7 @@ export default class DigTest extends Phaser.Scene {
 	private grinding = false;
 	private heat = 0;                  // 0..1
 	private overheatMs = 0;
+	private overheatCharge = 1;   // carga del núcleo al sobrecalentarse (para el rojo progresivo)
 	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
@@ -948,10 +952,9 @@ export default class DigTest extends Phaser.Scene {
 		// núcleo: el brillo baja con el combustible y parpadea cuando queda poco
 		const c = this.tokens[CORE];
 		const fuel = c ? c.charge : 0;
-		const low = c !== null && fuel < 0.2 && Math.floor(time / 200) % 2 === 0;
 		this.animateSlots(time, delta);
 		this.coreGlow.setFillStyle(c ? GEM_TYPES[c.color].color : 0x000000,
-			c && !low ? (0.15 + 0.35 * fuel) * (0.75 + 0.25 * Math.sin(time / 180)) : 0);
+			c ? (0.15 + 0.35 * fuel) * (0.75 + 0.25 * Math.sin(time / 180)) : 0);
 		// la gema del ojo de buey: misma gema que el núcleo; se apaga con el combustible y parpadea si queda poco
 		const ct = c ? c.color : -1;
 		if (ct !== this.coreGemType) {
@@ -974,7 +977,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (c) {
 			const shade = Math.round(255 * (0.45 + 0.55 * Math.min(1, fuel * 1.6)));
-			this.coreGem.setTint(Phaser.Display.Color.GetColor(shade, shade, shade)).setAlpha(low ? 0.45 : 1);
+			this.coreGem.setTint(Phaser.Display.Color.GetColor(shade, shade, shade)).setAlpha(1);
 		}
 		this.shakeCoreGem(c !== null && (this.overheatMs > 0 || this.heat > HEAT_SHAKE_FROM));
 
@@ -1303,8 +1306,13 @@ export default class DigTest extends Phaser.Scene {
 		if (!core) return;
 		const before = core.charge;
 		// calentándose contra un jefe rojo la gema se consume más rápido
-		const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * (this.overheatMs > 0 ? 1 : this.heat);
-		core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
+		if (this.overheatMs > 0) {
+			// sobrecalentado: se funde rápido aunque sea muy poderosa (las más fuertes aguantan apenas un poco más)
+			core.charge = before - dt / overheatCoreSec(core.color);
+		} else {
+			const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * this.heat;
+			core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
+		}
 		if (core.charge <= 0) {
 			// la gema agotada se destruye (no vuelve al tablero)
 			this.tokens[CORE] = null;
@@ -3062,6 +3070,7 @@ export default class DigTest extends Phaser.Scene {
 	private overheat() {
 		this.heat = 1;
 		this.overheatMs = OVERHEAT_MS;
+		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
 		this.cameras.main.shake(250, 0.007);
 		this.steamFx.explode(30, W / 2, TIP_Y - 150);
@@ -3228,13 +3237,7 @@ export default class DigTest extends Phaser.Scene {
 			.setDepth(9.4).setScale(10, 4).setAlpha(0);
 		const p = { d: this.depthPx, k: 0 };
 		const target = bottomPx + T * (4 + MYSTERY_M);
-		this.time.delayedCall(900, () => {
-			this.mysteryFx?.start();
-			const t = this.add.text(W / 2, 300, "…el túnel sigue solo…", {
-				fontFamily: FONT, fontStyle: "italic", fontSize: fs(30), color: "#d9c2ff", stroke: "#000000", strokeThickness: 6
-			}).setOrigin(0.5).setDepth(66).setAlpha(0);
-			this.tweens.add({ targets: t, alpha: 1, duration: 900, yoyo: true, hold: 1800, onComplete: () => t.destroy() });
-		});
+		this.time.delayedCall(900, () => this.mysteryFx?.start());
 		this.tweens.add({
 			targets: p, d: target, k: 1, delay: 500, duration: MYSTERY_MS, ease: "Sine.easeInOut",
 			onUpdate: () => {
@@ -3971,13 +3974,20 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.coreShaking = true;
 		const over = this.overheatMs > 0;
-		const a = over ? 4 : 1 + 2.5 * (this.heat - HEAT_SHAKE_FROM) / (1 - HEAT_SHAKE_FROM);
+		// sobrecalentada se pone al rojo de a poco (sin parpadeo) mientras se funde
+		const c = this.tokens[CORE];
+		const melt = over && c ? Phaser.Math.Clamp(1 - c.charge / this.overheatCharge, 0, 1) : 0;
+		const glow = over ? Phaser.Math.Clamp((OVERHEAT_MS - this.overheatMs) / 600, 0, 1) : 0;
+		const k = Math.max(glow * 0.6, melt);
+		const red = Phaser.Display.Color.GetColor(255, Math.round(255 - 200 * k), Math.round(255 - 215 * k));
+		const a = over ? 4 + 3 * k : 1 + 2.5 * (this.heat - HEAT_SHAKE_FROM) / (1 - HEAT_SHAKE_FROM);
 		const j = () => Phaser.Math.FloatBetween(-a, a);
 		if (!this.hiddenSlots.has(CORE) && this.drag?.from !== CORE && this.arriving[CORE] < 0.001) {
 			fill.setPosition(r.cx + j(), r.cy + j()).setAngle(j() * 2);
-			if (over && Math.floor(this.time.now / 120) % 2) fill.setTint(0xff9a8a); else fill.clearTint();
+			if (over) fill.setTint(red); else fill.clearTint();
 		}
 		this.coreGem.setX(this.coreGlow.x + j() * 0.5).setAngle(j() * 2);
+		if (over) this.coreGem.setTint(red);
 	}
 
 	/** Icono que salta y se desvanece (reemplaza a los avisos de texto). */
