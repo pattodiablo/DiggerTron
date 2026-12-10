@@ -1561,7 +1561,7 @@ export default class DigTest extends Phaser.Scene {
 			// la gema siempre se ve completa (para reconocer el tipo); la carga la marca el casillero
 			dim.setVisible(false);
 			fill.setTexture(gemKey(t.color)).setCrop().setVisible(!dragging).setAlpha(shown > 0.001 ? 1 : 0.55);
-			txt.setText(i === CORE ? "" : `${Math.round(shown * 100)}%`).setColor(shown >= 0.999 ? "#9dff6b" : "#ffffff");
+			txt.setText("");   // sin % chiquito: la carga ya la marca el color del casillero
 		}
 		// nivel de energía: el casillero se llena de color desde abajo
 		const cg = this.slotChargeG;
@@ -1591,10 +1591,9 @@ export default class DigTest extends Phaser.Scene {
 			this.slotFrameG.strokeRoundedRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 13);
 		}
 		const core = this.tokens[CORE];
+		// sin %, multiplicador ni segundos (Pat: no se entendían; la gema del núcleo ya se apaga al gastarse)
 		if (core) {
-			const secs = Math.ceil(core.charge * fuelSeconds(core.color) / (this.throttle > 0 ? this.throttle : 1));   // en OFF: tiempo al 100 %
-			this.coreLabel.setText(`${Math.ceil(core.charge * 100)}%  x${fmtMult(core.color)}\n~${secs}s`)
-				.setColor(core.charge < 0.2 ? "#ff9f43" : "#ffffff");
+			this.coreLabel.setText("");
 		} else {
 			this.coreLabel.setText("NÚCLEO\nvacío").setColor("#ffffff");
 		}
