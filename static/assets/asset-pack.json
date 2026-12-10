@@ -33,6 +33,11 @@
                 "atlasURL": "assets/vehiculo/vehiculo.json"
             },
             {
+                "url": "assets/vehiculo/danio_casco.png",
+                "type": "image",
+                "key": "hullDamage"
+            },
+            {
                 "url": "assets/jefes/jefeRocoso.png",
                 "type": "image",
                 "key": "rockBoss"
