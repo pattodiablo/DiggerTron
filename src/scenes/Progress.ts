@@ -33,6 +33,7 @@ export interface DigSnapshot {
 	rock: { row: number; hpFrac: number } | null;   // roca que se estaba moliendo
 	tapsDone: number;
 	laser: number;                      // carga del mega láser 0..1 (-1 = aún no apareció en este mundo)
+	bit?: number;                       // vida de la broca 0..1 (falta en guardados viejos = nueva)
 }
 
 export interface CarrySnapshot {
@@ -82,6 +83,7 @@ function sanitizeDig(d: any, L: Limits): DigSnapshot | null {
 		rock,
 		tapsDone: isNum(d.tapsDone) ? Math.max(0, Math.floor(d.tapsDone)) : 0,
 		laser: isNum(d.laser) && d.laser >= 0 ? Math.min(1, d.laser) : -1,
+		bit: isNum(d.bit) ? clamp(d.bit, 0, 1) : 1,
 	};
 }
 

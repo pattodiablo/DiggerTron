@@ -2,8 +2,9 @@
 //
 // · Todo vive en el almacenamiento del jugador (Store.ts, clave SAVE_KEY). Las monedas del juego son las mismas de la tienda.
 // · MEJORAS (niveles 0..max): se leen con upg.* desde DigTest.
-//     power → daño al moler rocas   · tank → duración del combustible
-//     heat  → menos calor con jefes · luck → probabilidad de gema doble (carga ×2)
+//     power → daño al moler rocas   · tank → "Blindaje": la broca se desgasta menos (el id sigue siendo "tank" por los guardados)
+//     heat  → menos calor con jefes · luck → "Láser": el mega láser perfora más y daña más a los jefes
+//     (antes era "Suerte"; el id sigue siendo "luck" para no perder los niveles ya comprados)
 // · ESTÉTICA: brocas y colores de pintura. Se hornean en una textura propia del vehículo
 //   (vehicleKey) a partir de "vehiculo" (Aseprite), recoloreando píxeles: no hace falta arte nuevo.
 //   Para usar arte propio más adelante basta con cargar texturas con la clave que devuelve vehicleKey.
@@ -22,19 +23,20 @@ export interface UpgDef { id: UpgId; name: string; max: number; prices: number[]
 // desbloquea a lo largo de varios mundos (las rocas dan más monedas a más profundidad y mundo).
 export const UPGRADES: UpgDef[] = [
 	{ id: "power", name: "Potencia", max: 5, prices: [100, 180, 320, 580, 1050], color: 0xff8a3d },
-	{ id: "tank", name: "Tanque", max: 5, prices: [100, 180, 320, 580, 1050], color: 0x4fd1ff },
+	{ id: "tank", name: "Blindaje", max: 5, prices: [100, 180, 320, 580, 1050], color: 0x8fc4e8 },
 	{ id: "heat", name: "Calor", max: 5, prices: [120, 220, 400, 720, 1300], color: 0x7cf0c8 },
-	{ id: "luck", name: "Suerte", max: 5, prices: [150, 270, 480, 870, 1560], color: 0xb98cff },
+	{ id: "luck", name: "Láser", max: 5, prices: [150, 270, 480, 870, 1560], color: 0xff4fd8 },
 ];
 
 export interface Cosmetic { id: string; name: string; price: number; swatch: number; }
 
 /** Brocas: recolorean la capa "broca" según su luminosidad (rampa de 5 tonos, oscuro → claro). */
-export const BITS: (Cosmetic & { ramp: number[] | null })[] = [
-	{ id: "acero", name: "Acero", price: 0, swatch: 0x9aa3ad, ramp: null },
-	{ id: "oro", name: "Oro", price: 400, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8] },
-	{ id: "cristal", name: "Cristal", price: 900, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff] },
-	{ id: "magma", name: "Magma", price: 1800, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a] },
+/** wear: × desgaste de la broca en el juego (las mejores se gastan menos). */
+export const BITS: (Cosmetic & { ramp: number[] | null; wear: number })[] = [
+	{ id: "acero", name: "Acero", price: 0, swatch: 0x9aa3ad, ramp: null, wear: 1 },
+	{ id: "oro", name: "Oro", price: 400, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8], wear: 0.8 },
+	{ id: "cristal", name: "Cristal", price: 900, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff], wear: 0.62 },
+	{ id: "magma", name: "Magma", price: 1800, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a], wear: 0.45 },
 ];
 
 /** Pinturas: giran el tono de los píxeles amarillos/naranjas de la carrocería (hue en grados). */
@@ -142,18 +144,19 @@ export const save = {
 /** Efectos de las mejoras, listos para multiplicar valores del juego. */
 export const upg = {
 	power: () => 1 + 0.15 * data.lv.power,          // ×daño al moler (nivel 5: +75 %)
-	tank: () => 1 + 0.15 * data.lv.tank,            // ×duración de cada gema (nivel 5: +75 %)
+	armor: () => 1 - 0.13 * data.lv.tank,           // ×desgaste de la broca (Blindaje, nivel 5: −65 %)
+	bitWear: () => BITS.find(b => b.id === data.bit)?.wear ?? 1,   // ×desgaste según la broca equipada
 	heat: () => 1 - 0.12 * data.lv.heat,            // ×calor ganado (nivel 5: −60 %)
-	luck: () => 0.07 * data.lv.luck,                // prob. de gema doble (nivel 5: 35 %)
+	laser: () => 1 + 0.2 * data.lv.luck,            // ×metros que perfora el mega láser y ×daño a jefes (nivel 5: +100 %)
 };
 
 /** Texto corto del efecto de un nivel (para la tienda). */
 export function effectLabel(id: UpgId, lv: number) {
 	switch (id) {
 		case "power": return `+${15 * lv}%`;
-		case "tank": return `+${15 * lv}%`;
+		case "tank": return `−${13 * lv}%`;
 		case "heat": return `−${12 * lv}%`;
-		case "luck": return `${7 * lv}%`;
+		case "luck": return `+${20 * lv}%`;
 	}
 }
 

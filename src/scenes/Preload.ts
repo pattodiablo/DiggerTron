@@ -4,6 +4,7 @@
 /* START OF COMPILED CODE */
 
 /* START-USER-IMPORTS */
+import { poki } from "./Poki";
 import assetPackUrl from "../../static/assets/asset-pack.json";
 import { progress } from "./Progress";
 import { save } from "./Upgrades";
@@ -126,6 +127,7 @@ export default class Preload extends Phaser.Scene {
 
 	/** Arranca el juego: retoma la partida guardada (excavando o en el taller) o empieza una nueva. */
 	private startGame() {
+		poki.loadingFinished();
 		const snap = progress.load(PROGRESS_LIMITS);
 		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins });
 		else if (snap?.stage === "dig") this.scene.start("DigTest", { resume: snap.dig });
