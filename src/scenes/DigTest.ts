@@ -72,6 +72,11 @@ const VEH_PORTHOLE = { x: 39.6, y: 57.4 }, VEH_LAMP = { x: 31, y: 34 };
 
 // ---------- Pantalla / terreno ----------
 const W = 720, H = 1280;
+// temblor de cámara: los golpes fuertes se suavizan (Pat, dic 2026) y dejan grietas en la "lente"
+const SHAKE_SOFT_FROM = 0.004;   // hasta aquí la intensidad queda igual
+const SHAKE_MAX = 0.005;         // tope tras suavizar
+const CRACK_FROM = 0.01;         // solo los temblores originalmente extremos dejan grietas
+const CRACK_MAX = 3, CRACK_HOLD = 900, CRACK_FADE = 1700, CRACK_DEPTH = 78;
 const T = 40, PX = 4, N = T / PX;   // tiles de 40 px con "pixeles" de 4 px (10×10)
 const COLS = 18;                    // 18 × 40 = 720
 const ROWS = 12, NCHUNKS = 4;       // 4 × 480 = 1920 px > 1280 + un chunk
@@ -630,6 +635,7 @@ export default class DigTest extends Phaser.Scene {
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
+		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
@@ -1175,7 +1181,7 @@ export default class DigTest extends Phaser.Scene {
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
 		this.handleText.setText(t === 0 ? "off" : `power\n${Math.round(t * 100)}%`)
 			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
-		if (changed && t === 0) this.cameras.main.shake(80, 0.002);
+		if (changed && t === 0) this.shakeCam(80, 0.002);
 		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
 	}
 
@@ -1295,7 +1301,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
 			this.starFx.setParticleTint(0xf2c94c);
 			this.starFx.explode(10, r.cx, r.cy);
-			this.cameras.main.shake(100, 0.003);
+			this.shakeCam(100, 0.003);
 			sfx.play("unlock");
 		});
 	}
@@ -1366,7 +1372,7 @@ export default class DigTest extends Phaser.Scene {
 			const m = this.coreGem.getWorldTransformMatrix();
 			this.burstFx.setParticleTint(color);
 			this.burstFx.explode(10, m.tx, m.ty);
-			this.cameras.main.shake(180, 0.006);
+			this.shakeCam(180, 0.006);
 		});
 		this.time.delayedCall(950, () => this.hiddenSlots.delete(CORE));
 	}
@@ -1710,7 +1716,7 @@ export default class DigTest extends Phaser.Scene {
 				onComplete: () => this.tweens.add({ targets: [fill, dim], scale: 1.25, duration: 260, ease: "Bounce.easeOut" }) });
 			this.tweens.add({ targets: fill, angle: 0, duration: 420, ease: "Elastic.easeOut" });
 			// golpe de cámara proporcional al nivel
-			this.cameras.main.shake(90 + tier * 25, 0.0025 + tier * 0.0012);
+			this.shakeCam(90 + tier * 25, 0.0025 + tier * 0.0012, false);
 			// etiqueta flotante con nombre, rareza y combustible
 			const t = this.tokens[slot];
 			// solo los segundos de combustible que trae (el nombre está en la colección)
@@ -1769,7 +1775,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 1100, duration: 450, onComplete: () => t.destroy() });
 		this.tweens.add({ targets: this.speedText, scale: 1.35, duration: 120, yoyo: true, repeat: 2 });
 		this.boostMs = Math.max(this.boostMs, 1200);           // empujón inmediato
-		this.cameras.main.shake(160, 0.004);
+		this.shakeCam(160, 0.004);
 	}
 
 	/** Si cambia la gema del núcleo, la palanca se reajusta para que la velocidad no salte. */
@@ -1938,7 +1944,7 @@ export default class DigTest extends Phaser.Scene {
 		const x = bug.img.x, y = bug.img.y;
 		this.burstFx.setParticleTint(0xc77b30);
 		this.burstFx.explode(6, x, y);
-		this.cameras.main.shake(60, 0.002);
+		this.shakeCam(60, 0.002);
 		if (bug.hp > 0) {
 			sfx.play("bugHit");
 			// golpe: se aplasta un momento y parpadea en rojo
@@ -1970,7 +1976,7 @@ export default class DigTest extends Phaser.Scene {
 		this.burstFx.explode(14, x, y);
 		this.burstFx.setParticleTint(0xc77b30);
 		this.burstFx.explode(12, x, y);
-		this.cameras.main.shake(140, 0.005);
+		this.shakeCam(140, 0.005);
 		for (let k = 0; k < BUG_COINS; k++) {
 			const coin = this.add.image(x, y, "coin").setDepth(46);
 			this.tweens.add({
@@ -2177,7 +2183,7 @@ export default class DigTest extends Phaser.Scene {
 					this.burstFx.explode(16, r.cx, r.cy);
 					this.burstFx.setParticleTint(0x9a9daa);
 					this.burstFx.explode(8, r.cx, r.cy);
-					this.cameras.main.shake(110, 0.003);
+					this.shakeCam(110, 0.003);
 					const flies = Math.min(n, 8);
 					for (let k = 0; k < flies; k++) {
 						const amount = k === flies - 1 ? n - (flies - 1) : 1;
@@ -2428,7 +2434,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: t, scale: 0.6, alpha: 0, delay: LASER_COUNT_MS - 200, duration: 180, onComplete: () => t.destroy() });
 		const ring = this.add.circle(W / 2, TIP_Y - 10, 30).setStrokeStyle(6, LASER_COLOR, 1).setDepth(9.8);
 		this.tweens.add({ targets: ring, scale: { from: 3, to: 0.6 }, alpha: { from: 0, to: 1 }, duration: LASER_COUNT_MS * 0.8, ease: "Cubic.easeIn", onComplete: () => ring.destroy() });
-		this.cameras.main.shake(120, 0.002 * (4 - n));
+		this.shakeCam(120, 0.002 * (4 - n));
 	}
 
 	/** El rayo: de la punta del taladro hacia abajo. */
@@ -2444,7 +2450,7 @@ export default class DigTest extends Phaser.Scene {
 		beam.setScale(0.05, 1);
 		this.tweens.add({ targets: beam, scaleX: 1, duration: LASER_WINDUP_MS, ease: "Back.easeOut" });
 		this.tweens.add({ targets: beam, alpha: { from: 1, to: 0.75 }, duration: 60, yoyo: true, repeat: -1 });
-		this.cameras.main.shake(LASER_WINDUP_MS + 500, 0.008);
+		this.shakeCam(LASER_WINDUP_MS + 500, 0.008);
 	}
 
 	/** Minimapa: durante la cuenta, la marca de hasta dónde llegará; al disparar, el rayo. */
@@ -2474,7 +2480,7 @@ export default class DigTest extends Phaser.Scene {
 		const beam = this.laserBeam;
 		this.laserBeam = null;
 		if (!cancel) {
-			this.cameras.main.shake(260, 0.012);
+			this.shakeCam(260, 0.012);
 			sfx.play("land");
 			this.chunkFx.explode(20, W / 2, TIP_Y);
 			this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(24, W / 2, TIP_Y - 6);
@@ -2658,7 +2664,7 @@ export default class DigTest extends Phaser.Scene {
 				this.tweens.add({ targets: c, scale: 2.6, alpha: 0, duration: 300, onComplete: () => c.destroy() });
 				this.burstFx.setParticleTint(info.color);
 				this.burstFx.explode(16, x, y);
-				this.cameras.main.shake(180, 0.007);
+				this.shakeCam(180, 0.007);
 				sfx.play("bomba");
 			};
 			targets.forEach((j, n) => {
@@ -2729,7 +2735,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });
 		this.sparkFx.explode(16, tx, ty);
 		this.chunkFx.explode(8, tx, ty);
-		this.cameras.main.shake(140, 0.005);
+		this.shakeCam(140, 0.005);
 		const t = this.add.text(Phaser.Math.Clamp(tx + 70, 130, W - 130), ty - 20, `-${Math.round(frac * 100)}%`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47).setScale(0.4);
@@ -2830,7 +2836,7 @@ export default class DigTest extends Phaser.Scene {
 		this.rockForecast.key = -2;     // el minimapa vuelve a pronosticar sin rocas tras el jefe
 		this.time.delayedCall(900, () => {
 			sfx.play("bossSummon");
-			this.cameras.main.shake(500, 0.006);
+			this.shakeCam(500, 0.006);
 			this.tweens.add({ targets: this.miniFinalLabel, scale: 1.4, duration: 200, yoyo: true, repeat: 3 });
 		});
 	}
@@ -2931,7 +2937,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: hit, scale: 2.2, alpha: 0, duration: 160, onComplete: () => hit.destroy() });
 		this.sparkFx.explode(6, px, py);
 		this.chunkFx.explode(2, px, py);
-		this.cameras.main.shake(50, 0.0015);
+		this.shakeCam(50, 0.0015);
 		this.afterRockDamage(r);
 	}
 
@@ -3044,7 +3050,7 @@ export default class DigTest extends Phaser.Scene {
 		this.starFx.explode(14, x, y);
 		this.sparkFx.explode(16, x, y);
 		this.chunkFx.explode(6, x, y);
-		this.cameras.main.shake(140, 0.005);
+		this.shakeCam(140, 0.005);
 		this.afterRockDamage(r);
 	}
 
@@ -3143,7 +3149,7 @@ export default class DigTest extends Phaser.Scene {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
-			onComplete: () => this.cameras.main.shake(300, 0.008) });
+			onComplete: () => this.shakeCam(300, 0.008) });
 		this.tweens.add({ targets: t1, scale: 1.06 * k, duration: 220, yoyo: true, repeat: 3, delay: 300 });
 		this.tweens.add({ targets: t2, alpha: 1, duration: 250, delay: 350 });
 		this.tweens.add({ targets: [t1, t2], alpha: 0, y: "-=30", delay: 2200, duration: 400,
@@ -3155,7 +3161,7 @@ export default class DigTest extends Phaser.Scene {
 		this.overheatMs = OVERHEAT_MS;
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
-		this.cameras.main.shake(250, 0.007);
+		this.shakeCam(250, 0.007);
 		this.steamFx.explode(30, W / 2, TIP_Y - 150);
 	}
 
@@ -3206,7 +3212,7 @@ export default class DigTest extends Phaser.Scene {
 		if (dmg < 0.05) return;
 		r.hp -= dmg;
 		this.afterRockDamage(r);
-		this.cameras.main.shake(120 + speed * 15, 0.003 + speed * 0.0008);
+		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 		const pct = Math.round((dmg / r.maxHp) * 100);
@@ -3220,7 +3226,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
 	private oneShotFx(r: Rock, speed: number) {
 		const cy = r.img.y + r.img.displayHeight / 2;
-		this.cameras.main.shake(180, 0.008);
+		this.shakeCam(180, 0.008);
 		this.cameras.main.flash(90, 255, 240, 200);
 		sfx.play("rockSmash");
 		this.sparkFx.explode(30, W / 2, TIP_Y);
@@ -3263,10 +3269,10 @@ export default class DigTest extends Phaser.Scene {
 		this.emitters[bandIndexForRow(r.row)].explode(18, cx, cy);
 		const flashC = this.add.circle(cx, cy, 50, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: flashC, scale: 2.2, alpha: 0, duration: 220, onComplete: () => flashC.destroy() });
-		this.cameras.main.shake(220, 0.008);
+		this.shakeCam(220, 0.008);
 		// boost
 		this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
-		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.cameras.main.shake(600, 0.014); }
+		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); }
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
@@ -3384,7 +3390,7 @@ export default class DigTest extends Phaser.Scene {
 			},
 			onComplete: () => {
 				// retumba y se abre el abismo
-				this.cameras.main.shake(800, 0.005);
+				this.shakeCam(800, 0.005);
 				this.tweens.add({ targets: glow, alpha: 0.9, scaleY: 6, duration: 700 });
 				this.time.delayedCall(800, () => { this.mysteryFx?.stop(); this.fallToNextWorld(); });
 			}
@@ -3405,7 +3411,7 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play("fall");
 		this.chunkFx.explode(24, W / 2, TIP_Y);
 		this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(30, W / 2, TIP_Y);
-		this.cameras.main.shake(350, 0.01);
+		this.shakeCam(350, 0.01);
 		const d = { y: 0 };
 		this.tweens.add({
 			targets: d, y: H, delay: 250, duration: 900, ease: "Quad.easeIn",
@@ -3435,7 +3441,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({
 			targets: d, y: 0, delay: 250, duration: 1000, ease: "Bounce.easeOut",
 			onUpdate: () => { this.dropY = d.y; },
-			onComplete: () => { this.dropY = 0; this.cameras.main.shake(200, 0.006); sfx.play("land"); this.time.delayedCall(150, () => sfx.play("world")); }
+			onComplete: () => { this.dropY = 0; this.shakeCam(200, 0.006); sfx.play("land"); this.time.delayedCall(150, () => sfx.play("world")); }
 		});
 		const th = worldTheme(this.world);
 		const t1 = this.add.text(W / 2, 330, `MUNDO ${this.world}`, {
@@ -3491,7 +3497,7 @@ export default class DigTest extends Phaser.Scene {
 				this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });
 				this.sparkFx.explode(16, tx, ty);
 				this.chunkFx.explode(8, tx, ty);
-				this.cameras.main.shake(140, 0.005);
+				this.shakeCam(140, 0.005);
 				const t = this.add.text(tx + 70, ty - 20, `-${Math.round(frac * 100)}%`, {
 					fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: css(col), stroke: "#000000", strokeThickness: 6
 				}).setOrigin(0.5).setDepth(47).setScale(0.4);
@@ -4261,6 +4267,80 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: ring, scale: { from: 1.8, to: 0.7 }, alpha: { from: 0, to: 1 }, duration: 450, repeat: 2, repeatDelay: 250 });
 		this.tweens.add({ targets: dot, alpha: { from: 0, to: 0.9 }, scale: { from: 1.5, to: 0.8 }, duration: 200, delay: 300,
 			yoyo: true, repeat: 2, repeatDelay: 500, onComplete: () => { ring.destroy(); dot.destroy(); } });
+	}
+
+	/** Temblor de cámara suavizado; los golpes extremos dejan grietas en pantalla. */
+	private shakeCam(ms: number, i: number, crack = i >= CRACK_FROM) {
+		const soft = i <= SHAKE_SOFT_FROM ? i : Math.min(SHAKE_MAX, SHAKE_SOFT_FROM + (i - SHAKE_SOFT_FROM) * 0.25);
+		this.cameras.main.shake(ms, soft);
+		if (crack) this.screenCrack(i);
+	}
+
+	private crackCount = 0;
+	private crackAt = -9999;
+
+	/** Grietas de vidrio sobre la cámara: aparecen de golpe y se desvanecen en ~2,5 s. */
+	private screenCrack(power: number) {
+		const now = this.time.now;
+		if (this.crackCount >= CRACK_MAX || now - this.crackAt < 350) return;
+		this.crackAt = now;
+		this.crackCount++;
+		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
+		const k = Phaser.Math.Clamp((power - CRACK_FROM) / 0.01, 0, 1);     // 0 leve … 1 brutal
+		// impacto cerca de los bordes para no tapar el taladro
+		const ox = Math.random() < 0.5 ? R(30, 210) : R(W - 210, W - 30);
+		const oy = R(140, H - 360);
+		const g = this.add.graphics().setDepth(CRACK_DEPTH);
+		const n = R(6, 8) + Math.round(k * 3);
+		const rays: { x: number; y: number }[][] = [];
+		const line = (pts: { x: number; y: number }[], w0: number) => {
+			for (let j = 1; j < pts.length; j++) {
+				const w = Math.max(1, w0 * (1 - j / pts.length));
+				g.lineStyle(w + 2, 0x000000, 0.35);
+				g.lineBetween(pts[j - 1].x + 1.5, pts[j - 1].y + 1.5, pts[j].x + 1.5, pts[j].y + 1.5);
+				g.lineStyle(w, 0xffffff, 0.85);
+				g.lineBetween(pts[j - 1].x, pts[j - 1].y, pts[j].x, pts[j].y);
+			}
+		};
+		const walk = (x: number, y: number, a: number, len: number) => {
+			const pts = [{ x, y }];
+			let d = 0;
+			while (d < len) {
+				const step = F(16, 32);
+				a += F(-0.32, 0.32);
+				x += Math.cos(a) * step; y += Math.sin(a) * step; d += step;
+				pts.push({ x, y });
+			}
+			return pts;
+		};
+		for (let r = 0; r < n; r++) {
+			const a = (r / n) * Math.PI * 2 + F(-0.25, 0.25);
+			const pts = walk(ox, oy, a, F(140, 260) * (1 + k * 0.8));
+			rays.push(pts);
+			line(pts, 4);
+			// ramitas
+			for (let j = 2; j < pts.length - 1; j++) {
+				if (Math.random() < 0.22) line(walk(pts[j].x, pts[j].y, a + (Math.random() < 0.5 ? -1 : 1) * F(0.5, 1.1), F(30, 90)), 1.6);
+			}
+		}
+		// anillos de telaraña entre rayos vecinos
+		g.lineStyle(1.5, 0xffffff, 0.6);
+		for (const ring of [2, 4, 7]) {
+			for (let r = 0; r < rays.length; r++) {
+				const p = rays[r][ring], q = rays[(r + 1) % rays.length][ring];
+				if (p && q && Math.random() < 0.75) {
+					const mx = (p.x + q.x) / 2 + F(-6, 6), my = (p.y + q.y) / 2 + F(-6, 6);
+					g.lineBetween(p.x, p.y, mx, my); g.lineBetween(mx, my, q.x, q.y);
+				}
+			}
+		}
+		// punto de impacto
+		g.fillStyle(0xffffff, 0.55); g.fillCircle(ox, oy, 7 + k * 5);
+		g.fillStyle(0xffffff, 0.18); g.fillCircle(ox, oy, 22 + k * 10);
+		g.setAlpha(0);
+		this.tweens.add({ targets: g, alpha: 1, duration: 40 });
+		this.tweens.add({ targets: g, alpha: 0, delay: CRACK_HOLD, duration: CRACK_FADE, ease: "Quad.easeIn",
+			onComplete: () => { g.destroy(); this.crackCount = Math.max(0, this.crackCount - 1); } });
 	}
 
 	private flash(text: string, color: string) {

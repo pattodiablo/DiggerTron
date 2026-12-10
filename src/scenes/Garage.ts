@@ -267,7 +267,7 @@ export default class Garage extends Phaser.Scene {
 			targets: this.rigBox, y: RIG_Y, delay: DELAY, duration: FALL, ease: "Quad.easeIn",
 			onComplete: () => {
 				sfx.play("land");
-				this.cameras.main.shake(320, 0.014);
+				this.cameras.main.shake(320, 0.006);
 				this.dust();
 				// aplastón contra el piso y rebote, apoyado en la base (la punta no se despega del agujero)
 				const squash = { k: 0 };
