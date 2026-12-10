@@ -37,12 +37,13 @@ export default class Garage extends Phaser.Scene {
 	private rigBox!: Phaser.GameObjects.Container;
 	private bitPhase = 0;
 	private sparkle!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private landed = false;              // el taladro ya aterrizó (antes de eso cae desde arriba)
 
 	constructor() { super("Garage"); }
 
 	create(data?: any) {
 		this.carry = data && data.world ? data : null;
-		this.cards = []; this.skins = []; this.rig = [];
+		this.cards = []; this.skins = []; this.rig = []; this.landed = false;
 		if (this.carry && typeof this.carry.coins === "number") save.flush(this.carry.coins);
 		// guardado: si se cierra aquí, al volver se retoma en el taller (con lo que pasa al mundo siguiente)
 		const carry = this.carry;
@@ -73,6 +74,7 @@ export default class Garage extends Phaser.Scene {
 		this.buildPlay();
 		this.refresh();
 		this.cameras.main.fadeIn(300, 0, 0, 0);
+		this.dropRig();
 		if (process.env.NODE_ENV === "development") {
 			(window as any).__garage = this;
 			// dev: C da 500 monedas, R borra el guardado (monedas, tienda y partida)
@@ -94,7 +96,7 @@ export default class Garage extends Phaser.Scene {
 		// la broca gira despacio y el taladro "respira"
 		this.bitPhase += delta * 0.012;
 		this.rig[0]?.setFrame(`broca_${Math.floor(this.bitPhase) % 8}`);
-		this.rigBox.y = RIG_Y + Math.round(Math.sin(this.time.now / 450) * 2) * 3;
+		if (this.landed) this.rigBox.y = RIG_Y + Math.round(Math.sin(this.time.now / 450) * 2) * 3;
 	}
 
 	// ------------------------------------------------------------------ monedas
@@ -252,6 +254,56 @@ export default class Garage extends Phaser.Scene {
 			for (let k = 0; k <= 16; k++) { const a = Math.PI * k / 16; const ex = Math.cos(a) * r * 1.45, ey = 2 * u + Math.sin(a) * r * 0.45; k ? g.lineTo(ex, ey) : g.moveTo(ex, ey); }
 			g.strokePath();
 		}
+	}
+
+	/** Al entrar, el taladro llega cayendo desde arriba (viene del viaje anterior): sombra que crece, golpe, polvo y temblor. */
+	private dropRig() {
+		const RIG_H = 202 * RIG_S, FROM = -RIG_H - 120, DELAY = 280, FALL = 640;
+		this.rigBox.setY(FROM);
+		const shadow = this.add.ellipse(W / 2, HOLE_Y + 4, 220, 34, 0x000000, 0.45).setDepth(-1.65).setScale(0.15).setAlpha(0);
+		this.tweens.add({ targets: shadow, scale: 1, alpha: 1, delay: DELAY, duration: FALL, ease: "Quad.easeIn" });
+		this.tweens.add({
+			targets: this.rigBox, y: RIG_Y, delay: DELAY, duration: FALL, ease: "Quad.easeIn",
+			onComplete: () => {
+				sfx.play("land");
+				this.cameras.main.shake(320, 0.014);
+				this.dust();
+				// aplastón contra el piso y rebote, apoyado en la base (la punta no se despega del agujero)
+				const squash = { k: 0 };
+				this.tweens.add({
+					targets: squash, k: 1, duration: 120, yoyo: true, ease: "Quad.easeOut",
+					onUpdate: () => {
+						const sy = 1 - 0.14 * squash.k;
+						this.rigBox.setScale(1 + 0.1 * squash.k, sy).setY(RIG_Y + RIG_H * (1 - sy));
+					},
+					onComplete: () => {
+						this.rigBox.setScale(1).setY(RIG_Y);
+						this.tweens.add({
+							targets: this.rigBox, y: RIG_Y - 18, duration: 130, yoyo: true, ease: "Quad.easeOut",
+							onComplete: () => { this.rigBox.setY(RIG_Y); this.landed = true; }
+						});
+					}
+				});
+				this.tweens.add({ targets: shadow, alpha: 0, duration: 500, delay: 300, onComplete: () => shadow.destroy() });
+			}
+		});
+	}
+
+	/** Nube de polvo y piedritas a los lados de la base, y una onda en el piso. */
+	private dust() {
+		const y = HOLE_Y - 6;
+		const puffs = [[W / 2 - 70, 195, 250], [W / 2 + 70, 290, 345]].map(([x, a0, a1]) => {
+			const e = this.add.particles(0, 0, "gpx", {
+				speed: { min: 90, max: 340 }, angle: { min: a0, max: a1 }, lifespan: { min: 500, max: 900 },
+				scale: { start: 2.6, end: 0.4 }, alpha: { start: 0.85, end: 0 }, gravityY: 260,
+				tint: [0xa8977c, 0x8a7b66, 0xc9b99a, 0x6e6252], emitting: false
+			}).setDepth(-1.45);
+			e.explode(22, x, y);
+			return e;
+		});
+		const ring = this.add.ellipse(W / 2, HOLE_Y + 4, 200, 30).setStrokeStyle(4, 0xd8c8a8, 0.8).setDepth(-1.45);
+		this.tweens.add({ targets: ring, scaleX: 2.6, scaleY: 1.8, alpha: 0, duration: 420, ease: "Quad.easeOut", onComplete: () => ring.destroy() });
+		this.time.delayedCall(1200, () => puffs.forEach(e => e.destroy()));
 	}
 
 	private buildRig() {
