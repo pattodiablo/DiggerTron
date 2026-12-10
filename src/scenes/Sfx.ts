@@ -21,7 +21,7 @@ export type SfxName =
 	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
-	| "laserFeed" | "laserReady" | "laserFire";
+	| "laserFeed" | "laserReady" | "laserCount" | "laserFire";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -401,6 +401,7 @@ class Sfx {
 		// mega láser
 		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },
 		laserReady: () => { this.arp("square", 784, [0, 4, 7, 12, 16, 19], 0.05, 0.07); this.tone("sine", 1568, 1568, 0.4, 0.05, 0.3); },
+		laserCount: v => { const f = v <= 1 ? 1320 : 880; this.tone("square", f, f, 0.12, 0.09); this.tone("sine", f / 2, f / 2, 0.2, 0.08); },
 		laserFire: () => {
 			this.tone("sawtooth", 200, 2400, 0.3, 0.08);                 // carga
 			this.tone("sawtooth", 1800, 90, 1.1, 0.12, 0.3);              // disparo

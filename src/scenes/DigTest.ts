@@ -307,7 +307,9 @@ const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
 const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
 const LASER_DIVE_M = 25;            // m que perfora de una vez
-const LASER_WINDUP_MS = 320;        // el rayo se ve antes de que el taladro caiga
+const LASER_BRAKE_MS = 700;         // al disparar, primero frena solo (la palanca baja)…
+const LASER_COUNT = 3, LASER_COUNT_MS = 650;   // …cuenta regresiva 3-2-1…
+const LASER_WINDUP_MS = 420;        // …dispara (el rayo se ve antes de que el taladro caiga por el hueco)
 const LASER_ACCEL = 6000, LASER_MAX_V = 2000;   // px/s² y px/s de la caída
 const LASER_BOSS = 0.35, LASER_FINAL = 0.15;     // vida que quita a un jefe rojo / al guardián
 const LASER_COOL = 0.35;            // además enfría el taladro al pegarle a un jefe
@@ -589,7 +591,7 @@ export default class DigTest extends Phaser.Scene {
 	private laserOn = false;           // el casillero ya apareció en este mundo
 	private laserCharge = 0;           // 0..1
 	private laserShown = 0;            // carga dibujada (sube suave)
-	private laserDive: { target: number; v: number; wait: number; boss: Rock | null } | null = null;
+	private laserDive: { phase: "brake" | "count" | "fire" | "fall"; t: number; count: number; prev: number; target: number; v: number; boss: Rock | null } | null = null;
 	private laserBox!: Phaser.GameObjects.Container;
 	private laserFillG!: Phaser.GameObjects.Graphics;
 	private laserGlow!: Phaser.GameObjects.Arc;
@@ -891,7 +893,7 @@ export default class DigTest extends Phaser.Scene {
 		this.grinding = false;
 		const stalled = this.overheatMs > 0;
 		if (stalled) this.overheatMs = Math.max(0, this.overheatMs - delta);
-		if (this.laserDive) {
+		if (this.laserDive && this.laserDive.phase !== "brake") {
 			this.updateLaserDive(dt);
 		} else if (moving && stalled) {
 			sfx.play("overheatAlarm");   // alarma repetida mientras está parado por calor
@@ -1153,7 +1155,8 @@ export default class DigTest extends Phaser.Scene {
 		this.setThrottle(t);
 	}
 
-	private setThrottle(t: number) {
+	private setThrottle(t: number, auto = false) {
+		if (this.laserDive && !auto) return;   // disparando el láser: la palanca se mueve sola
 		t = Phaser.Math.Clamp(Math.round(t / LEVER_STEP) * LEVER_STEP, 0, 1);
 		if (t < 0.08) t = 0;
 		const changed = t !== this.throttle;
@@ -2267,6 +2270,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Cada frame: aparece con el primer Diamante, se carga con el tiempo, dibuja el nivel. */
 	private updateLaser(time: number, dt: number) {
+		if (this.laserDive?.phase === "brake") this.updateLaserDive(dt);
 		if (!this.laserOn) {
 			if (!this.exiting && this.tokens.some(t => t?.color === FINAL_GEM)) this.showLaser(true);
 			return;
@@ -2341,7 +2345,7 @@ export default class DigTest extends Phaser.Scene {
 		return true;
 	}
 
-	/** Toque al casillero: si está lleno, dispara. */
+	/** Toque al casillero: si está lleno, empieza el disparo (frena, cuenta 3-2-1, dispara y cae). */
 	private fireLaser() {
 		if (this.drag) return;
 		if (this.laserCharge < 1 || this.laserDive || this.exiting) {
@@ -2351,30 +2355,53 @@ export default class DigTest extends Phaser.Scene {
 			return;
 		}
 		this.laserCharge = 0;
-		this.laserDive = { target: this.depthPx + LASER_DIVE_M * T, v: 0, wait: LASER_WINDUP_MS, boss: null };
-		sfx.play("laserFire");
-		// el rayo: de la punta del taladro hacia abajo
-		const beam = this.laserBeam = this.add.graphics().setPosition(W / 2, 0).setDepth(9.7).setBlendMode(Phaser.BlendModes.ADD);
-		const y0 = TIP_Y - 20, len = H - y0;
-		beam.fillStyle(LASER_COLOR, 0.3); beam.fillRect(-85, y0, 170, len);
-		beam.fillStyle(LASER_COLOR, 0.55); beam.fillRect(-52, y0, 104, len);
-		beam.fillStyle(0xffc4f4, 0.9); beam.fillRect(-26, y0, 52, len);
-		beam.fillStyle(0xffffff, 1); beam.fillRect(-10, y0, 20, len);
-		beam.fillStyle(0xffffff, 0.9); beam.fillCircle(0, y0 + 10, 40);
-		beam.setScale(0.05, 1);
-		this.tweens.add({ targets: beam, scaleX: 1, duration: LASER_WINDUP_MS, ease: "Back.easeOut" });
-		this.tweens.add({ targets: beam, alpha: { from: 1, to: 0.75 }, duration: 60, yoyo: true, repeat: -1 });
-		this.cameras.main.shake(LASER_WINDUP_MS + 500, 0.008);
+		const prev = this.throttle;   // al terminar, la palanca vuelve aquí
+		this.laserDive = { phase: "brake", t: LASER_BRAKE_MS, count: LASER_COUNT, prev, target: 0, v: 0, boss: null };
+		sfx.play("click");
 		const cx = this.laserBox.x, cy = this.laserBox.y;
-		this.burstFx.setParticleTint(LASER_COLOR); this.burstFx.explode(16, cx, cy);
+		this.burstFx.setParticleTint(LASER_COLOR); this.burstFx.explode(12, cx, cy);
 		this.tweens.add({ targets: this.laserBox, scale: 0.85, duration: 90, yoyo: true });
+		// frena solo: la palanca baja hasta apagado
+		const lv = { t: this.throttle };
+		this.tweens.add({
+			targets: lv, t: 0, duration: LASER_BRAKE_MS * 0.8, ease: "Cubic.easeOut",
+			onUpdate: () => this.setThrottle(lv.t, true), onComplete: () => this.setThrottle(0, true)
+		});
 	}
 
-	/** El láser perfora: el taladro cae, rompe las rocas normales y frena sobre un jefe. */
+	/** Hasta dónde llega el rayo: LASER_DIVE_M m, o el primer jefe/guardián que haya en el camino. */
+	private laserReach(): { target: number; boss: Rock | null } {
+		const max = this.depthPx + LASER_DIVE_M * T;
+		const boss = this.rocks.filter(r => r.red && r.hp > 0 && r.row * T + 14 >= this.depthPx - 1 && r.row * T + 14 <= max)
+			.sort((a, b) => a.row - b.row)[0] ?? null;
+		return { target: boss ? boss.row * T + 14 : max, boss };
+	}
+
+	/** Cada frame mientras dura el disparo del láser. */
 	private updateLaserDive(dt: number) {
 		const d = this.laserDive!;
+		if (this.exiting) { this.endLaserDive(true); return; }
+		d.t -= dt * 1000;
+		if (d.phase === "brake") {
+			if (d.t <= 0) { d.phase = "count"; d.t = 0; }
+			return;
+		}
+		if (d.phase === "count") {
+			if (d.t > 0) return;
+			if (d.count > 0) { this.laserCountFx(d.count); d.count--; d.t = LASER_COUNT_MS; return; }
+			// ¡fuego!
+			d.phase = "fire"; d.t = LASER_WINDUP_MS;
+			const reach = this.laserReach();
+			d.target = reach.target;
+			this.shootBeam();
+			return;
+		}
 		this.sparkFx.explode(2, W / 2 + Phaser.Math.Between(-60, 60), TIP_Y);
-		if (d.wait > 0) { d.wait -= dt * 1000; return; }
+		if (d.phase === "fire") {
+			if (d.t <= 0) d.phase = "fall";
+			return;
+		}
+		// caída por el hueco: rompe las rocas normales del tramo y frena sobre un jefe
 		d.v = Math.min(LASER_MAX_V, d.v + LASER_ACCEL * dt);
 		let next = Math.min(d.target, this.depthPx + d.v * dt);
 		const ahead = this.rocks.filter(r => r.hp > 0 && r.row * T + 14 >= this.depthPx - 1 && r.row * T + 14 <= next)
@@ -2389,24 +2416,78 @@ export default class DigTest extends Phaser.Scene {
 		if (d.boss || this.depthPx >= d.target - 0.5) this.endLaserDive();
 	}
 
-	private endLaserDive() {
+	/** Número grande de la cuenta regresiva sobre el taladro. */
+	private laserCountFx(n: number) {
+		sfx.play("laserCount", n);
+		const t = this.add.text(W / 2, 300, String(n), {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(120), color: css(LASER_COLOR), stroke: "#1a0716", strokeThickness: 14
+		}).setOrigin(0.5).setDepth(66).setScale(2.2).setAlpha(0);
+		this.tweens.add({ targets: t, scale: 1, alpha: 1, duration: 220, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t, scale: 0.6, alpha: 0, delay: LASER_COUNT_MS - 200, duration: 180, onComplete: () => t.destroy() });
+		const ring = this.add.circle(W / 2, TIP_Y - 10, 30).setStrokeStyle(6, LASER_COLOR, 1).setDepth(9.8);
+		this.tweens.add({ targets: ring, scale: { from: 3, to: 0.6 }, alpha: { from: 0, to: 1 }, duration: LASER_COUNT_MS * 0.8, ease: "Cubic.easeIn", onComplete: () => ring.destroy() });
+		this.cameras.main.shake(120, 0.002 * (4 - n));
+	}
+
+	/** El rayo: de la punta del taladro hacia abajo. */
+	private shootBeam() {
+		sfx.play("laserFire");
+		const beam = this.laserBeam = this.add.graphics().setPosition(W / 2, 0).setDepth(9.7).setBlendMode(Phaser.BlendModes.ADD);
+		const y0 = TIP_Y - 20, len = H - y0;
+		beam.fillStyle(LASER_COLOR, 0.3); beam.fillRect(-85, y0, 170, len);
+		beam.fillStyle(LASER_COLOR, 0.55); beam.fillRect(-52, y0, 104, len);
+		beam.fillStyle(0xffc4f4, 0.9); beam.fillRect(-26, y0, 52, len);
+		beam.fillStyle(0xffffff, 1); beam.fillRect(-10, y0, 20, len);
+		beam.fillStyle(0xffffff, 0.9); beam.fillCircle(0, y0 + 10, 40);
+		beam.setScale(0.05, 1);
+		this.tweens.add({ targets: beam, scaleX: 1, duration: LASER_WINDUP_MS, ease: "Back.easeOut" });
+		this.tweens.add({ targets: beam, alpha: { from: 1, to: 0.75 }, duration: 60, yoyo: true, repeat: -1 });
+		this.cameras.main.shake(LASER_WINDUP_MS + 500, 0.008);
+	}
+
+	/** Minimapa: durante la cuenta, la marca de hasta dónde llegará; al disparar, el rayo. */
+	private drawMiniLaser(g: Phaser.GameObjects.Graphics, toY: (row: number) => number, ix: number, iw: number, iy: number, ih: number, time: number) {
+		const d = this.laserDive;
+		if (!d || d.phase === "brake") return;
+		const cx = ix + iw / 2, tipY = Phaser.Math.Clamp(toY(this.depthPx / T), iy, iy + ih);
+		const endRow = (d.phase === "count" ? this.laserReach().target : d.target) / T;
+		const ey = Phaser.Math.Clamp(toY(endRow), iy, iy + ih);
+		if (d.phase === "count") {
+			const blink = Math.floor(time / 150) % 2 === 0;
+			for (let y = tipY + 4; y < ey; y += 10) { g.fillStyle(LASER_COLOR, blink ? 0.9 : 0.5); g.fillRect(cx - 2, y, 4, 6); }
+			g.lineStyle(3, LASER_COLOR, blink ? 1 : 0.6); g.strokeCircle(cx, ey, 9);
+			g.lineBetween(cx - 14, ey, cx - 5, ey); g.lineBetween(cx + 5, ey, cx + 14, ey);
+			return;
+		}
+		const fl = 0.75 + 0.25 * Math.sin(time / 30);
+		g.fillStyle(LASER_COLOR, 0.35 * fl); g.fillRect(cx - 12, tipY, 24, ey - tipY);
+		g.fillStyle(LASER_COLOR, 0.8 * fl); g.fillRect(cx - 6, tipY, 12, ey - tipY);
+		g.fillStyle(0xffffff, fl); g.fillRect(cx - 2, tipY, 4, ey - tipY);
+		g.fillStyle(0xffffff, 0.9); g.fillCircle(cx, ey, 7 * fl);
+	}
+
+	private endLaserDive(cancel = false) {
 		const d = this.laserDive!;
 		this.laserDive = null;
-		this.cameras.main.shake(260, 0.012);
-		sfx.play("land");
-		this.chunkFx.explode(20, W / 2, TIP_Y);
-		this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(24, W / 2, TIP_Y - 6);
-		const boss = d.boss;
-		if (boss && this.rocks.includes(boss)) {
-			boss.touched = true;
-			this.heat = Math.max(0, this.heat - LASER_COOL);
-			this.damageRock(boss, boss.final ? LASER_FINAL : LASER_BOSS, LASER_COLOR);
-		} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 		const beam = this.laserBeam;
 		this.laserBeam = null;
+		if (!cancel) {
+			this.cameras.main.shake(260, 0.012);
+			sfx.play("land");
+			this.chunkFx.explode(20, W / 2, TIP_Y);
+			this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(24, W / 2, TIP_Y - 6);
+			const boss = d.boss;
+			if (boss && this.rocks.includes(boss)) {
+				boss.touched = true;
+				this.heat = Math.max(0, this.heat - LASER_COOL);
+				this.damageRock(boss, boss.final ? LASER_FINAL : LASER_BOSS, LASER_COLOR);
+			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
+			// la palanca vuelve a donde estaba
+			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
+		}
 		if (beam) {
 			this.tweens.killTweensOf(beam);
-			this.tweens.add({ targets: beam, scaleX: 0, alpha: 0, delay: boss ? 250 : 80, duration: 220, ease: "Cubic.easeIn", onComplete: () => beam.destroy() });
+			this.tweens.add({ targets: beam, scaleX: 0, alpha: 0, delay: d.boss ? 250 : 80, duration: 220, ease: "Cubic.easeIn", onComplete: () => beam.destroy() });
 		}
 	}
 
@@ -3873,6 +3954,7 @@ export default class DigTest extends Phaser.Scene {
 				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 108) l.setVisible(false); });   // que no se encimen
 			}
 		}
+		this.drawMiniLaser(rg, toY, ix, iw, iy, ih, time);
 		// el taladro: flecha blanca
 		if (tipY >= iy && tipY <= iy + ih) {
 			const cx = ix + iw / 2;
