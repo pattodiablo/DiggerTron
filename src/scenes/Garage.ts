@@ -11,6 +11,7 @@ import { progress } from "./Progress";
 import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
+import { tut } from "./Tutorial";
 
 const W = 720, H = 1280;
 const GOLD = 0xf2c94c, CARD = 0x1a2230, EDGE = 0xa9bccf, COPPER = 0xa8692e, PIP = 0xf08a3c;
@@ -602,7 +603,7 @@ export default class Garage extends Phaser.Scene {
 		g.fillStyle(0x7cc562, 1); g.fillCircle(0, 0, 6);
 		const gear = this.add.container(46, 1236, [g]).setSize(56, 52).setInteractive({ useHandCursor: true }).setDepth(10);
 
-		const PW = 250, PH = 150, px = 30 + PW / 2, py = 1236 - 40 - PH / 2;
+		const PW = 250, PH = 222, px = 30 + PW / 2, py = 1236 - 40 - PH / 2;
 		const panel = this.add.container(px, py).setDepth(40).setVisible(false);
 		const pg = this.add.graphics();
 		pg.fillStyle(0x000000, 0.5); pg.fillRoundedRect(-PW / 2 + 4, -PH / 2 + 6, PW, PH, 20);
@@ -628,6 +629,16 @@ export default class Garage extends Phaser.Scene {
 			hit.on("pointerdown", () => { r.toggle(); draw(); sfx.play("click"); });
 			panel.add([lbl, sw, hit]);
 		});
+		// reiniciar todo el juego (pide confirmación)
+		const ry = PH / 2 - 42, RW = PW - 36;
+		const rb = this.add.graphics();
+		rb.fillStyle(0x7a1c1c, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
+		rb.fillStyle(0xd23a3a, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 42, 14);
+		rb.lineStyle(3, 0x3a0a0a, 1); rb.strokeRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
+		const rt = this.add.text(0, ry - 3, "Reiniciar juego", txt(24)).setOrigin(0.5);
+		const rhit = this.add.zone(0, ry, RW, 48).setInteractive({ useHandCursor: true });
+		rhit.on("pointerdown", () => { sfx.play("click"); show(false); this.confirmReset(); });
+		panel.add([rb, rt, rhit]);
 		// tocar fuera cierra
 		const back = this.add.zone(W / 2, H / 2, W, H).setDepth(39).setInteractive().setVisible(false);
 		back.input!.enabled = false;
@@ -637,6 +648,42 @@ export default class Garage extends Phaser.Scene {
 		};
 		back.on("pointerdown", () => show(false));
 		gear.on("pointerdown", () => { sfx.play("click"); show(!panel.visible); });
+	}
+
+	/** "¿Seguro?": Sí borra todo el progreso (monedas, tienda, partida, tutorial) y empieza de cero en el mundo 1. El sonido se conserva. */
+	private confirmReset() {
+		const veil = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.75).setDepth(100).setInteractive();
+		const box = this.add.container(W / 2, H / 2).setDepth(101);
+		const BW = 480, BH = 300;
+		const g = this.add.graphics();
+		g.fillStyle(0x000000, 0.5); g.fillRoundedRect(-BW / 2 + 5, -BH / 2 + 8, BW, BH, 26);
+		g.fillStyle(CARD, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
+		g.lineStyle(4, 0xd23a3a, 1); g.strokeRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
+		const t1 = this.add.text(0, -92, "¿Seguro?", txt(48)).setOrigin(0.5);
+		const t2 = this.add.text(0, -26, "Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos.", txt(22, "#cfd9e6")).setOrigin(0.5).setAlign("center");
+		box.add([g, t1, t2]);
+		const close = () => { veil.destroy(); box.destroy(); };
+		const btn = (x: number, label: string, face: number, lip: number, cb: () => void) => {
+			const b = this.add.graphics();
+			b.fillStyle(lip, 1); b.fillRoundedRect(-90, -32, 180, 70, 18);
+			b.fillStyle(face, 1); b.fillRoundedRect(-90, -32, 180, 62, 18);
+			b.lineStyle(3, 0x0a0e14, 1); b.strokeRoundedRect(-90, -32, 180, 70, 18);
+			const t = this.add.text(0, -2, label, txt(32)).setOrigin(0.5);
+			const c = this.add.container(x, 86, [b, t]).setSize(180, 70).setInteractive({ useHandCursor: true });
+			c.on("pointerdown", cb);
+			box.add(c);
+		};
+		btn(-110, "No", 0x4a5568, 0x2a3240, () => { sfx.play("click"); close(); });
+		btn(110, "Sí", 0xd23a3a, 0x7a1c1c, () => {
+			sfx.play("nope");
+			progress.setSource(null);
+			save.reset(); progress.reset(); tut.reset();
+			this.input.enabled = false;
+			this.cameras.main.fadeOut(300, 0, 0, 0);
+			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest"));
+		});
+		box.setScale(0.85).setAlpha(0);
+		this.tweens.add({ targets: box, scale: 1, alpha: 1, duration: 160, ease: "Back.easeOut" });
 	}
 
 	// ------------------------------------------------------------------ estado
