@@ -183,6 +183,8 @@ const ROCK_IMPACT = 0.3, ROCK_IMPACT_EXP = 1.3;
 const BOSS_IMPACT_CAP = 0.5;        // un jefe pierde como mucho la mitad de su vida en el choque
 const ROCK_BAR_SHOW = 2200;         // ms que la barrita de vida sigue visible tras un golpe
 const ROCK_BAR_FADE = 450;          // ms del desvanecido al final
+const ROCK_BAR_DEPTH = 25;         // sobre el taladro y la decoración, bajo el HUD (30+)
+const ROCK_BAR_MAX_Y = 716;        // más abajo la tapan el núcleo y el tablero
 const ROCK_BAR_HOLD = 280;          // ms que el tramo blanco (daño recién hecho) espera antes de vaciarse
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
 const TAP_DMG_BOSS = 0.025;         // toque a un jefe rojo…
@@ -2926,11 +2928,11 @@ export default class DigTest extends Phaser.Scene {
 		if (boss) { const n = this.bossFx.dress(img, T); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
-		const bar = this.add.graphics().setDepth(6);
+		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
 		const dpsText = this.add.text(x, -300, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#000000", strokeThickness: 4
-		}).setOrigin(0.5, 0).setDepth(6);
+		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
 		this.rocks.push(rock);
@@ -2963,11 +2965,11 @@ export default class DigTest extends Phaser.Scene {
 		for (let k = -1; k <= rows + 30 + MYSTERY_M; k++) this.noGemRows.add(row + k);   // jefe + túnel misterioso
 		const crackScale = img.displayWidth * 0.8 / this.textures.get("crack1").getSourceImage().width;
 		const crack = this.add.image(x, -900, "crack1").setOrigin(0.5, 0).setScale(crackScale).setDepth(3.1).setVisible(false);
-		const bar = this.add.graphics().setDepth(6);
+		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
 		const dpsText = this.add.text(x, -900, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#000000", strokeThickness: 5
-		}).setOrigin(0.5, 0).setDepth(6);
+		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
@@ -3491,19 +3493,20 @@ export default class DigTest extends Phaser.Scene {
 		g.clear();
 		r.dpsText.setVisible(false);
 		const f = Math.max(0, r.hp / r.maxHp);
-		if (r.hp <= 0 || (r.final ? y > UI_Y - 40 : r.hp >= r.maxHp || y > UI_Y - 60)) { r.ghost = f; return; }   // el guardián siempre la muestra
+		if (r.hp <= 0 || r.hp >= r.maxHp || y > ROCK_BAR_MAX_Y) { r.ghost = f; return; }
 		const now = this.time.now, since = now - (r.hitAt ?? -1e9);
 		const grindingThis = this.grinding && this.blockingRock() === r;
 		// el tramo blanco se queda un momento y luego baja hasta la vida real
 		if (r.ghost === undefined || r.ghost < f) r.ghost = f;
 		else if (since > ROCK_BAR_HOLD) r.ghost = Math.max(f, r.ghost - this.game.loop.delta / 1000 * 0.9);
 		let a = 1;
-		if (!r.final && !grindingThis) {
+		if (!grindingThis) {
 			if (since > ROCK_BAR_SHOW) return;
 			a = Math.min(1, (ROCK_BAR_SHOW - since) / ROCK_BAR_FADE);
 		}
 		const pop = since < 140 ? 1 - since / 140 : 0;                 // al golpear la barra engorda un instante
-		const w = r.final ? 460 : 120, bx = r.x - w / 2, by0 = r.final ? 150 : y + Math.min(r.img.displayHeight, 200) + 6;   // el jefe rocoso es alto: barra sobre su cuerpo
+		// sobre el cuerpo de la roca, justo bajo la punta: fuera del HUD y sin quedar tapada por el taladro
+		const w = r.final ? 300 : r.red ? 160 : 120, bx = r.x - w / 2, by0 = Math.min(y + Math.min(r.img.displayHeight * 0.3, 24), ROCK_BAR_MAX_Y);
 		const bh = (r.final ? 14 : 10) + Math.round(pop * 6), by = by0 - Math.round(pop * 3);
 		g.setAlpha(a);
 		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
