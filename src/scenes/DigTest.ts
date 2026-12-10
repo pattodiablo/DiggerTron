@@ -2967,7 +2967,7 @@ export default class DigTest extends Phaser.Scene {
 		for (let k = -1; k <= rows + 30 + MYSTERY_M; k++) this.noGemRows.add(row + k);   // jefe + túnel misterioso
 		const crackScale = img.displayWidth * 0.8 / this.textures.get("crack1").getSourceImage().width;
 		const crack = this.add.image(x, -900, "crack1").setOrigin(0.5, 0).setScale(crackScale).setDepth(3.1).setVisible(false);
-		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
+		const bar = this.add.graphics().setDepth(6);
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
 		const dpsText = this.add.text(x, -900, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#000000", strokeThickness: 5
@@ -3529,10 +3529,27 @@ export default class DigTest extends Phaser.Scene {
 	private drawRockBar(r: Rock, y: number) {
 		r.bar.clear();
 		r.dpsText.setVisible(false);
+		if (r.final) { this.drawFinalBar(r, y); return; }
 		if (r.hp <= 0 || y > ROCK_BAR_MAX_Y) return;
 		const grindingThis = this.grinding && this.blockingRock() === r;
 		const hot = this.overheatMs > 0 && grindingThis, redHot = r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001;
 		if (hot || redHot) r.dpsText.setPosition(r.x, Math.min(y + 6, ROCK_BAR_MAX_Y)).setVisible(true).setText(hot ? "♨ ▼" : "▼ ▼").setColor("#ff6b5e");
+	}
+
+	/** Barra de vida del guardián final, arriba de la pantalla (a Pat le gusta esta): siempre visible mientras está en pantalla;
+	 *  con el mega láser listo, el marco late en su color porque es su punto débil. */
+	private drawFinalBar(r: Rock, y: number) {
+		if (r.hp <= 0 || y > UI_Y - 40) return;
+		const g = r.bar, w = 460, bh = 14, bx = r.x - w / 2, by = 150;
+		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
+		const f = Math.max(0, r.hp / r.maxHp);
+		g.fillStyle(f > 0.5 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
+		const ready = this.laserOn && this.laserCharge >= 1 && !this.laserDive;
+		const pulse = 0.5 + 0.5 * Math.sin(this.time.now / 140);
+		g.lineStyle(ready ? 3 + 2 * pulse : 2, ready ? LASER_COLOR : 0xff4a3a, ready ? 0.6 + 0.4 * pulse : 0.9);
+		g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
+		const grindingThis = this.grinding && this.blockingRock() === r;
+		if (this.overheatMs > 0 && grindingThis) r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true).setText("♨ ▼").setColor("#ff6b5e");
 	}
 
 	private breakRock(r: Rock) {
