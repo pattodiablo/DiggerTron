@@ -576,6 +576,7 @@ export default class DigTest extends Phaser.Scene {
 	private handleIcon!: Phaser.GameObjects.Image;
 	private speedNeedle!: Phaser.GameObjects.Graphics;
 	private speedText!: Phaser.GameObjects.Text;
+	private noFuelOn = false;
 	private speedShown = 0;       // m/s suavizado
 	private lastDepthPx = 0;
 	private warn!: Phaser.GameObjects.Text;
@@ -1073,12 +1074,11 @@ export default class DigTest extends Phaser.Scene {
 		this.updateCoinHud(dt);
 		this.drawMinimap(time);
 		const noFuel = this.drilling && !c && !this.exiting;
-		if (noFuel && !this.warn.visible) sfx.play("noFuel");
+		if (noFuel && !this.noFuelOn) sfx.play("noFuel");   // sin texto (Pat): solo el sonido
 		sfx.drill(moving || this.exiting, this.exiting ? 1 : this.throttle, core ? corePower(core.color) * boostMul : 1, this.grinding, boosting, stalled);
-		this.warn.setVisible(noFuel);
+		this.noFuelOn = noFuel;
 		// con el tablero completamente desbloqueado, el guardián queda fijado más abajo (solo)
 		if (this.finalRow < 0 && !this.exiting && this.slotOpen.every(o => o)) this.summonFinal();
-		if (noFuel) this.warn.setText("SIN COMBUSTIBLE\narrastra una gema\nal núcleo");
 
 		this.drawDebug();
 	}
