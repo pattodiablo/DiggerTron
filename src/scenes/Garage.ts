@@ -352,9 +352,13 @@ export default class Garage extends Phaser.Scene {
 			for (let k = 0; k < 4; k++) { const y = -14 + k * 11, w = 20 - k * 5; g.fillTriangle(-w, y, w, y - 4, w, y + 1); }
 			g.fillStyle(c, 1); g.fillRoundedRect(-26, -32, 52, 13, 4);
 		} else if (id === "tank") {
-			// gota de combustible
-			g.fillStyle(c, 1); g.fillCircle(0, 8, 21); g.fillTriangle(-19, 0, 19, 0, 0, -32);
-			g.fillStyle(0xffffff, 0.75); g.fillCircle(-8, 6, 6);
+			// blindaje: escudo de acero con remaches sobre la punta de una broca
+			g.fillStyle(0x5b6068, 1); g.fillTriangle(-10, 14, 10, 14, 0, 34);
+			g.fillStyle(c, 1);
+			g.fillRoundedRect(-24, -30, 48, 30, 6); g.fillTriangle(-24, -2, 24, -2, 0, 28);
+			g.fillStyle(0x2a3a4a, 0.55); g.fillRoundedRect(-3, -26, 6, 44, 3);
+			g.fillStyle(0xffffff, 0.8);
+			for (const [x, y] of [[-15, -21], [15, -21], [-12, 2], [12, 2]]) g.fillCircle(x, y, 3);
 		} else if (id === "heat") {
 			// termómetro + copo (enfría)
 			g.fillStyle(0xeef1f5, 1); g.fillRoundedRect(-18, -30, 16, 44, 8); g.fillCircle(-10, 18, 13);

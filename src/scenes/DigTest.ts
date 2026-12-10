@@ -153,7 +153,7 @@ const FUEL_BASE = 20;
 // multiplicador por tipo: sube parejo de x1 (Cuarzo) a x80 (Diamante), ~x1.26 por escalón
 const fuelMult = (t: number) => Math.pow(80, t / 19);
 const fmtMult = (t: number) => { const m = fuelMult(t); return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
-const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t) * upg.tank() * eraFuel();   // tienda: mejora "Tanque"
+const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t) * eraFuel();
 const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
 const CORE_BOX = { x: 77, y: 735, w: 115, h: 160 };
@@ -208,6 +208,19 @@ const COOL_RATE = 0.45;             // enfriamiento/s
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
+// DESGASTE DE BROCA (vida 0..1). Se gasta al chocar fuerte y al moler rocas duras; × broca equipada × Blindaje.
+const BIT_IMPACT = 0.008, BIT_IMPACT_EXP = 1.2;   // choque: BIT_IMPACT × (m/s)^EXP (a 15 m/s ≈ 21 %)
+const BIT_ONESHOT = 0.003;          // atravesar una roca normal de un golpe casi no la gasta
+const BIT_GRIND = 0.004;            // /s moliendo roca normal (× palanca)
+const BIT_GRIND_RED = 0.014;        // /s moliendo jefe en fase roja (× palanca, × 1 + 2·calor)
+const BIT_OVERHEAT = 0.05;          // /s sobrecalentado contra la roca
+const BIT_RED_MUL = 1.5;            // los choques contra jefes gastan más
+const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
+const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
+const BIT_BAR = { x: W / 2 - 150 - 18, y: TIP_Y - 170, w: 18, h: 160 };   // barra a la izquierda del taladro (el calor va a la derecha)
+const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
+/** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
+const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
 // sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
 // (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
@@ -548,6 +561,15 @@ export default class DigTest extends Phaser.Scene {
 	private heat = 0;                  // 0..1
 	private overheatMs = 0;
 	private overheatCharge = 1;   // carga del núcleo al sobrecalentarse (para el rojo progresivo)
+	// desgaste de la broca
+	private bitHp = 1;                 // 0..1 (0 = rota)
+	private bitShown = 1;              // lo que muestra la barra (baja/sube suave)
+	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
+	private bitCrackG!: Phaser.GameObjects.Graphics;   // grietas sobre la broca (dentro del vehículo)
+	private bitCracks: { x: number; y: number }[][] = [];
+	private bitCrackStage = -1;
+	private bitHinted = false;
+	private bitSparkT = 0;
 	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
@@ -643,6 +665,7 @@ export default class DigTest extends Phaser.Scene {
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
+		this.bitHp = this.bitShown = 1; this.bitCrackStage = -1; this.bitHinted = false; this.bitSparkT = 0;
 		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -730,6 +753,9 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
 		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		this.bitCrackG = this.add.graphics();
+		this.drill.addAt(this.bitCrackG, 1);   // sobre la broca, bajo el cuerpo
+		this.buildBitCracks();
 		// iluminación: oscuridad que aumenta con la profundidad + faros del vehículo
 		this.darkness = this.add.image(0, 0, "darkness").setOrigin(0, 0).setDepth(5.5).setAlpha(0);
 		this.beams = [-1, 1].map(side => this.add.image(W / 2 + side * VEH_LAMP.x * DP, this.rigBase.vents, "beam")
@@ -746,6 +772,7 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCrusher();
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
+		this.bitG = this.add.graphics().setDepth(9);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
 		this.alertLevel = 0;
 		this.leverZoneG = this.add.graphics().setDepth(30.5);
@@ -776,6 +803,8 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.laserOn) this.showLaser(false);
 				this.laserCharge = 1; this.updateSlots();
 			});
+			// atajo de prueba: K gasta la broca un 30 %
+			this.input.keyboard!.on("keydown-K", () => this.wearBit(0.3 / (upg.bitWear() * upg.armor())));
 			// atajo de prueba: U desbloquea todas las gemas
 			this.input.keyboard!.on("keydown-U", () => { this.unlocked = this.unlocked.map(() => true); this.flash("Todas desbloqueadas (dev)", "#ffffff"); });
 			// atajo de prueba: J abre todos los candados (para probar el jefe final)
@@ -814,6 +843,7 @@ export default class DigTest extends Phaser.Scene {
 			mods: this.boardMods.map(m => m && !m.active ? { kind: m.kind, tier: m.tier } : null),
 			finalRow: this.finalRow, rock, tapsDone: this.tapsDone,
 			laser: this.laserOn ? this.laserCharge : -1,
+			bit: this.bitHp,
 		} };
 	}
 
@@ -831,6 +861,7 @@ export default class DigTest extends Phaser.Scene {
 		this.resumeFrom = d.rock ? Math.min(d.rock.row, this.dugRows) : this.dugRows;
 		this.lastCoreType = this.tokens[CORE]?.color ?? 0;
 		if (d.laser >= 0) { this.laserOn = true; this.laserCharge = this.laserShown = d.laser; }
+		this.bitHp = this.bitShown = d.bit ?? 1;
 	}
 
 	/**
@@ -908,9 +939,10 @@ export default class DigTest extends Phaser.Scene {
 			// sobrecalentado: no avanza ni muele, echa humo
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
+			if (this.blockingRock()) this.wearBit(BIT_OVERHEAT * dt);
 			this.burnFuel(dt);
 		} else if (moving) {
-			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul / band.hardness) * dt;
+			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -920,12 +952,15 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul();
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
 				}
 				this.grindRock(rock, rock.dps * dt, time);
+				// desgaste: moler roca normal casi nada; jefe en fase roja bastante más, y más aún caliente
+				// (la broca diamante del modificador protege la broca mientras dura)
+				if (!buffed) this.wearBit((rock.red && !rock.green ? BIT_GRIND_RED * (1 + 2 * this.heat) : BIT_GRIND) * this.throttle * dt);
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
 				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
@@ -945,7 +980,8 @@ export default class DigTest extends Phaser.Scene {
 					this.emitters[bandIdx].explode(Math.round(1 + this.speedFeel * 3), wx, Phaser.Math.Between(120, TIP_Y));
 				}
 			}
-			const sh = Math.round(1 + this.speedFeel * 3 + (boosting ? 1 : 0));
+			// la broca gastada hace vibrar más todo el vehículo
+			const sh = Math.round(1 + this.speedFeel * 3 + (boosting ? 1 : 0) + (1 - this.bitHp) * 4);
 			this.drill.x = W / 2 + Phaser.Math.Between(-sh, sh);
 			this.drill.y = Phaser.Math.Between(-sh, sh) + this.dropY;
 		} else {
@@ -1067,6 +1103,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!stalled && this.heat < 0.6) this.rigTint(null);
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
+		this.updateBit(time, dt, moving && !stalled);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
@@ -1590,6 +1627,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherHover(false);
 		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.x, p.y) && this.feedLaser(from, img)) return;
+		if (this.inDrill(p.x, p.y) && this.repairBit(from, img)) return;
 		const to = this.slotAt(p.x, p.y);
 		const cr = this.slotRect(CORE);
 		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
@@ -3156,6 +3194,172 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { t1.destroy(); t2.destroy(); } });
 	}
 
+	// =====================================================================
+	// Desgaste de la broca
+	// =====================================================================
+
+	/** Potencia de la broca: gastada pierde hasta BIT_WORN_LOSS; rota, se queda en BIT_BROKEN_MUL. */
+	private bitMul() {
+		if (this.bitHp <= 0) return BIT_BROKEN_MUL;
+		return 1 - BIT_WORN_LOSS * Math.pow(1 - this.bitHp, 1.5);
+	}
+
+	/** Gasta la broca (cantidad base: se multiplica por la broca equipada y el Blindaje). */
+	private wearBit(base: number) {
+		if (this.bitHp <= 0 || base <= 0 || this.exiting) return;
+		this.bitHp = Math.max(0, this.bitHp - base * upg.bitWear() * upg.armor());
+		if (this.bitHp <= 0) this.breakBit();
+	}
+
+	/** Se rompe: estallido de metal, temblor fuerte (deja grieta en pantalla) y la pista de repararla. */
+	private breakBit() {
+		sfx.play("coreShatter");
+		sfx.play("rockSmash");
+		this.chunkFx.explode(18, W / 2, TIP_Y - 30);
+		this.sparkFx.explode(40, W / 2, TIP_Y - 20);
+		this.steamFx.explode(12, W / 2, TIP_Y - 120);
+		this.recoil = -5 * DP;
+		this.kickCabin(90);
+		this.shakeCam(380, 0.011);
+		this.bitHinted = false;   // vuelve a enseñar a repararla
+	}
+
+	/** Grietas fijas sobre la broca (en píxeles del sprite); se muestran más cuanto más gastada está. */
+	private buildBitCracks() {
+		const rnd = new Phaser.Math.RandomDataGenerator(["broca"]);
+		const half = (y: number) => 26 * Phaser.Math.Clamp((199 - y) / 68, 0, 1);
+		this.bitCracks = [];
+		for (let k = 0; k < 12; k++) {
+			let y = rnd.realInRange(134, 186);
+			let x = VEH_TIP_X + rnd.realInRange(-0.85, 0.85) * half(y);
+			const pts = [{ x, y }];
+			const n = rnd.integerInRange(2, 4);
+			for (let j = 0; j < n; j++) {
+				y = Math.min(196, y + rnd.realInRange(2, 7));
+				const h = half(y);
+				x = Phaser.Math.Clamp(x + rnd.realInRange(-6, 6), VEH_TIP_X - h, VEH_TIP_X + h);
+				pts.push({ x, y });
+			}
+			this.bitCracks.push(pts);
+		}
+		this.bitCrackStage = -1;
+	}
+
+	private drawBitCracks(stage: number, broken: boolean) {
+		const g = this.bitCrackG, y0 = this.rigBase.y;
+		g.clear();
+		const P = (p: { x: number; y: number }) => ({ x: (p.x - VEH_TIP_X) * DP, y: y0 + p.y * DP });
+		for (let k = 0; k < Math.min(stage, this.bitCracks.length); k++) {
+			const pts = this.bitCracks[k].map(P);
+			if (broken) {   // rota: las grietas brillan al rojo
+				g.lineStyle(DP * 2, 0xff5a1a, 0.55);
+				for (let j = 1; j < pts.length; j++) g.lineBetween(pts[j - 1].x, pts[j - 1].y, pts[j].x, pts[j].y);
+			}
+			g.lineStyle(DP, broken ? 0xffd08a : 0x1a1410, 1);
+			for (let j = 1; j < pts.length; j++) g.lineBetween(pts[j - 1].x, pts[j - 1].y, pts[j].x, pts[j].y);
+			if (!broken) {
+				g.lineStyle(DP * 0.67, 0xffffff, 0.35);
+				for (let j = 1; j < pts.length; j++) g.lineBetween(pts[j - 1].x + DP, pts[j - 1].y, pts[j].x + DP, pts[j].y);
+			}
+		}
+	}
+
+	/** Cada frame: grietas, tinte y chispas de la broca, barra de vida y aro de "suelta una gema aquí". */
+	private updateBit(time: number, dt: number, active: boolean) {
+		const wear = 1 - this.bitHp, broken = this.bitHp <= 0;
+		this.bitShown += (this.bitHp - this.bitShown) * Math.min(1, dt * 6);
+		// grietas: aparecen desde el 8 % de desgaste, hasta 12 con la broca rota
+		const stage = broken ? 12 : wear < 0.08 ? 0 : Math.ceil(wear * 11);
+		if (stage !== this.bitCrackStage || broken) {
+			if (!broken || stage !== this.bitCrackStage || Math.floor(time / 140) % 2 === 0) this.drawBitCracks(stage, broken);
+			this.bitCrackStage = stage;
+		}
+		this.bitCrackG.y = this.rigBit.y - this.rigBase.y;
+		// la broca se oscurece al gastarse (si el calor no está tiñendo el vehículo)
+		if (this.overheatMs <= 0 && this.heat < 0.6) {
+			if (broken) this.rigBit.setTint(Math.floor(time / 160) % 2 ? 0x8a5a50 : 0x6e4a44);
+			else if (wear > 0.05) { const v = Math.round(255 - 80 * wear); this.rigBit.setTint(Phaser.Display.Color.GetColor(v, v - 8 * wear, v - 14 * wear)); }
+		}
+		// chispas (y humo si está rota) al taladrar con la broca gastada
+		if (active && wear > 0.3) {
+			this.bitSparkT -= dt;
+			if (this.bitSparkT <= 0) {
+				this.bitSparkT = broken ? 0.06 : 0.32 - 0.25 * wear;
+				this.sparkFx.explode(broken ? 3 : 1 + Math.round(wear * 2), W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - Phaser.Math.Between(10, 170));
+				if (broken && Math.random() < 0.3) this.steamFx.explode(1, W / 2 + Phaser.Math.Between(-50, 50), TIP_Y - 60);
+			}
+		}
+
+		const g = this.bitG;
+		g.clear();
+		// arrastrando una gema con la broca dañada: aro que late sobre la broca
+		if (this.drag && this.bitHp < 0.98) {
+			const over = this.inDrill(this.drag.img.x, this.drag.img.y);
+			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
+			g.strokeCircle(W / 2, TIP_Y - 110, over ? 104 : 96);
+		}
+		// pista (una vez por mundo, y otra al romperse): manito que lleva una gema a la broca
+		if (this.bitHp < 0.35 && !this.bitHinted && !this.drag && !this.tutObjs.length && !this.exiting) {
+			const i = this.tokens.slice(0, SLOTS).findIndex((t, k) => t && this.canDrag(k));
+			if (i >= 0) {
+				this.bitHinted = true;
+				const r = this.slotRect(i);
+				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110, this.tokens[i]!.color);
+			}
+		}
+		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
+		// barra vertical a la izquierda del taladro con una broquita encima
+		const { x, y: y0, w, h } = BIT_BAR;
+		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		const f = Phaser.Math.Clamp(this.bitShown, 0, 1);
+		const col = f > 0.5 ? 0x9fd8ff : f > 0.25 ? 0xffb347 : 0xff3b30;
+		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
+		if (broken || f < 0.25) {
+			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
+			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		}
+		const ix = x + w / 2, iy = y0 - 30;
+		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
+		g.fillStyle(broken ? 0xff5a3a : 0xc9ced6, 1); g.fillTriangle(ix - 11, iy - 9, ix + 11, iy - 9, ix, iy + 13);
+		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 8, iy - 5, 16, 2); g.fillRect(ix - 5, iy + 1, 10, 2);
+	}
+
+	private inDrill(x: number, y: number) {
+		const r = DRILL_DROP;
+		return !this.exiting && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+	}
+
+	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema). */
+	private repairBit(from: number, img: Phaser.GameObjects.Image): boolean {
+		const tok = this.tokens[from];
+		if (!tok) return false;
+		if (this.bitHp >= 0.98) {
+			this.iconPop(W / 2, TIP_Y - 200, "✕", "#c9ced6", 30);
+			sfx.play("nope");
+			return false;
+		}
+		this.tokens[from] = null;
+		this.updateSlots();
+		const color = GEM_TYPES[tok.color].color;
+		const was = this.bitHp;
+		this.bitHp = Math.min(1, this.bitHp + bitRepair(tok.color));
+		if (was <= 0) this.bitHinted = false;
+		sfx.play("merge", tierOf(tok.color));
+		this.tweens.add({
+			targets: img, x: W / 2, y: TIP_Y - 90, scale: 0.5, alpha: 0.2, duration: 220, ease: "Cubic.easeIn",
+			onComplete: () => {
+				img.destroy();
+				const ring = this.add.circle(W / 2, TIP_Y - 90, 40).setStrokeStyle(6, color, 1).setDepth(12);
+				this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
+				this.starFx.setParticleTint(color);
+				this.starFx.explode(16, W / 2, TIP_Y - 90);
+				this.iconPop(BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 70, "▲", "#9dff6b", 34);
+				this.kickCabin(30);
+			}
+		});
+		return true;
+	}
+
 	private overheat() {
 		this.heat = 1;
 		this.overheatMs = OVERHEAT_MS;
@@ -3194,7 +3398,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower();
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul();
 		if (r.red) dmg = Math.min(dmg, r.maxHp * BOSS_IMPACT_CAP, r.hp * 0.95);   // al jefe nunca de un golpe
 		const oneShot = !r.red && dmg >= r.hp;
 		if (oneShot) {
@@ -3202,11 +3406,14 @@ export default class DigTest extends Phaser.Scene {
 			this.recoil = -1 * DP;
 			this.kickCabin(30);
 			r.hp = 0;
+			this.wearBit(BIT_ONESHOT);
 			this.oneShotFx(r, speed);
 			this.afterRockDamage(r);
 			return;
 		}
 		this.recoil = -Math.min(5, 1.5 + speed) * DP;   // la broca rebota hacia arriba
+		// choque contra roca dura: la broca se gasta según la velocidad (más contra jefes)
+		if (this.drillBuffMs <= 0) this.wearBit(BIT_IMPACT * Math.pow(Math.max(0, speed), BIT_IMPACT_EXP) * (r.red ? BIT_RED_MUL : 1));
 		this.kickCabin(40 + Math.min(speed, 5) * 14);
 		sfx.play("rockHit", speed);
 		if (dmg < 0.05) return;
