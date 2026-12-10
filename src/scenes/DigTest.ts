@@ -339,6 +339,22 @@ const MINI = { x: LEVER_X, y: 384, w: LEVER_W, h: SPEEDO.y - 384 - 16, behind: 1
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
 const fmtCoins = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+/**
+ * Monedas en montones: hasta COIN_FLY_MAX salen de una en una; si son más (niveles avanzados)
+ * se agrupan en montones de 5, 10, 25, 50, 100… para que nunca vuelen más de COIN_FLY_MAX piezas.
+ * Devuelve el valor de cada pieza (suman n).
+ */
+const COIN_FLY_MAX = 12;
+const PILE_STEPS = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000];
+const coinPieces = (n: number): number[] => {
+	n = Math.max(0, Math.round(n));
+	const unit = PILE_STEPS.find(s => n / s <= COIN_FLY_MAX) ?? Math.ceil(n / COIN_FLY_MAX);
+	const out: number[] = [];
+	for (let left = n; left > 0; left -= unit) out.push(Math.min(unit, left));
+	return out;
+};
+/** Textura según el valor de la pieza: moneda suelta, pila chica, doble pila o montón. */
+const pileKey = (v: number) => v <= 1 ? "coin" : v < 10 ? "coinPile1" : v < 100 ? "coinPile2" : "coinPile3";
 const SPEED_BARS = [
 	{ color: 0x8bd35f, h: 54 }, { color: 0xe6bb35, h: 76 }, { color: 0xd23b22, h: 100 },
 ];
@@ -2047,10 +2063,10 @@ export default class DigTest extends Phaser.Scene {
 					const flies = Math.min(n, 8);
 					for (let k = 0; k < flies; k++) {
 						const amount = k === flies - 1 ? n - (flies - 1) : 1;
-						const coin = this.add.image(r.cx, r.cy, "coin").setDepth(46);
+						const coin = this.add.image(r.cx, r.cy, pileKey(amount)).setDepth(46);
 						this.tweens.add({
 							targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 80 + k * 70, ease: "Cubic.easeIn",
-							onComplete: () => { coin.destroy(); this.coins += amount; this.bumpCoins(); }
+							onComplete: () => { coin.destroy(); this.coins += amount; this.bumpCoins(amount); }
 						});
 					}
 				});
@@ -2854,18 +2870,20 @@ export default class DigTest extends Phaser.Scene {
 		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.cameras.main.shake(600, 0.014); }
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
-		for (let k = 0; k < n; k++) {
-			const coin = this.add.image(cx, cy, "coin").setDepth(46).setScale(1.2);
+		const pieces = coinPieces(n);     // en niveles avanzados llegan por montones, no de una en una
+		pieces.forEach((v, k) => {
+			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2);
 			const ang = Phaser.Math.FloatBetween(-Math.PI, 0), dist = Phaser.Math.Between(50, 130);
 			this.tweens.add({
 				targets: coin, x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist, duration: 260, ease: "Cubic.easeOut",
 				onComplete: () => this.tweens.add({
 					targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 420, delay: k * 45, ease: "Cubic.easeIn",
-					onComplete: () => { coin.destroy(); if (!r.final) this.coins++; this.bumpCoins(); }
+					onComplete: () => { coin.destroy(); if (!r.final) this.coins += v; this.bumpCoins(v); }
 				})
 			});
-			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
-		}
+			if (v === 1) this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
+			else this.tweens.add({ targets: coin, angle: { from: -12, to: 12 }, duration: 160, yoyo: true, repeat: 2 });
+		});
 		const label = this.add.text(cx, cy - 20, `+${n}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47);
@@ -3423,11 +3441,11 @@ export default class DigTest extends Phaser.Scene {
 		this.layoutCoinHud();
 	}
 
-	private bumpCoins() {
+	private bumpCoins(v = 1) {
 		sfx.play("coin");
 		this.tweens.killTweensOf(this.coinIcon);
 		this.coinIcon.setScale(1);
-		this.tweens.add({ targets: this.coinIcon, scale: 1.18, duration: 70, yoyo: true });
+		this.tweens.add({ targets: this.coinIcon, scale: v >= 10 ? 1.32 : v > 1 ? 1.24 : 1.18, duration: v > 1 ? 90 : 70, yoyo: true });
 	}
 
 	private buildMinimap() {
@@ -4019,6 +4037,28 @@ export default class DigTest extends Phaser.Scene {
 			const col: Record<string, string> = { o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" };
 			rows.forEach((r, y) => [...r].forEach((ch, x) => { if (col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * P, y * P, P, P); } }));
 		});
+		// montones de monedas (niveles avanzados): pilas vistas de lado, mismo pixel art que "coin"
+		const pile = (key: string, stacks: [number, number, number][]) => {
+			const P = 2, CW = 10, w = 22, h = 22;
+			this.canvasTex(key, w * P, h * P, ctx => {
+				const px = (x: number, y: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(x * P, y * P, P, P); };
+				const row = (x: number, y: number, pat: string) => [...pat].forEach((ch, i) => {
+					const c = ({ o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" } as Record<string, string>)[ch];
+					if (c) px(x + i, y, c);
+				});
+				for (const [x0, base, n] of stacks) {      // [x, fila del suelo, monedas]
+					for (let i = 0; i < n; i++) {
+						const y = base - 2 * i;
+						row(x0, y - 1, "oyyyyyyyyo".slice(0, CW)); row(x0, y, "oddddddddo");
+					}
+					const top = base - 2 * n;
+					row(x0, top - 1, ".oooooooo."); row(x0, top, "oyhhyyyyyo"); row(x0, top + 1, "oyyyyyyyyo");
+				}
+			});
+		};
+		pile("coinPile1", [[6, 20, 4]]);
+		pile("coinPile2", [[1, 20, 4], [11, 20, 6]]);
+		pile("coinPile3", [[0, 20, 3], [12, 20, 4], [6, 21, 7]]);
 		this.canvasTex("powerIcon", 44, 44, ctx => {
 			ctx.lineCap = "round";
 			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
