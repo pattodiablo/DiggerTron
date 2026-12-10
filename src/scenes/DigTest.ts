@@ -1971,10 +1971,12 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- trituradora (destruir gemas) ----------
 
 	private crusherGlow!: Phaser.GameObjects.Arc;
-	private crusherGears: Phaser.GameObjects.Image[] = [];
+	private crusherBin!: Phaser.GameObjects.Image;
+	private crusherLid!: Phaser.GameObjects.Image;
+	private crusherLidY = 0;          // posición del lid cerrado
 	private crusherCoin!: Phaser.GameObjects.Image;
 	private crusherText!: Phaser.GameObjects.Text;
-	private crusherSpin = 0;          // giro extra de los engranajes tras moler (se apaga solo)
+	private crusherSpin = 0;          // traqueteo del basurero tras tragarse una gema (se apaga solo)
 	private crusherHot = false;       // hay una gema arrastrada encima
 	private crushTaught = false;      // ya destruyó una gema: deja de enseñar el gesto
 	private stuckMs = 0;              // tiempo con el tablero lleno y sin parejas
@@ -1989,20 +1991,50 @@ export default class DigTest extends Phaser.Scene {
 		return x >= r.x - 10 && x <= r.x + r.w + 10 && y >= r.y - 10 && y <= r.y + r.h + 10;
 	}
 
-	/** Engranaje de la trituradora (pixel art). */
+	/**
+	 * Basurero de gemas (pixel art, se escala ×2 con NEAREST): cuerpo con nervaduras y una gema
+	 * en el frente, y la tapa aparte para que se abra al arrastrarle una gema.
+	 */
 	private buildCrusherTextures() {
-		this.canvasTex("crushGear", 32, 32, ctx => {
-			const c = 16;
-			const teeth = (r: number, w: number, color: string) => {
-				ctx.fillStyle = color;
-				for (let k = 0; k < 6; k++) { ctx.save(); ctx.translate(c, c); ctx.rotate(k * Math.PI / 3); ctx.fillRect(-w / 2, -r, w, r); ctx.restore(); }
-			};
-			const disc = (r: number, color: string) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(c, c, r, 0, Math.PI * 2); ctx.fill(); };
-			teeth(16, 10, "#0a0e14"); disc(12.5, "#0a0e14");      // contorno
-			teeth(14, 6, "#9aa6ba"); disc(10.5, "#9aa6ba");       // metal
-			ctx.fillStyle = "#dfe7f2"; ctx.beginPath(); ctx.arc(c, c, 10.5, Math.PI * 1.0, Math.PI * 1.5); ctx.lineTo(c, c); ctx.fill();   // brillo arriba-izq.
-			disc(5.5, "#0a0e14"); disc(4, "#5c6678"); disc(1.8, "#0a0e14");   // eje
-		}, false);
+		const PAL: Record<string, string> = {
+			K: "#0a0e14", L: "#dfe7f2", M: "#9aa6ba", D: "#5c6678", d: "#454e5e",
+			w: "#ffffff", C: "#5ee0f0", c: "#2a9fc0", b: "#1c5f86"
+		};
+		const paint = (key: string, rows: string[]) => {
+			const w = rows[0].length, h = rows.length;
+			this.canvasTex(key, w, h, ctx => {
+				rows.forEach((row, y) => [...row].forEach((ch, x) => {
+					if (!PAL[ch]) return;
+					ctx.fillStyle = PAL[ch]; ctx.fillRect(x, y, 1, 1);
+				}));
+			});
+		};
+		paint("crushLid", [
+			"......KKKKKKKK......",
+			"......KMMMMMMK......",
+			"......KMKKKKMK......",
+			"KKKKKKKKKKKKKKKKKKKK",
+			"KLLLLLLLLLLLLLLLLLMK",
+			"KMMMMMMMMMMMMMMMMMDK",
+			"KKKKKKKKKKKKKKKKKKKK",
+		]);
+		paint("crushBin", [
+			".KKKKKKKKKKKKKKKKKK.",
+			".KDDDDDDDDDDDDDDDDK.",
+			".KLMMDMMMMMMMMDMMDK.",
+			".KLMLDMKKKKKKMDLMDK.",
+			".KLMLDKwCCCCcKDLMDK.",
+			"..KMLDKCCCCccKDLDK..",
+			"..KMLDKCCCcccKDLDK..",
+			"..KMLDMKCccbKMDLDK..",
+			"..KMLDMMKcbKMMDLDK..",
+			"..KMLDMMMKKMMMDLDK..",
+			"..KMLDMMMMMMMMDLDK..",
+			"..KMLDMMMMMMMMDLDK..",
+			"...KLDMMMMMMMMDLK...",
+			"...KdDDDDDDDDDDdK...",
+			"...KKKKKKKKKKKKKK...",
+		]);
 	}
 
 	/** Casillero de la trituradora, a la derecha de los modificadores: dos engranajes que muelen la gema que le sueltes. */
@@ -2023,7 +2055,11 @@ export default class DigTest extends Phaser.Scene {
 			g.fillTriangle(cl(x), sy + sh, cl(x + 10), sy, cl(x + 5), sy + sh);
 		}
 		this.crusherGlow = this.add.circle(r.cx, r.cy, 38, 0xff5a3c, 0).setDepth(30.5).setBlendMode(Phaser.BlendModes.ADD);
-		this.crusherGears = [-1, 1].map(s => this.add.image(r.cx + s * 13, r.cy - 5, "crushGear").setDepth(34.1).setScale(0.85).setAngle(s > 0 ? 30 : 0));
+		// basurero de gemas: el cuerpo se apoya sobre la franja y la tapa bisagra a la izquierda
+		const binBottom = sy - 1;
+		this.crusherBin = this.add.image(r.cx, binBottom, "crushBin").setOrigin(0.5, 1).setScale(2).setDepth(34.1);
+		this.crusherLidY = binBottom - 30 + 2;
+		this.crusherLid = this.add.image(r.cx - 16, this.crusherLidY, "crushLid").setOrigin(0.1, 1).setScale(2).setDepth(34.2);
 		this.crusherCoin = this.add.image(r.cx - 14, r.y - 20, "coin").setScale(0.75).setDepth(81).setVisible(false);
 		this.crusherText = this.add.text(r.cx - 2, r.y - 20, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(20), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 5
@@ -2037,11 +2073,11 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private updateCrusher(delta: number) {
-		if (this.crusherGears.length < 2) return;
+		if (!this.crusherBin) return;
 		this.crusherSpin = Math.max(0, this.crusherSpin - delta * 0.0015);
-		const speed = 0.03 + (this.crusherHot ? 0.3 : 0) + this.crusherSpin;   // grados por ms
-		this.crusherGears[0].angle += speed * delta;
-		this.crusherGears[1].angle -= speed * delta;
+		// traqueteo tras tragarse una gema (o mientras enseña la pista)
+		const shake = this.crusherSpin > 0 ? Math.sin(this.time.now * 0.06) * this.crusherSpin * 4 : 0;
+		this.crusherBin.setAngle(shake);
 		// tablero atascado (lleno y sin parejas): la trituradora late y enseña a arrastrarle una gema
 		const stuck = !this.drag && !this.exiting && this.boardFull() && !this.hasPair();
 		this.stuckMs = stuck ? this.stuckMs + delta : 0;
@@ -2056,7 +2092,8 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.crushRect();
 		this.crusherSpin = Math.max(this.crusherSpin, 0.5);
 		this.tweens.add({ targets: this.crusherGlow, fillAlpha: { from: 0, to: 0.55 }, duration: 260, yoyo: true, repeat: 2 });
-		this.tweens.add({ targets: this.crusherGears, scale: 1.05, duration: 160, yoyo: true, repeat: 2 });
+		this.tweens.add({ targets: this.crusherBin, scale: 2.15, duration: 160, yoyo: true, repeat: 2 });
+		if (!this.crusherHot) this.lidOpen(true, 160, () => this.time.delayedCall(500, () => { if (!this.crusherHot) this.lidOpen(false); }));
 		if (this.crushTaught) return;
 		// la gema más pobre del tablero es la candidata
 		let best = -1;
@@ -2086,7 +2123,17 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherGlow.setFillStyle(0xff5a3c, tok ? 0.5 : 0);
 		this.crusherCoin.setVisible(!!tok);
 		this.crusherText.setVisible(!!tok).setText(tok ? `+${crushCoins(tok)}` : "");
-		if (this.drag) this.tweens.add({ targets: this.drag.img, scale: tok ? 1.2 : 1.5, duration: 100 });
+		if (this.drag) this.tweens.add({ targets: this.drag.img, scale: tok ? 0.85 : 1.5, duration: 100 });
+		this.lidOpen(!!tok);
+	}
+
+	/** Abre o cierra la tapa del basurero (gira sobre la bisagra izquierda y se levanta un poco). */
+	private lidOpen(open: boolean, duration = 120, onComplete?: () => void) {
+		this.tweens.killTweensOf(this.crusherLid);
+		this.tweens.add({
+			targets: this.crusherLid, angle: open ? -38 : 0, y: this.crusherLidY - (open ? 4 : 0),
+			duration, ease: open ? "Back.easeOut" : "Cubic.easeIn", onComplete
+		});
 	}
 
 	/** Suelta una gema en la trituradora: se hunde entre los engranajes, se hace polvo y devuelve monedas. */
@@ -2100,13 +2147,18 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.crushRect();
 		const color = GEM_TYPES[tok.color].color;
 		const n = crushCoins(tok);
+		this.lidOpen(true, 80);
 		this.tweens.add({
-			targets: img, x: r.cx, y: r.cy - 4, scale: 1, duration: 110, ease: "Cubic.easeOut",
+			targets: img, x: r.cx, y: this.crusherLidY - 14, scale: 0.9, duration: 110, ease: "Cubic.easeOut",
 			onComplete: () => {
-				this.crusherSpin = 1.4;
-				sfx.play("rockSmash");
-				this.tweens.add({ targets: img, x: { from: r.cx - 3, to: r.cx + 3 }, duration: 40, yoyo: true, repeat: 3 });
-				this.tweens.add({ targets: img, scaleX: 0.25, scaleY: 0.1, y: r.cy + 6, angle: 30, duration: 280, ease: "Cubic.easeIn", onComplete: () => img.destroy() });
+				// la gema cae dentro del basurero, la tapa se cierra de golpe y el basurero la muele
+				this.tweens.add({ targets: img, y: this.crusherLidY + 8, scale: 0.35, alpha: 0, angle: 30, duration: 180, ease: "Cubic.easeIn", onComplete: () => img.destroy() });
+				this.time.delayedCall(150, () => {
+					this.lidOpen(false, 90);
+					this.crusherSpin = 1.4;
+					sfx.play("rockSmash");
+					this.tweens.add({ targets: this.crusherBin, scaleX: 2.25, scaleY: 1.8, duration: 70, yoyo: true, ease: "Quad.easeOut" });
+				});
 				this.time.delayedCall(240, () => {
 					this.burstFx.setParticleTint(color);
 					this.burstFx.explode(16, r.cx, r.cy);
