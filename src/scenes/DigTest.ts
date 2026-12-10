@@ -12,7 +12,7 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 //   Cada gema recolectada suma +10 % al casillero de su mismo tipo (o abre uno nuevo).
 //   Las gemas se ARRASTRAN con cualquier carga: sobre una igual → se fusionan en la siguiente
 //   de su línea (t → t+3) con la carga promedio; sobre una distinta → cambian de lugar.
-//   Tiempo de combustible = carga × 20 s × multiplicador del tipo (x1, x2.5, x5 ... x80).
+//   Tiempo de combustible = carga × 20 s × multiplicador del tipo (x1 ... x7.5), tope suave de 3 min.
 //   NÚCLEO (casillero de arriba): la gema equipada se gasta mientras perforas (más rápido
 //   con la palanca alta). Las gemas recolectadas solo cargan el tablero, nunca el núcleo.
 //   Sin gema en el núcleo la máquina no avanza.
@@ -66,6 +66,7 @@ import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
+import { HullSkin } from "./HullDamage";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -149,12 +150,18 @@ const LOCK_PRICE = [
 	0, 0, 15, 25, 35,
 	0, 0, 50, 70, 100,
 ];
-// combustible: una gema al 100 % de carga dura FUEL_BASE × multiplicador de su nivel (palanca al 100 %)
+// combustible: una gema al 100 % de carga dura FUEL_BASE × multiplicador de su nivel (palanca al 100 %),
+// con tope suave: hasta FUEL_KNEE s crece tal cual; por encima se acerca de a poco a FUEL_CAP (3 min, pedido de Pat)
 const FUEL_BASE = 20;
-// multiplicador por tipo: sube parejo de x1 (Cuarzo) a x80 (Diamante), ~x1.26 por escalón
-const fuelMult = (t: number) => Math.pow(80, t / 19);
-const fmtMult = (t: number) => { const m = fuelMult(t); return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
-const fuelSeconds = (t: number) => FUEL_BASE * fuelMult(t) * eraFuel();
+const FUEL_TOP = 7.5;                // multiplicador del Diamante en la 1.ª era (~150 s crudo)
+const FUEL_KNEE = 120;               // s: desde aquí empieza a frenarse
+const FUEL_CAP = 180;                // s: duración máxima de una gema llena (nunca se alcanza del todo)
+// multiplicador por tipo: sube parejo de x1 (Cuarzo) a x7.5 (Diamante), ~x1.11 por escalón
+const fuelMult = (t: number) => Math.pow(FUEL_TOP, t / 19);
+const softCap = (s: number) => s <= FUEL_KNEE ? s : FUEL_KNEE + (FUEL_CAP - FUEL_KNEE) * (1 - Math.exp(-(s - FUEL_KNEE) / (FUEL_CAP - FUEL_KNEE)));
+const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
+// multiplicador que se muestra: duración real respecto al Cuarzo de la 1.ª era
+const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
 const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
 const CORE_BOX = { x: 77, y: 735, w: 115, h: 160 };
@@ -181,9 +188,14 @@ const ROCK_BOOST_MS = 2500;
 // lento: rasguña; rápido y con buena gema: las rocas normales revientan de un golpe
 const ROCK_IMPACT = 0.3, ROCK_IMPACT_EXP = 1.3;
 const BOSS_IMPACT_CAP = 0.5;        // un jefe pierde como mucho la mitad de su vida en el choque
-const ROCK_BAR_SHOW = 2200;         // ms que la barrita de vida sigue visible tras un golpe
-const ROCK_BAR_FADE = 450;          // ms del desvanecido al final
-const ROCK_BAR_HOLD = 280;          // ms que el tramo blanco (daño recién hecho) espera antes de vaciarse
+const ROCK_BAR_DEPTH = 25;         // avisos sobre la roca: sobre el taladro y la decoración, bajo el HUD (30+)
+const ROCK_BAR_MAX_Y = 716;        // más abajo los tapan el núcleo y el tablero
+// golpe crítico al primer impacto: la probabilidad sube con velocidad, potencia, broca y mejora "Potencia"
+const CRIT_BASE = 0.04, CRIT_PER_SPEED = 0.015, CRIT_SPEED_CAP = 20, CRIT_THROTTLE = 0.08, CRIT_BIT = 0.15, CRIT_POWER_UPG = 0.1;
+const CRIT_MAX = 0.5;               // tope de probabilidad
+const CRIT_MUL = 2.5;               // daño ×2,5
+const CRIT_NUM_SCALE = 100;         // el número del crítico: vida interna ×100 ("2,48" → 248)
+const CRIT_BOSS_CAP = 0.75;         // con crítico, un jefe puede perder hasta 3/4 de su vida en el choque
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
 const TAP_DMG_BOSS = 0.025;         // toque a un jefe rojo…
 const TAP_DMG_FINAL = 0.005;        // …y al guardián final (blindado: casi no le hace nada)
@@ -222,6 +234,18 @@ const BIT_RED_MUL = 1.5;            // los choques contra jefes gastan más
 const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
 const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
 const BIT_BAR = { x: W / 2 - 150 - 18, y: TIP_Y - 170, w: 18, h: 160 };   // barra a la izquierda del taladro (el calor va a la derecha)
+// Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
+// Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
+const HULL_IMPACT_MIN = 3;          // m/s: los choques más lentos no dañan el casco
+const HULL_IMPACT = 0.0035;         // choque: HULL_IMPACT × (m/s − MIN)^EXP (a 15 m/s ≈ 9 %, contra jefes ×1,5)
+const HULL_IMPACT_EXP = 1.25;
+const HULL_RED_MUL = 1.5;
+const HULL_OVERHEAT_HIT = 0.08;     // al sobrecalentarse (estallido)
+const HULL_OVERHEAT = 0.025;        // /s sobrecalentado contra la roca
+const HULL_GRIND_HOT = 0.012;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor)
+const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
+const HULL_WEAK_LOSS = 0.3;
+const HULL_BAR = { x: BIT_BAR.x - 34, y: BIT_BAR.y, w: 14, h: BIT_BAR.h };   // a la izquierda de la de la broca
 const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
 /** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
 const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
@@ -230,7 +254,7 @@ const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
-const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * eraPower();   // tienda: "Potencia"   // moler: según la gema
+const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * upg.bitPower() * eraPower();   // tienda: "Potencia" y broca   // moler: según la gema
 const ROCK_ROWS = 4;                // filas que ocupa (no salen gemas ahí)
 
 // ---------- Jefe final y mundos ----------
@@ -314,7 +338,7 @@ const SETTINGS: GemSetting[] = [
 const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Cake se queda en Cake, pero la fuerza sigue subiendo
 let gemEra = 0;                     // era del mundo actual (la fija create)
 const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_WORLDS);   // × daño a rocas por era (≈ ×6,6: el mundo 5 se siente como el 1)
-const ERA_FUEL = 1.5;               // × duración de cada gema por era
+const ERA_FUEL = 1.15;              // × duración de cada gema por era (antes del tope de FUEL_CAP)
 const ERA_HEAT_GUARD = 0.5;         // × gasto extra por calor por era (el engarce protege la piedra)
 const eraPower = () => Math.pow(ERA_POWER, gemEra);
 const eraFuel = () => Math.pow(ERA_FUEL, gemEra);
@@ -445,7 +469,6 @@ interface Rock {
 	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Text;
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
-	hitAt?: number; ghost?: number;          // barra de vida: último golpe y tramo blanco que se vacía tras él
 }
 interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; }
 interface Decor { img: Phaser.GameObjects.Image; row: number; }
@@ -579,12 +602,20 @@ export default class DigTest extends Phaser.Scene {
 	private bitSmokeT = 0;
 	private bitHinted = false;
 	private bitSparkT = 0;
+	private hullHp = 1;                 // 0..1, igual a save.hull() (0 = averiado: se lo lleva la grúa al taller)
+	private hullShown = 1;
+	private hullSkin: HullSkin | null = null;
+	private hullSmokeT = 0;
+	private hullSparkT = 0;
+	private hullWarned = false;
+	private towing = false;
 	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
 	private alertLevel = 0;            // 0..1 suavizado
 	private leverZoneG!: Phaser.GameObjects.Graphics;
 	private steamFx!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private hullSmokeFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // humo negro del casco dañado
 	private chunkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private sparkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 
@@ -679,6 +710,7 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
+		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -766,6 +798,11 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
 		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
+		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
+		this.hullSkin.set(this.hullHp);
+		// se cerró con el taladro averiado: la grúa se lo lleva apenas empieza
+		if (this.hullHp <= 0) { this.towing = true; this.time.delayedCall(900, () => this.towAway()); }
 		// iluminación: oscuridad que aumenta con la profundidad + faros del vehículo
 		this.darkness = this.add.image(0, 0, "darkness").setOrigin(0, 0).setDepth(5.5).setAlpha(0);
 		this.beams = [-1, 1].map(side => this.add.image(W / 2 + side * VEH_LAMP.x * DP, this.rigBase.vents, "beam")
@@ -815,6 +852,10 @@ export default class DigTest extends Phaser.Scene {
 			});
 			// atajo de prueba: K gasta la broca un 30 %
 			this.input.keyboard!.on("keydown-K", () => this.wearBit(0.3 / (upg.bitWear() * upg.armor())));
+			// dev: H daña el casco un 20 % (Mayús+H lo repara entero)
+			this.input.keyboard!.on("keydown-H", (e: KeyboardEvent) => {
+				if (e.shiftKey) { this.hullHp = 1; save.setHull(1); } else this.damageHull(0.2 / upg.armor());
+			});
 			// atajo de prueba: U desbloquea todas las gemas
 			this.input.keyboard!.on("keydown-U", () => { this.unlocked = this.unlocked.map(() => true); this.flash("Todas desbloqueadas (dev)", "#ffffff"); });
 			// atajo de prueba: J abre todos los candados (para probar el jefe final)
@@ -922,7 +963,7 @@ export default class DigTest extends Phaser.Scene {
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
-		const moving = this.drilling && core !== null && !this.exiting;      // sin combustible no avanza
+		const moving = this.drilling && core !== null && !this.exiting && !this.towing;      // sin combustible no avanza
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
@@ -949,10 +990,10 @@ export default class DigTest extends Phaser.Scene {
 			// sobrecalentado: no avanza ni muele, echa humo
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
-			if (this.blockingRock()) this.wearBit(BIT_OVERHEAT * dt);
+			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
 			this.burnFuel(dt);
 		} else if (moving) {
-			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() / band.hardness) * dt;
+			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -962,7 +1003,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * (rock.final ? FINAL_ARMOR : 1);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? FINAL_ARMOR : 1);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -974,6 +1015,7 @@ export default class DigTest extends Phaser.Scene {
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
 				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
+					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
 				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
@@ -1114,6 +1156,7 @@ export default class DigTest extends Phaser.Scene {
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
+		this.updateHull(time, dt, moving);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
@@ -1524,7 +1567,7 @@ export default class DigTest extends Phaser.Scene {
 			// la gema siempre se ve completa (para reconocer el tipo); la carga la marca el casillero
 			dim.setVisible(false);
 			fill.setTexture(gemKey(t.color)).setCrop().setVisible(!dragging).setAlpha(shown > 0.001 ? 1 : 0.55);
-			txt.setText(i === CORE ? "" : `${Math.round(shown * 100)}%`).setColor(shown >= 0.999 ? "#9dff6b" : "#ffffff");
+			txt.setText("");   // sin % chiquito: la carga ya la marca el color del casillero
 		}
 		// nivel de energía: el casillero se llena de color desde abajo
 		const cg = this.slotChargeG;
@@ -1554,10 +1597,9 @@ export default class DigTest extends Phaser.Scene {
 			this.slotFrameG.strokeRoundedRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 13);
 		}
 		const core = this.tokens[CORE];
+		// sin %, multiplicador ni segundos (Pat: no se entendían; la gema del núcleo ya se apaga al gastarse)
 		if (core) {
-			const secs = Math.ceil(core.charge * fuelSeconds(core.color) / (this.throttle > 0 ? this.throttle : 1));   // en OFF: tiempo al 100 %
-			this.coreLabel.setText(`${Math.ceil(core.charge * 100)}%  x${fmtMult(core.color)}\n~${secs}s`)
-				.setColor(core.charge < 0.2 ? "#ff9f43" : "#ffffff");
+			this.coreLabel.setText("");
 		} else {
 			this.coreLabel.setText("NÚCLEO\nvacío").setColor("#ffffff");
 		}
@@ -1717,6 +1759,10 @@ export default class DigTest extends Phaser.Scene {
 		this.steamFx = this.add.particles(0, 0, "px", {
 			speed: { min: 30, max: 90 }, angle: { min: 250, max: 290 }, lifespan: { min: 700, max: 1200 },
 			scale: { start: 2.5, end: 6 }, alpha: { start: 0.5, end: 0 }, tint: [0xffffff, 0xdddddd], emitting: false
+		}).setDepth(11);
+		this.hullSmokeFx = this.add.particles(0, 0, "px", {
+			speed: { min: 25, max: 80 }, angle: { min: 245, max: 295 }, lifespan: { min: 900, max: 1600 },
+			scale: { start: 3, end: 8 }, alpha: { start: 0.55, end: 0 }, tint: [0x2a2622, 0x3a3430, 0x1c1a18], emitting: false
 		}).setDepth(11);
 		this.confettiFx = this.add.particles(0, 0, "px", {
 			speed: { min: 200, max: 520 }, angle: { min: 225, max: 315 }, gravityY: 900,
@@ -2926,11 +2972,11 @@ export default class DigTest extends Phaser.Scene {
 		if (boss) { const n = this.bossFx.dress(img, T); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
-		const bar = this.add.graphics().setDepth(6);
+		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
 		const dpsText = this.add.text(x, -300, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#000000", strokeThickness: 4
-		}).setOrigin(0.5, 0).setDepth(6);
+		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
 		this.rocks.push(rock);
@@ -2967,7 +3013,7 @@ export default class DigTest extends Phaser.Scene {
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
 		const dpsText = this.add.text(x, -900, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#000000", strokeThickness: 5
-		}).setOrigin(0.5, 0).setDepth(6);
+		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
@@ -3000,7 +3046,6 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private afterRockDamage(r: Rock) {
-		r.hitAt = this.time.now;   // muestra la barrita de vida un rato
 		const f = r.hp / r.maxHp;
 		// el jefe va soltando gemas a medida que pierde vida
 		while (r.red && r.hp > 0 && f <= r.dropAt) {
@@ -3371,6 +3416,129 @@ export default class DigTest extends Phaser.Scene {
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 8, iy - 5, 16, 2); g.fillRect(ix - 5, iy + 1, 10, 2);
 	}
 
+	// =====================================================================
+	// Casco (hull): daño general del vehículo, aparte de la broca
+	// =====================================================================
+
+	/** Potencia según el casco: sano no afecta; por debajo de HULL_WEAK_AT pierde hasta HULL_WEAK_LOSS. */
+	private hullMul() {
+		if (this.hullHp >= HULL_WEAK_AT) return 1;
+		return 1 - HULL_WEAK_LOSS * (1 - this.hullHp / HULL_WEAK_AT);
+	}
+
+	/** Daña el casco (cantidad base × Blindaje). En 0 el taladro se avería y la grúa lo lleva al taller. */
+	private damageHull(base: number, hit = false) {
+		if (this.hullHp <= 0 || !(base > 0) || this.exiting || this.towing) return;
+		const was = this.hullHp;
+		this.hullHp = Math.max(0, this.hullHp - base * upg.armor());
+		save.setHull(this.hullHp);
+		// golpe que se nota: esquirlas de chapa del casco
+		if (hit && was - this.hullHp > 0.02) this.chunkFx.explode(3 + Math.round((was - this.hullHp) * 60), W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - Phaser.Math.Between(120, 260));
+		if (this.hullHp <= 0) this.breakdown();
+	}
+
+	/**
+	 * Cada frame: capa de daño sobre la pintura (por etapas), humo negro desde 50 %, chispas y
+	 * chisporroteo desde 25 %, y la barra del casco (solo si está dañado) a la izquierda de la de la broca.
+	 */
+	private updateHull(time: number, dt: number, active: boolean) {
+		const hp = this.hullHp;
+		this.hullShown += (hp - this.hullShown) * Math.min(1, dt * 6);
+		this.hullSkin?.set(this.hullShown);
+		this.hullSkin?.sync();
+		const top = this.drill.y + this.rigBase.y;   // borde de arriba del vehículo en pantalla
+		if (hp < 0.5 || this.towing) {
+			this.hullSmokeT -= dt;
+			if (this.hullSmokeT <= 0) {
+				const k = 1 - hp / 0.5;   // 0 a 50 % … 1 a 0 %
+				this.hullSmokeT = (active ? 0.45 : 0.8) - 0.33 * k;
+				this.hullSmokeFx.explode(1 + Math.round(k * 2), this.drill.x + Phaser.Math.Between(-90, 90), top + Phaser.Math.Between(80, 330));
+			}
+		}
+		if (hp < 0.25 && !this.towing) {
+			this.hullSparkT -= dt;
+			if (this.hullSparkT <= 0) {
+				this.hullSparkT = 0.25 + Math.random() * 0.9 * (hp / 0.25 + 0.3);
+				this.sparkFx.explode(2 + Math.round(Math.random() * 3), this.drill.x + Phaser.Math.Between(-100, 100), top + Phaser.Math.Between(60, 360));
+			}
+			if (!this.hullWarned) { this.hullWarned = true; sfx.play("coreCrack"); }
+		} else if (hp > 0.3) this.hullWarned = false;
+		this.drawHullBar(time);
+	}
+
+	/** Barra vertical del casco con un escudito encima (como la de la broca). Escondida con el casco sano. */
+	private drawHullBar(time: number) {
+		if (this.hullShown > 0.995 && this.hullHp > 0.995) return;
+		const g = this.bitG, { x, y: y0, w, h } = HULL_BAR;
+		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		const f = Phaser.Math.Clamp(this.hullShown, 0, 1);
+		const col = f > 0.5 ? 0xf2c94c : f > 0.25 ? 0xffb347 : 0xff3b30;
+		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
+		if (f < 0.25) {
+			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
+			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+		}
+		// escudo (casco)
+		const ix = x + w / 2, iy = y0 - 30;
+		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
+		g.fillStyle(f < 0.25 ? 0xff5a3a : 0xc9ced6, 1);
+		g.fillRoundedRect(ix - 10, iy - 12, 20, 12, 3);
+		g.fillTriangle(ix - 10, iy - 2, ix + 10, iy - 2, ix, iy + 13);
+		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
+	}
+
+	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
+	private breakdown() {
+		if (this.towing) return;
+		this.towing = true;
+		this.grinding = false;
+		sfx.play("coreShatter"); sfx.play("rockSmash");
+		this.chunkFx.explode(26, W / 2, TIP_Y - 200);
+		this.sparkFx.explode(50, W / 2, TIP_Y - 160);
+		this.hullSmokeFx.explode(24, W / 2, TIP_Y - 240);
+		this.kickCabin(120);
+		this.shakeCam(420, 0.011);
+		save.flush(this.coins);
+		progress.flush();
+		this.time.delayedCall(1300, () => this.towAway());
+	}
+
+	/** La grúa: un cable con gancho baja desde arriba, engancha la cabina y sube el taladro. */
+	private towAway() {
+		const cable = this.add.graphics().setDepth(10.6);
+		const st = { hook: -40, lift: 0 };
+		const cabTop = () => this.rigBase.y + this.dropY + 4;
+		const draw = () => {
+			const y = Math.min(st.hook, cabTop());
+			cable.clear();
+			cable.lineStyle(6, 0x1a1c20, 1); cable.lineBetween(W / 2, -10, W / 2, y);
+			cable.lineStyle(2, 0x8a919c, 1); cable.lineBetween(W / 2 - 1, -10, W / 2 - 1, y);
+			// gancho
+			cable.fillStyle(0xf2c94c, 1); cable.fillRect(W / 2 - 12, y - 18, 24, 12);
+			cable.lineStyle(5, 0xc9ced6, 1);
+			cable.beginPath(); cable.arc(W / 2, y + 6, 10, Math.PI * 1.1, Math.PI * 0.1, true); cable.strokePath();
+		};
+		sfx.play("lever");
+		this.tweens.add({
+			targets: st, hook: cabTop(), duration: 700, ease: "Quad.easeOut", onUpdate: draw,
+			onComplete: () => {
+				sfx.play("click"); this.kickCabin(40);
+				this.tweens.add({
+					targets: st, lift: 1, delay: 300, duration: 1200, ease: "Quad.easeIn",
+					onUpdate: () => { this.dropY = -st.lift * (TIP_Y + 400); st.hook = cabTop(); draw(); this.drill.setAngle(Math.sin(this.time.now / 160) * 3 * st.lift); },
+					onComplete: () => {
+						this.cameras.main.fadeOut(400, 0, 0, 0);
+						this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+							const snap = this.snapshot();
+							save.flush(this.coins);
+							this.scene.start("Garage", { tow: snap && snap.stage === "dig" ? snap.dig : null });
+						});
+					}
+				});
+			}
+		});
+	}
+
 	private inDrill(x: number, y: number) {
 		const r = DRILL_DROP;
 		return !this.exiting && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
@@ -3412,6 +3580,7 @@ export default class DigTest extends Phaser.Scene {
 		this.overheatMs = OVERHEAT_MS;
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
+		this.damageHull(HULL_OVERHEAT_HIT);
 		this.shakeCam(250, 0.007);
 		this.steamFx.explode(30, W / 2, TIP_Y - 150);
 	}
@@ -3445,8 +3614,11 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * (r.final ? FINAL_ARMOR : 1);
-		if (r.red) dmg = Math.min(dmg, r.maxHp * BOSS_IMPACT_CAP, r.hp * 0.95);   // al jefe nunca de un golpe
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * (r.final ? FINAL_ARMOR : 1);
+		const crit = speed > 1 && Math.random() < this.critChance(speed);
+		if (crit) dmg *= CRIT_MUL;
+		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
+		if (crit) this.critFx(r, dmg);
 		const oneShot = !r.red && dmg >= r.hp;
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
@@ -3461,6 +3633,8 @@ export default class DigTest extends Phaser.Scene {
 		this.recoil = -Math.min(5, 1.5 + speed) * DP;   // la broca rebota hacia arriba
 		// choque contra roca dura: la broca se gasta según la velocidad (más contra jefes)
 		if (this.drillBuffMs <= 0) this.wearBit(BIT_IMPACT * Math.pow(Math.max(0, speed), BIT_IMPACT_EXP) * (r.red ? BIT_RED_MUL : 1));
+		// choque fuerte: el casco se abolla (aunque la broca diamante proteja la punta)
+		if (speed > HULL_IMPACT_MIN) this.damageHull(HULL_IMPACT * Math.pow(speed - HULL_IMPACT_MIN, HULL_IMPACT_EXP) * (r.red ? HULL_RED_MUL : 1), true);
 		this.kickCabin(40 + Math.min(speed, 5) * 14);
 		sfx.play("rockHit", speed);
 		if (dmg < 0.05) return;
@@ -3469,6 +3643,41 @@ export default class DigTest extends Phaser.Scene {
 		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
 		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
+	}
+
+	/** Probabilidad de golpe crítico al primer impacto: velocidad, palanca, broca equipada (menos desgaste = mejor),
+	 *  mejora "Potencia" y turbo; una broca gastada pierde puntería. */
+	private critChance(speed: number) {
+		const bitQ = 1 / upg.bitWear() - 1;                  // Acero 0 … Magma ~1,2
+		let c = CRIT_BASE + CRIT_PER_SPEED * Math.min(speed, CRIT_SPEED_CAP) + CRIT_THROTTLE * this.throttle
+			+ CRIT_BIT * bitQ + CRIT_POWER_UPG * (upg.power() - 1);
+		if (this.boostMs > 0) c *= 1.3;
+		c *= 0.4 + 0.6 * this.bitHp;
+		return Phaser.Math.Clamp(c, 0, CRIT_MAX);
+	}
+
+	/** Crítico estilo ARPG: el daño como número grande amarillo que salta en arco desde la roca y se desvanece,
+	 *  con un destello corto en la roca y un golpe seco. Sin cartel ni cámara lenta. */
+	private critFx(r: Rock, dmg: number) {
+		const x0 = r.x + Phaser.Math.Between(-20, 20), y0 = TIP_Y - 10;
+		sfx.play("weakHit");
+		if (r.img.active) {
+			r.img.setTint(0xffe9a0);
+			this.time.delayedCall(70, () => { if (r.img.active) { r.img.clearTint(); if (r.green) r.img.setTint(0x7dff8a); } });
+		}
+		this.sparkFx.explode(16, W / 2, TIP_Y);
+		const dir = Math.random() < 0.5 ? -1 : 1;                // sale hacia un lado para no tapar a la roca
+		const t = this.add.text(x0, y0, `${Math.max(1, Math.round(dmg * CRIT_NUM_SCALE))}`, {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(58), color: "#ffffff", stroke: "#6b1d00", strokeThickness: 10,
+			shadow: { offsetX: 0, offsetY: 5, color: "#000000", blur: 0, fill: true, stroke: true }
+		}).setOrigin(0.5).setDepth(66).setScale(0.3);
+		t.setTint(0xfff6b0, 0xfff6b0, 0xffb020, 0xffb020);       // degradado amarillo → naranja
+		this.tweens.add({ targets: t, scale: 1.25, duration: 110, ease: "Quad.easeOut", yoyo: false,
+			onComplete: () => this.tweens.add({ targets: t, scale: 1, duration: 120, ease: "Quad.easeIn" }) });
+		this.tweens.add({ targets: t, x: x0 + dir * Phaser.Math.Between(110, 160), duration: 900, ease: "Linear" });
+		this.tweens.add({ targets: t, y: y0 - 150, duration: 380, ease: "Quad.easeOut",
+			onComplete: () => this.tweens.add({ targets: t, y: y0 - 60, duration: 520, ease: "Quad.easeIn" }) });
+		this.tweens.add({ targets: t, alpha: 0, delay: 700, duration: 300, onComplete: () => t.destroy() });
 	}
 
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
@@ -3484,43 +3693,31 @@ export default class DigTest extends Phaser.Scene {
 		if (speed > 14) this.sparkFx.explode(20, r.x, cy);
 	}
 
-	/** Barrita de vida bajo la roca/jefe: aparece al recibir daño (o mientras se muele) y se desvanece sola.
-	 *  El tramo blanco es el daño recién hecho: se queda un instante y se vacía hasta la vida real. */
+	/** Sin barra de vida (Pat: tapaba a los enemigos). Solo avisos con iconos: sobrecalentado o jefe rojo con demasiada potencia. */
 	private drawRockBar(r: Rock, y: number) {
-		const g = r.bar;
-		g.clear();
+		r.bar.clear();
 		r.dpsText.setVisible(false);
-		const f = Math.max(0, r.hp / r.maxHp);
-		if (r.hp <= 0 || (r.final ? y > UI_Y - 40 : r.hp >= r.maxHp || y > UI_Y - 60)) { r.ghost = f; return; }   // el guardián siempre la muestra
-		const now = this.time.now, since = now - (r.hitAt ?? -1e9);
+		if (r.final) { this.drawFinalBar(r, y); return; }
+		if (r.hp <= 0 || y > ROCK_BAR_MAX_Y) return;
 		const grindingThis = this.grinding && this.blockingRock() === r;
-		// el tramo blanco se queda un momento y luego baja hasta la vida real
-		if (r.ghost === undefined || r.ghost < f) r.ghost = f;
-		else if (since > ROCK_BAR_HOLD) r.ghost = Math.max(f, r.ghost - this.game.loop.delta / 1000 * 0.9);
-		let a = 1;
-		if (!r.final && !grindingThis) {
-			if (since > ROCK_BAR_SHOW) return;
-			a = Math.min(1, (ROCK_BAR_SHOW - since) / ROCK_BAR_FADE);
-		}
-		const pop = since < 140 ? 1 - since / 140 : 0;                 // al golpear la barra engorda un instante
-		const w = r.final ? 460 : 120, bx = r.x - w / 2, by0 = r.final ? 150 : y + Math.min(r.img.displayHeight, 200) + 6;   // el jefe rocoso es alto: barra sobre su cuerpo
-		const bh = (r.final ? 14 : 10) + Math.round(pop * 6), by = by0 - Math.round(pop * 3);
-		g.setAlpha(a);
+		const hot = this.overheatMs > 0 && grindingThis, redHot = r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001;
+		if (hot || redHot) r.dpsText.setPosition(r.x, Math.min(y + 6, ROCK_BAR_MAX_Y)).setVisible(true).setText(hot ? "♨ ▼" : "▼ ▼").setColor("#ff6b5e");
+	}
+
+	/** Barra de vida del guardián final, arriba de la pantalla (a Pat le gusta esta): siempre visible mientras está en pantalla;
+	 *  con el mega láser listo, el marco late en su color porque es su punto débil. */
+	private drawFinalBar(r: Rock, y: number) {
+		if (r.hp <= 0 || y > UI_Y - 40) return;
+		const g = r.bar, w = 460, bh = 14, bx = r.x - w / 2, by = 150;
 		g.fillStyle(0x000000, 0.7); g.fillRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
-		if (r.ghost > f) { g.fillStyle(0xffffff, 0.9); g.fillRoundedRect(bx, by, Math.max(4, w * r.ghost), bh, 3); }
-		g.fillStyle(f > 0.5 ? 0x7ddc4a : f > 0.25 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
-		g.fillStyle(0xffffff, 0.25); g.fillRect(bx + 2, by + 1, Math.max(0, w * f - 4), Math.max(2, bh * 0.3));   // brillo
-		if (pop > 0) { g.lineStyle(2, 0xffffff, pop); g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5); }
-		else if (r.final) {
-			// con el láser listo, el marco de la barra late en su color: es su punto débil
-			const ready = this.laserOn && this.laserCharge >= 1 && !this.laserDive;
-			const pulse = 0.5 + 0.5 * Math.sin(this.time.now / 140);
-			g.lineStyle(ready ? 3 + 2 * pulse : 2, ready ? LASER_COLOR : 0xff4a3a, ready ? 0.6 + 0.4 * pulse : 0.9);
-			g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
-		}
-		// avisos con iconos, sin números: sobrecalentado o jefe rojo con demasiada potencia
-		const hot = this.overheatMs > 0, redHot = r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001;
-		if (hot || redHot) r.dpsText.setPosition(r.x, by + bh + 6).setAlpha(a).setVisible(true).setText(hot ? "♨ ▼" : "▼ ▼").setColor("#ff6b5e");
+		const f = Math.max(0, r.hp / r.maxHp);
+		g.fillStyle(f > 0.5 ? 0xe0c040 : 0xd9534f, 1); g.fillRoundedRect(bx, by, Math.max(4, w * f), bh, 3);
+		const ready = this.laserOn && this.laserCharge >= 1 && !this.laserDive;
+		const pulse = 0.5 + 0.5 * Math.sin(this.time.now / 140);
+		g.lineStyle(ready ? 3 + 2 * pulse : 2, ready ? LASER_COLOR : 0xff4a3a, ready ? 0.6 + 0.4 * pulse : 0.9);
+		g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
+		const grindingThis = this.grinding && this.blockingRock() === r;
+		if (this.overheatMs > 0 && grindingThis) r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true).setText("♨ ▼").setColor("#ff6b5e");
 	}
 
 	private breakRock(r: Rock) {
@@ -4543,9 +4740,9 @@ export default class DigTest extends Phaser.Scene {
 	private screenCrack(power: number) {
 		const now = this.time.now;
 		if (this.crackCount >= CRACK_MAX || now - this.crackAt < 350) return;
-		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 % (y con menos rayos)
+		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 %, Titanio 18 % … Rubí 5 % (y con menos rayos)
 		const bit = Math.max(0, BITS.findIndex(b => b.id === save.equipped("bit")));
-		if (Math.random() > [1, 0.7, 0.45, 0.25][Math.min(bit, 3)]) return;
+		if (Math.random() > [1, 0.7, 0.45, 0.25, 0.18, 0.12, 0.08, 0.05][Math.min(bit, 7)]) return;
 		this.crackAt = now;
 		this.crackCount++;
 		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
@@ -4554,7 +4751,7 @@ export default class DigTest extends Phaser.Scene {
 		const ox = Math.random() < 0.5 ? R(30, 210) : R(W - 210, W - 30);
 		const oy = R(140, H - 360);
 		const g = this.add.graphics().setDepth(CRACK_DEPTH);
-		const n = Math.max(4, R(6, 8) + Math.round(k * 3) - bit);
+		const n = Math.max(3, R(6, 8) + Math.round(k * 3) - bit);
 		const rays: { x: number; y: number }[][] = [];
 		const line = (pts: { x: number; y: number }[], w0: number) => {
 			for (let j = 1; j < pts.length; j++) {
