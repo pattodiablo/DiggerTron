@@ -17,11 +17,6 @@
                 "key": "bug"
             },
             {
-                "url": "assets/weveana.png",
-                "type": "image",
-                "key": "weveanaLogo"
-            },
-            {
                 "url": "assets/coin.png",
                 "type": "image",
                 "key": "coinHud"
@@ -91,6 +86,16 @@
                 "url": "assets/base_frente.png",
                 "type": "image",
                 "key": "launchBaseFront"
+            },
+            {
+                "url": "assets/base_brazo_izq.png",
+                "type": "image",
+                "key": "launchArmL"
+            },
+            {
+                "url": "assets/base_brazo_der.png",
+                "type": "image",
+                "key": "launchArmR"
             },
             {
                 "type": "audio",

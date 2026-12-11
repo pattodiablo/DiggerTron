@@ -86,6 +86,11 @@ const ROWS = 12, NCHUNKS = 4;       // 4 × 480 = 1920 px > 1280 + un chunk
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
 const TIP_Y = 690;                  // punta del taladro en pantalla
 const BASE_SPEED = 130;
+const LAUNCH_ARM_ROW = 920;          // fila (en px del arte base_fondo, 1494 de alto) del centro del recorrido de los brazos (borde de arriba)
+const LAUNCH_ARM_RANGE = 200;        // px (del arte de la base) que suben y bajan
+const LAUNCH_ARM_MS = 1700;          // ms de cada subida o bajada
+const LAUNCH_ARM_DESFASE = 650;      // ms que el brazo derecho va atrasado respecto del izquierdo
+const LAUNCH_ARM_SCALE = 0.53;       // el PSD de los brazos (1024 de ancho) a la escala del arte de la base (701)
 const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
@@ -505,6 +510,8 @@ export default class DigTest extends Phaser.Scene {
 	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
 	private launchBase?: Phaser.GameObjects.Image;
 	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
+	// brazos de la base (arte/brazosAimadosBase.psd): suben y bajan por los andamios, pegados a la base
+	private launchArms: { img: Phaser.GameObjects.Image; bob: { y: number } }[] = [];
 
 	// taladro
 	private drilling = false;
@@ -687,6 +694,7 @@ export default class DigTest extends Phaser.Scene {
 
 	// mega láser
 	private laserOn = false;           // el casillero ya apareció en este mundo
+	private laserComing = false;       // la gema final va volando a crear el casillero
 	private laserCharge = 0;           // 0..1
 	private laserShown = 0;            // carga dibujada (sube suave)
 	private laserDive: { phase: "brake" | "count" | "fire" | "fall"; t: number; count: number; prev: number; target: number; v: number; boss: Rock | null } | null = null;
@@ -744,7 +752,7 @@ export default class DigTest extends Phaser.Scene {
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
-		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
+		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -782,6 +790,17 @@ export default class DigTest extends Phaser.Scene {
 		this.launchBaseFront = this.textures.exists("launchBaseFront")
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
+		this.launchArms = [];
+		if (this.launchBase) {
+			const s = this.launchBase.scaleX * LAUNCH_ARM_SCALE;
+			([["launchArmL", 0, 0], ["launchArmR", 1, LAUNCH_ARM_DESFASE]] as const).forEach(([key, side, delay]) => {
+				if (!this.textures.exists(key)) return;
+				const img = this.add.image(side ? W : 0, 0, key).setOrigin(side, 0).setScale(s).setDepth(1.05);
+				const bob = { y: -LAUNCH_ARM_RANGE / 2 };
+				this.tweens.add({ targets: bob, y: LAUNCH_ARM_RANGE / 2, duration: LAUNCH_ARM_MS, delay, ease: "Sine.easeInOut", yoyo: true, repeat: -1 });
+				this.launchArms.push({ img, bob });
+			});
+		}
 
 		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
@@ -1135,6 +1154,11 @@ export default class DigTest extends Phaser.Scene {
 			const by = -cam + LAUNCH_BASE_SINK;
 			this.launchBase.setY(by).setVisible(by > 0);
 			this.launchBaseFront?.setY(by).setVisible(by > 0);
+			const bs = this.launchBase.scaleY;
+			for (const a of this.launchArms) {
+				const ay = by - (this.launchBase.height - LAUNCH_ARM_ROW - a.bob.y) * bs;
+				a.img.setY(ay).setVisible(ay + a.img.displayHeight > 0 && by > 0);
+			}
 		}
 		this.rocks.forEach(r => {
 			const y = r.row * T - cam;
@@ -1778,7 +1802,8 @@ export default class DigTest extends Phaser.Scene {
 			this.mergedNow = true;
 			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
 			tut.mark("merge");
-			sfx.play("merge", tierOf(next));
+			if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
+			else sfx.play("merge", tierOf(next));
 			this.mergeFx(b, next);
 			this.mergeBoost(next, b);
 			this.maybeDropMod(b, next);
@@ -1882,7 +1907,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Primera vez que se crea un tipo de gema: rayos de luz, estrella, confeti. */
 	private discoverFx(slot: number, type: number) {
-		sfx.play("discover");
+		if (type !== FINAL_GEM) sfx.play("discover");   // la gema final ya tiene su propio sonido
 		const r = this.slotRect(slot);
 		const tierCol = TIER_COLORS[tierOf(type)];
 		// rayos girando detrás de la gema
@@ -2414,16 +2439,16 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Aparece el casillero (primer Diamante del mundo). */
-	private showLaser(animate: boolean) {
+	private showLaser(animate: boolean, delay = 250) {
 		this.laserOn = true;
 		this.laserBox.setVisible(true);
 		this.laserZone.setInteractive({ useHandCursor: true });
 		if (!animate) return;
 		const cx = this.laserBox.x, cy = this.laserBox.y;
 		this.laserBox.setScale(0);
-		this.tweens.add({ targets: this.laserBox, scale: 1, duration: 450, delay: 250, ease: "Back.easeOut" });
-		this.time.delayedCall(250, () => {
-			sfx.play("discover");
+		this.tweens.add({ targets: this.laserBox, scale: 1, duration: 450, delay, ease: "Back.easeOut" });
+		this.time.delayedCall(delay, () => {
+			if (delay > 0) sfx.play("discover");
 			this.starFx.setParticleTint(LASER_COLOR); this.starFx.explode(12, cx, cy);
 			const ring = this.add.circle(cx, cy, 40).setStrokeStyle(6, LASER_COLOR, 1).setDepth(76);
 			this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 600, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
@@ -2435,15 +2460,75 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/**
+	 * Fusión de la gema final: sonido propio, la pantalla se oscurece, la gema sube al centro girando entre rayos
+	 * y, si el láser aún no apareció en este mundo, vuela hasta su casillero y el láser nace justo cuando llega.
+	 */
+	private finalFusionFx(slot: number) {
+		sfx.play("finalFusion");
+		const r = this.slotRect(slot);
+		const bringsLaser = !this.laserOn && !this.laserComing && !this.exiting;
+		if (bringsLaser) this.laserComing = true;
+		const mx = W / 2, my = 500;
+		const tx = LASER_BOX.x + LASER_BOX.w / 2, ty = LASER_BOX.y + LASER_BOX.h / 2;
+		const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05030a, 0).setDepth(64);
+		this.tweens.add({ targets: dim, fillAlpha: 0.55, duration: 300 });
+		const rays = this.add.image(mx, my, "rays").setDepth(65).setTint(LASER_COLOR).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
+		const rays2 = this.add.image(mx, my, "rays").setDepth(65).setTint(0xffffff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.1).setAlpha(0);
+		this.tweens.add({ targets: rays, angle: 220, duration: 2200 });
+		this.tweens.add({ targets: rays2, angle: -260, duration: 2200 });
+		const ghost = this.add.image(r.cx, r.cy, gemKey(FINAL_GEM)).setDepth(67).setScale(1.25).setAlpha(0);
+		// 1) sube al centro girando (0,2–0,9 s)
+		this.tweens.add({ targets: ghost, alpha: 1, duration: 120, delay: 150 });
+		this.tweens.add({ targets: ghost, x: mx, y: my, scale: 3.2, angle: 360, duration: 700, delay: 200, ease: "Cubic.easeOut",
+			onUpdate: () => { if (Math.random() < 0.5) { this.sparkles.setParticleTint(LASER_COLOR); this.sparkles.explode(1, ghost.x, ghost.y); } } });
+		// 2) estallido de luz en el centro (0,9 s), al compás del acorde
+		this.time.delayedCall(900, () => {
+			this.tweens.add({ targets: rays, scale: 1.9, alpha: 0.95, duration: 300, ease: "Back.easeOut" });
+			this.tweens.add({ targets: rays2, scale: 1.2, alpha: 0.7, duration: 300, ease: "Back.easeOut" });
+			const flashC = this.add.circle(mx, my, 70, 0xffffff, 1).setDepth(66).setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: flashC, scale: 3, alpha: 0, duration: 380, ease: "Cubic.easeOut", onComplete: () => flashC.destroy() });
+			[0, 120, 240].forEach(dl => {
+				const ring = this.add.circle(mx, my, 50).setStrokeStyle(6, dl === 120 ? 0xffffff : LASER_COLOR, 1).setDepth(66);
+				this.tweens.add({ targets: ring, scale: 4, alpha: 0, delay: dl, duration: 600, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+			});
+			this.confettiFx.explode(50, mx, my);
+			this.starFx.setParticleTint(LASER_COLOR); this.starFx.explode(20, mx, my);
+			this.cameras.main.shake(350, 0.012);
+			this.tweens.add({ targets: ghost, scale: 3.6, duration: 140, yoyo: true });
+		});
+		const finish = (delay: number) => {
+			this.tweens.add({ targets: [rays, rays2], alpha: 0, delay, duration: 350, onComplete: () => { rays.destroy(); rays2.destroy(); } });
+			this.tweens.add({ targets: dim, fillAlpha: 0, delay, duration: 350, onComplete: () => dim.destroy() });
+		};
+		if (bringsLaser) {
+			// 3) vuela al casillero del láser (1,45–1,9 s) y el láser nace al llegar
+			this.tweens.add({ targets: ghost, x: tx, y: ty, scale: 1, angle: 720, delay: 1450, duration: 450, ease: "Cubic.easeIn",
+				onUpdate: () => { this.starFx.setParticleTint(LASER_COLOR); if (Math.random() < 0.7) this.starFx.explode(1, ghost.x, ghost.y); },
+				onComplete: () => {
+					ghost.destroy();
+					this.laserComing = false;
+					if (this.exiting) return;
+					this.showLaser(true, 0);
+					const flashB = this.add.circle(tx, ty, 50, 0xffffff, 1).setDepth(77).setBlendMode(Phaser.BlendModes.ADD);
+					this.tweens.add({ targets: flashB, scale: 2.4, alpha: 0, duration: 300, onComplete: () => flashB.destroy() });
+					this.burstFx.setParticleTint(LASER_COLOR); this.burstFx.explode(24, tx, ty);
+					this.cameras.main.shake(200, 0.008);
+				} });
+			finish(1500);
+		} else {
+			// el láser ya estaba: la gema vuelve a su casillero
+			this.tweens.add({ targets: ghost, x: r.cx, y: r.cy, scale: 1.25, alpha: 0, delay: 1350, duration: 400, ease: "Cubic.easeIn", onComplete: () => ghost.destroy() });
+			finish(1300);
+		}
+	}
+
 	/** Cada frame: aparece con el primer Diamante, se carga con el tiempo, dibuja el nivel. */
 	private updateLaser(time: number, dt: number) {
 		if (this.laserDive?.phase === "brake") this.updateLaserDive(dt);
-		// apoyado en el guardián: el láser aparece aunque no haya Diamante y se carga más rápido
+		// el láser solo aparece al FUSIONAR la gema final (finalFusionFx); apoyado en el guardián se carga más rápido
 		const onFinal = this.finalInContact();
-		if (!this.laserOn) {
-			if (!this.exiting && (onFinal || this.tokens.some(t => t?.color === FINAL_GEM))) this.showLaser(true);
-			return;
-		}
+		if (!this.laserOn) return;
 		if (!this.laserDive && !this.laserBurning && !this.exiting && this.laserCharge < 1) {
 			this.laserCharge = Math.min(1, this.laserCharge + dt / LASER_FILL_S * (onFinal ? LASER_FINAL_FILL : 1));
 			if (this.laserCharge >= 1) this.laserReady();
