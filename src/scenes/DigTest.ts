@@ -734,7 +734,11 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	create(data?: Partial<WorldCarry> & { resume?: DigSnapshot }) {
-		poki.gameplayStart();
+		// Poki: gameplayStart con el primer toque o tecla (no al cargar); gameplayStop al salir de la escena
+		const startPlay = () => poki.gameplayStart();
+		this.input.once("pointerdown", startPlay);
+		this.input.keyboard?.once("keydown", startPlay);
+		this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => poki.gameplayStop());
 		const resume = data?.resume ?? null;
 		const carry = !resume && data && data.world ? data as WorldCarry : null;
 		this.world = resume ? resume.world : carry ? carry.world : 1;
@@ -909,9 +913,11 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
 		this.input.keyboard!.on("keydown-UP", () => this.setThrottle(this.throttle + 0.1));
 		this.input.keyboard!.on("keydown-DOWN", () => this.setThrottle(this.throttle - 0.1));
-		this.input.keyboard!.on("keydown-D", () => this.showDebug = !this.showDebug);
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
+		// que Espacio y las flechas no hagan scroll en la página de Poki
+		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
 		if (process.env.NODE_ENV === "development") {
+			this.input.keyboard!.on("keydown-D", () => this.showDebug = !this.showDebug);
 			(window as any).__dig = this;   // para depurar desde la consola
 			// atajo de prueba: N salta al mundo siguiente (sin guardián ni taller)
 			this.input.keyboard!.on("keydown-N", () => { save.flush(this.coins); this.scene.start("DigTest", this.nextWorldCarry()); });

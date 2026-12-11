@@ -33,4 +33,4 @@ export const tut = {
 	reset() { done = new Set(); write(); },
 };
 
-(window as any).__tut = tut;
+if (process.env.NODE_ENV === "development") (window as any).__tut = tut;

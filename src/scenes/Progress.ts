@@ -119,5 +119,5 @@ export const progress = {
 if (typeof window !== "undefined") {
 	window.addEventListener("pagehide", () => progress.flush());
 	document.addEventListener("visibilitychange", () => { if (document.hidden) progress.flush(); });
-	(window as any).__progress = progress;
+	if (process.env.NODE_ENV === "development") (window as any).__progress = progress;
 }

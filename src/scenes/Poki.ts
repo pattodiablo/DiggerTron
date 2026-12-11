@@ -16,7 +16,7 @@ const onPoki = typeof location !== "undefined" &&
 	(/(^|\.)poki(-gdn)?\.(com|dev|io)$/i.test(location.hostname) || /[?&]poki=1\b/.test(location.search));
 
 let sdk: any = null;
-let loadingDone = false, playing = false;
+let loadingDone = false, playing = false, inAd = false;
 
 function loadScript(): Promise<void> {
 	return new Promise((ok, fail) => {
@@ -55,16 +55,16 @@ export const poki = {
 		try { sdk?.gameLoadingFinished(); } catch { /* */ }
 	},
 
-	/** Empieza a excavar. */
+	/** Primer toque/tecla del jugador en la excavación (Poki: no al cargar, solo con input). */
 	gameplayStart() {
-		if (playing) return;
+		if (playing || inAd) return;
 		playing = true;
 		try { sdk?.gameplayStart(); } catch { /* */ }
 	},
 
 	/** Pausa / tienda / menú. */
 	gameplayStop() {
-		if (!playing) return;
+		if (!playing || inAd) return;
 		playing = false;
 		try { sdk?.gameplayStop(); } catch { /* */ }
 	},
@@ -72,13 +72,28 @@ export const poki = {
 	/** Anuncio con recompensa en Poki. true = el jugador lo vio entero (dar el premio). */
 	async rewarded(onStart?: () => void): Promise<boolean> {
 		if (!sdk) return false;
-		sfx.pauseForAd(true);
+		inAd = true;
 		try {
-			return !!(await sdk.rewardedBreak({ size: "small", onStart: () => onStart?.() }));
+			// el audio se silencia solo si el anuncio de verdad empieza (onStart)
+			return !!(await sdk.rewardedBreak({ size: "small", onStart: () => { sfx.pauseForAd(true); onStart?.(); } }));
 		} catch {
 			return false;
 		} finally {
 			sfx.pauseForAd(false);
+			inAd = false;
+		}
+	},
+
+	/** Corte comercial (Poki decide si sale anuncio). Se llama al volver del taller a excavar y al reiniciar.
+	 *  Nunca falla ni tarda más de lo que dure el anuncio; fuera de Poki no hace nada. */
+	async commercialBreak(): Promise<void> {
+		if (!sdk) return;
+		inAd = true;
+		try {
+			await sdk.commercialBreak(() => sfx.pauseForAd(true));
+		} catch { /* adblock u otro error: se sigue jugando */ } finally {
+			sfx.pauseForAd(false);
+			inAd = false;
 		}
 	},
 };

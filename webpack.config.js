@@ -4,7 +4,7 @@ const HtmlWebpackPlugin = require("html-webpack-plugin");
 const { CleanWebpackPlugin } = require("clean-webpack-plugin");
 const CopyPlugin = require("copy-webpack-plugin");
 
-module.exports = {
+const config = {
     entry: {
         main: "./src/index.ts"
     },
@@ -68,11 +68,17 @@ module.exports = {
                     from: "static",
                     globOptions: {
                         // asset pack files are imported in code as modules
-                        ignore: ["**/publicroot", "**/*-pack.json"]
+                        // + archivos que el juego no usa (no se publican: Poki pide un build limpio y liviano)
+                        ignore: ["**/publicroot", "**/*-pack.json", "**/audio/FinalLaser.wav", "**/audio/Neon Pursuit2.mp3", "**/assets/base.png", "**/assets/guapen.png"]
                     }
                 }
             ]
         }),
-        new webpack.HotModuleReplacementPlugin(),
     ]
+};
+
+// recarga en caliente solo al desarrollar
+module.exports = (env, argv) => {
+    if (argv.mode !== "production") config.plugins.push(new webpack.HotModuleReplacementPlugin());
+    return config;
 };

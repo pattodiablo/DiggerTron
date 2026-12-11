@@ -665,6 +665,16 @@ export default class Garage extends Phaser.Scene {
 		return g;
 	}
 
+	/** Fondo violeta del botón de anuncio (mismo estilo que greenButton). */
+	private adButtonBg(w: number, h: number, r: number) {
+		const g = this.add.graphics();
+		g.fillStyle(0x5a3aa8, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h, r);
+		g.fillStyle(0x8a64e0, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h - 14, r);
+		g.lineStyle(4, 0x2a1660, 1); g.strokeRoundedRect(-w / 2, -h / 2, w, h, r);
+		g.lineStyle(3, 0xd8c8ff, 0.7); g.strokeRoundedRect(-w / 2 + 5, -h / 2 + 5, w - 10, h - 24, r - 5);
+		return g;
+	}
+
 	private buildPlay() {
 		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112 + DY;
 		const bg = this.greenButton(BW, BH, 30);
@@ -678,8 +688,13 @@ export default class Garage extends Phaser.Scene {
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
 			if (this.tow && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : undefined;
-			this.cameras.main.fadeOut(260, 0, 0, 0);
-			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", next ?? {}));
+			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera
+			this.input.enabled = false;
+			poki.commercialBreak().then(() => {
+				if (!this.scene.isActive()) return;
+				this.cameras.main.fadeOut(260, 0, 0, 0);
+				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", next ?? {}));
+			});
 		});
 		this.buildAdButton(x + BW / 2 + 16, y, BH);
 		this.buildSettings();
@@ -690,14 +705,20 @@ export default class Garage extends Phaser.Scene {
 	/** Botón ▶ + monedas: ver un anuncio da adReward(mundo) monedas. Una vez por visita al taller. */
 	private buildAdButton(left: number, y: number, BH: number) {
 		const BW = 138, x = left + BW / 2;
-		const bg = this.greenButton(BW, BH, 26);
+		// Poki: el botón de anuncio NO puede ser verde (el verde es el de seguir) y debe llevar un ícono de video 🎬
+		const bg = this.adButtonBg(BW, BH, 26);
 		const ic = this.add.graphics();
-		// pantalla con ▶
-		ic.fillStyle(0x163a0e, 1); ic.fillRoundedRect(-46, -44, 64, 44, 5);
-		ic.fillStyle(0xeaf6e4, 1); ic.fillRoundedRect(-42, -40, 56, 36, 3);
-		ic.fillStyle(0x163a0e, 1); ic.fillTriangle(-22, -32, -22, -12, -4, -22);
+		// claqueta de cine
+		ic.fillStyle(0x1a0f33, 1); ic.fillRoundedRect(-46, -30, 60, 34, 4);
+		ic.fillStyle(0xffffff, 1); ic.fillRoundedRect(-43, -27, 54, 28, 3);
+		ic.fillStyle(0x1a0f33, 1); ic.fillTriangle(-24, -22, -24, -4, -9, -13);
+		ic.save(); ic.translateCanvas(-46, -32); ic.rotateCanvas(-0.32);
+		ic.fillStyle(0x1a0f33, 1); ic.fillRect(0, -12, 62, 12);
+		ic.fillStyle(0xffffff, 1);
+		for (let k = 0; k < 4; k++) ic.fillTriangle(6 + k * 15, -12, 14 + k * 15, -12, 8 + k * 15, 0);
+		ic.restore();
 		const coins = [this.add.image(22, -6, "coinHud").setScale(0.5), this.add.image(10, 4, "coinHud").setScale(0.62)];
-		const t = this.add.text(0, 32, `+${fmtPrice(adReward(this.world))}`, txt(28, "#ffe066", "#163a0e")).setOrigin(0.5);
+		const t = this.add.text(0, 32, `+${fmtPrice(adReward(this.world))}`, txt(28, "#ffe066", "#2a1660")).setOrigin(0.5);
 		const box = this.add.container(x, y, [bg, ic, ...coins, t]).setSize(BW, BH).setInteractive({ useHandCursor: true }).setDepth(10);
 		this.adBtn = box;
 		this.tweens.add({ targets: coins[1], angle: { from: -8, to: 8 }, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -850,9 +871,12 @@ export default class Garage extends Phaser.Scene {
 			progress.setSource(null);
 			save.reset(); progress.reset(); tut.reset();
 			this.input.enabled = false;
-			this.cameras.main.fadeOut(300, 0, 0, 0);
-			// ojo: hay que pasar un objeto nuevo; con undefined Phaser reusa los datos del arranque anterior (el mundo viejo)
-			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", {}));
+			poki.commercialBreak().then(() => {
+				if (!this.scene.isActive()) return;
+				this.cameras.main.fadeOut(300, 0, 0, 0);
+				// ojo: hay que pasar un objeto nuevo; con undefined Phaser reusa los datos del arranque anterior (el mundo viejo)
+				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", {}));
+			});
 		});
 		box.setScale(0.85).setAlpha(0);
 		this.tweens.add({ targets: box, scale: 1, alpha: 1, duration: 160, ease: "Back.easeOut" });
