@@ -33,6 +33,11 @@
                 "key": "hullDamage"
             },
             {
+                "url": "assets/repair_gem.png",
+                "type": "image",
+                "key": "repairGemArt"
+            },
+            {
                 "url": "assets/jefes/jefeRocoso.png",
                 "type": "image",
                 "key": "rockBoss"

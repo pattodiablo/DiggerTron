@@ -3754,30 +3754,35 @@ export default class DigTest extends Phaser.Scene {
 	 * Con el tablero lleno estalla en el aire y suelta la llave igual (no se pierde).
 	 */
 	private dropRepairGem(x: number, y: number) {
-		const glow = this.add.image(x, y, "softGlow").setTint(0x5cff8a).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
-		const gem = this.add.image(x, y, "repairGem").setDepth(46).setScale(0.2);
+		const glow = this.add.image(x, y, "softGlow").setTint(0x4fe8d0).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
+		// arte de Pat (repairGemArt, 144 px) si está cargado; si no, la gema dibujada (48 px)
+		const art = this.textures.exists("repairGemArt"), k = art ? 48 / 144 : 1;
+		const gem = this.add.image(x, y, art ? "repairGemArt" : "repairGem").setDepth(46).setScale(0.2 * k);
 		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-60, 60), 90, W - 90), hy = Math.max(200, y - 110);
 		sfx.play("discover");
-		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(14, x, y);
+		this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(14, x, y);
 		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
 		const rep = slot >= 0 ? { img: gem, glow, ready: false } : null;
 		if (slot >= 0) { this.boardRepairs[slot] = rep; this.updateSlots(); }
 		// salta de la roca…
-		this.tweens.add({ targets: [gem, glow], x: hx, y: hy, scale: 1.2, duration: 380, ease: "Back.easeOut",
+		this.tweens.add({ targets: gem, scale: 1.2 * k, duration: 380, ease: "Back.easeOut" });
+		this.tweens.add({ targets: glow, scale: 1.2, duration: 380, ease: "Back.easeOut" });
+		this.tweens.add({ targets: [gem, glow], x: hx, y: hy, duration: 380, ease: "Back.easeOut",
 			onComplete: () => {
 				if (slot < 0) { this.burstRepair(gem, glow); return; }
 				// …y cae a su casillero
 				const r = this.slotRect(slot);
-				this.tweens.add({ targets: [gem, glow], x: r.cx, y: r.cy, scale: 1.5, delay: 250, duration: 420, ease: "Cubic.easeIn",
+				this.tweens.add({ targets: gem, scale: 1.5 * k, delay: 250, duration: 420, ease: "Cubic.easeIn" });
+				this.tweens.add({ targets: [gem, glow], x: r.cx, y: r.cy, delay: 250, duration: 420, ease: "Cubic.easeIn",
 					onComplete: () => {
 						if (this.boardRepairs[slot] !== rep) return;
 						rep!.ready = true;
 						sfx.play("drop");
-						this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(8, r.cx, r.cy);
+						this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(8, r.cx, r.cy);
 						glow.setScale(1.1).setAlpha(0.55);
 						this.tweens.add({ targets: glow, scale: 1.5, alpha: 0.85, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-						this.tweens.add({ targets: gem, scale: 1.62, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-						this.tapHint(r.cx, r.cy, 0x5cff8a);
+						this.tweens.add({ targets: gem, scale: 1.62 * k, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+						this.tapHint(r.cx, r.cy, 0x4fe8d0);
 					} });
 			} });
 	}
@@ -3797,9 +3802,9 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.killTweensOf([gem, glow]);
 		gem.destroy(); glow.destroy();
 		sfx.play("weakHit");
-		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(18, x, y);
-		this.burstFx.setParticleTint(0x2fbf5a); this.burstFx.explode(12, x, y);
-		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0x8ff0a0, 1).setDepth(47);
+		this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(18, x, y);
+		this.burstFx.setParticleTint(0x2fc9b0); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0x9ff8ec, 1).setDepth(47);
 		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
 		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
 		const key = this.add.image(x, y, "wrenchIcon").setDepth(48).setScale(0.4);
@@ -3812,7 +3817,7 @@ export default class DigTest extends Phaser.Scene {
 					this.hullHp = Math.min(1, this.hullHp + Phaser.Math.FloatBetween(REPAIR_GEM_HEAL[0], REPAIR_GEM_HEAL[1]));
 					save.setHull(this.hullHp);
 					sfx.play("merge", 3);
-					this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(16, tx, ty);
+					this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(16, tx, ty);
 					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
 				}
 			}) });
