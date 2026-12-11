@@ -102,8 +102,9 @@ const RAIL_W = 50;                  // los dos rieles de la palanca
 const HANDLE_H = 148;               // alto del mango
 const LEVER_STEP = 0.05;            // la palanca encaja de 5 en 5 %
 // estilo UI: pizarra oscura, borde claro, acentos dorados
-const PANEL = 0x222c3a, SLOT = 0x131a24;
-const UI_EDGE = 0xa9bccf, UI_EDGE_DARK = 0x0a0e14, UI_HI = 0x34445a, GOLD = 0xf2c94c;
+const PANEL = 0x2a2f36, SLOT = 0x12161c;
+const UI_EDGE = 0x8e969f, UI_EDGE_DARK = 0x0b0d10, UI_HI = 0x454c55, GOLD = 0xf2c94c;
+const UI_EDGE_SH = 0x5d646d, UI_WELL_LIP = 0x4a5159;   // sombra del marco y filo de luz de los casilleros
 
 // ---------- Match (gemas → núcleo) ----------
 type GemShape = "diamond" | "circle" | "triangle" | "hexagon" | "pentagon" | "emerald" | "oval" | "square"
@@ -657,6 +658,7 @@ export default class DigTest extends Phaser.Scene {
 	// candados del tablero
 	private slotOpen: boolean[] = [];
 	private lockImgs: Phaser.GameObjects.Image[] = [];
+	private lockPlates: Phaser.GameObjects.Graphics[] = [];   // placa de metal de los casilleros cerrados
 	private lockTexts: Phaser.GameObjects.Text[] = [];
 	private lockCoins: Phaser.GameObjects.Image[] = [];
 
@@ -1412,9 +1414,9 @@ export default class DigTest extends Phaser.Scene {
 	/** Candados: los que ya puedes pagar laten y su precio se pone verde. */
 	private updateLocks(time: number) {
 		for (let i = 0; i < SLOTS; i++) {
-			if (this.slotOpen[i]) continue;
+			if (this.slotOpen[i]) { if (this.lockPlates[i]?.visible && !this.tweens.isTweening(this.lockPlates[i])) this.lockPlates[i].setVisible(false); continue; }
 			const can = this.coins >= this.lockPrice(i);
-			this.lockTexts[i].setColor(can ? "#9dff6b" : "#c9b27a");
+			this.lockTexts[i].setColor(can ? "#9dff6b" : "#e6e9ec");
 			this.lockCoins[i].setAlpha(can ? 1 : 0.6);
 			this.lockImgs[i].setScale(can ? 1 + 0.08 * Math.sin(time / 160 + i) : 1).setAlpha(can ? 1 : 0.75);
 		}
@@ -1447,6 +1449,8 @@ export default class DigTest extends Phaser.Scene {
 			const lock = this.lockImgs[i];
 			this.lockTexts[i].setVisible(false);
 			this.lockCoins[i].setVisible(false);
+			const plate = this.lockPlates[i];
+			if (plate) this.tweens.add({ targets: plate, alpha: 0, duration: 350, onComplete: () => plate.setVisible(false).setAlpha(1) });
 			this.tweens.killTweensOf(lock);
 			this.tweens.add({
 				targets: lock, y: lock.y - 40, alpha: 0, angle: 30, scale: 1.5, duration: 450, ease: "Cubic.easeOut",
@@ -1533,36 +1537,95 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Panel estilo pizarra: sombra, contorno oscuro, borde claro, cuerpo oscuro con brillo arriba. */
-	private drawPanel(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number) {
+	private drawPanel(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number, rivets = true) {
+		r = Math.min(r, 9);   // placas de metal (maqueta): esquinas casi rectas
 		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(x + 2, y + 7, w, h, r);
 		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x - 3, y - 3, w + 6, h + 6, r + 3);
 		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(x, y, w, h, r);
-		g.fillStyle(0x6f8196, 1); g.fillRoundedRect(x + 2, y + 4, w - 4, h - 6, r - 1);   // sombra del borde
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(x + 2, y + 4, w - 4, h - 6, r - 1);   // sombra del borde
 		g.fillStyle(UI_HI, 1); g.fillRoundedRect(x + 5, y + 5, w - 10, h - 10, Math.max(2, r - 4));
 		g.fillStyle(PANEL, 1); g.fillRoundedRect(x + 5, y + 9, w - 10, h - 14, Math.max(2, r - 4));
+		// remaches en las esquinas del marco
+		if (rivets && w >= 60 && h >= 50) {
+			for (const [rx, ry] of [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + h - 4], [x + w - 4, y + h - 4]]) {
+				g.fillStyle(UI_EDGE_DARK, 0.8); g.fillRect(rx - 1, ry - 1, 3, 3);
+				g.fillStyle(0xd6dbe0, 1); g.fillRect(rx - 1, ry - 1, 2, 2);
+			}
+		}
+	}
+
+	/** Placa de metal en relieve sobre un casillero con candado (maqueta: cerrados en gris, abiertos hundidos). */
+	private drawLockPlate(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number) {
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, y, w, h, 7);
+		g.fillStyle(0x5a616a, 1); g.fillRoundedRect(x + 2, y + 2, w - 4, h - 4, 6);       // filo de luz
+		g.fillStyle(0x23272d, 1); g.fillRoundedRect(x + 4, y + 5, w - 6, h - 7, 5);       // sombra abajo/der.
+		g.fillStyle(0x3b4149, 1); g.fillRoundedRect(x + 4, y + 4, w - 8, h - 9, 5);       // cara de la placa
+		g.fillStyle(0xffffff, 0.05); g.fillRect(x + 8, y + 6, w - 16, 3);
+		for (const [rx, ry] of [[x + 8, y + 8], [x + w - 9, y + 8], [x + 8, y + h - 10], [x + w - 9, y + h - 10]]) {
+			g.fillStyle(0x15181c, 1); g.fillRect(rx, ry + 1, 3, 2);
+			g.fillStyle(0x8e969f, 1); g.fillRect(rx, ry, 2, 2);
+		}
 	}
 
 	/** Casillero hundido: borde oscuro, sombra interior arriba, filo de luz abajo. */
 	private drawWell(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number) {
-		g.fillStyle(0x56687e, 1); g.fillRoundedRect(x - 1, y - 1, w + 2, h + 3, r + 1);   // filo de luz inferior
+		r = Math.min(r, 8);
+		g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(x - 1, y - 1, w + 2, h + 3, r + 1);   // filo de luz inferior
 		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, y, w, h, r);
 		g.fillStyle(SLOT, 1); g.fillRoundedRect(x + 2, y + 5, w - 4, h - 7, r - 2);
-		g.fillStyle(0xffffff, 0.035); g.fillRoundedRect(x + 6, y + h * 0.55, w - 12, h * 0.4 - 4, r - 6);
+		g.fillStyle(0xffffff, 0.035); g.fillRoundedRect(x + 6, y + h * 0.55, w - 12, h * 0.4 - 4, Math.max(1, r - 6));
+	}
+
+	/** Tubos metálicos (maqueta): cilindros sombreados, codos redondeados y bridas en las uniones. */
+	private drawPipes(g: Phaser.GameObjects.Graphics, pipeY: number, pw: number) {
+		const bands = [0x0b0d10, 0x5d646d, 0x9aa2ab, 0xd3d8dd, 0xa7aeb6, 0x6c737c, 0x0b0d10];
+		const fr = [1, 2, 2.5, 1.5, 3, 3, 1];   // grosor relativo de cada banda
+		const tot = fr.reduce((a, b) => a + b, 0);
+		const hRun = (x: number, y: number, w: number) => {   // tramo horizontal (bandas de arriba a abajo)
+			let o = 0;
+			bands.forEach((c, k) => { const t = pw * fr[k] / tot; g.fillStyle(c, 1); g.fillRect(x, y + o, w, t + 0.6); o += t; });
+		};
+		const vRun = (x: number, y: number, h: number, flip = false) => {   // tramo vertical (el borde exterior del codo, afuera)
+			let o = 0;
+			bands.forEach((c, k) => {
+				const t = pw * fr[k] / tot; g.fillStyle(c, 1);
+				g.fillRect(flip ? x + pw - o - t : x + o, y, t + 0.6, h); o += t;
+			});
+		};
+		const elbow = (cx: number, cy: number, sx: number) => {   // codo de 90°: anillos de afuera hacia adentro
+			let o = 0;
+			bands.forEach((c, k) => {
+				g.fillStyle(c, 1);
+				g.slice(cx, cy, pw - o + 0.5, sx > 0 ? Math.PI : -Math.PI / 2, sx > 0 ? Math.PI * 1.5 : 0, false); g.fillPath();
+				o += pw * fr[k] / tot;
+			});
+		};
+		const flange = (x: number, y: number, w: number, h: number) => {
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 1, y - 1, w + 2, h + 2);
+			g.fillStyle(0x7a828b, 1); g.fillRect(x, y, w, h);
+			g.fillStyle(0xd3d8dd, 1); g.fillRect(x, y, w, 2);
+			g.fillStyle(0x3b4149, 1); g.fillRect(x, y + h - 2, w, 2);
+		};
+		const L = CORE_BOX.x - 37, R = CORE_BOX.x + CORE_BOX.w + 37;
+		// izquierda: sale del núcleo, codo y baja al tablero
+		hRun(L + pw, pipeY, CORE_BOX.x - L - pw + 4);
+		elbow(L + pw, pipeY + pw, 1);
+		vRun(L, pipeY + pw, UI_Y - pipeY - pw + 10);
+		flange(L - 3, UI_Y - 14, pw + 6, 8);
+		flange(CORE_BOX.x - 10, pipeY - 3, 8, pw + 6);
+		// derecha (espejo)
+		hRun(CORE_BOX.x + CORE_BOX.w - 4, pipeY, R - pw - (CORE_BOX.x + CORE_BOX.w) + 4);
+		elbow(R - pw, pipeY + pw, -1);
+		vRun(R - pw, pipeY + pw, UI_Y - pipeY - pw + 10, true);
+		flange(R - pw - 3, UI_Y - 14, pw + 6, 8);
+		flange(CORE_BOX.x + CORE_BOX.w + 2, pipeY - 3, 8, pw + 6);
 	}
 
 	private buildMatchPanel() {
 		const g = this.add.graphics().setDepth(30);
 		// "tubería" que une el núcleo con el tablero (primero, para que los paneles tapen sus extremos)
-		const pipeY = CORE_BOX.y + 70, pw = 9;
-		const pipe = (x: number, y: number, w: number, h: number) => {
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 3, y - 3, w + 6, h + 6);
-			g.fillStyle(UI_EDGE, 1); g.fillRect(x, y, w, h);
-			g.fillStyle(0xffffff, 0.35); g.fillRect(x, y, Math.min(w, 3), Math.min(h, 3) === h ? h : 3);
-		};
-		pipe(CORE_BOX.x - 37, pipeY, 37, pw);
-		pipe(CORE_BOX.x - 37, pipeY, pw, UI_Y - pipeY + 10);
-		pipe(CORE_BOX.x + CORE_BOX.w, pipeY, 37, pw);
-		pipe(CORE_BOX.x + CORE_BOX.w + 37 - pw, pipeY, pw, UI_Y - pipeY + 10);
+		const pipeY = CORE_BOX.y + 66, pw = 14;
+		this.drawPipes(g, pipeY, pw);
 		this.drawPanel(g, MATCH_X, UI_Y, MATCH_W, UI_H, 22);
 		this.drawPanel(g, CORE_BOX.x, CORE_BOX.y, CORE_BOX.w, CORE_BOX.h, 18);
 		this.coreLabel = this.add.text(CORE_BOX.x + CORE_BOX.w / 2, CORE_BOX.y + CORE_BOX.h - 26, "", {
@@ -1584,10 +1647,13 @@ export default class DigTest extends Phaser.Scene {
 			}).setOrigin(0.5, 0).setDepth(33));
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
+				const plate = this.add.graphics().setDepth(30.2).setVisible(!open);
+				this.drawLockPlate(plate, r.x, r.y, r.w, r.h);
+				this.lockPlates.push(plate);
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
 				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, fmtPrice(this.lockPrice(i)), {
-					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#e6e9ec", stroke: "#0a0e14", strokeThickness: 4
 				}).setOrigin(0, 0.5).setDepth(33).setVisible(!open));
 			}
 			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
@@ -2232,10 +2298,11 @@ export default class DigTest extends Phaser.Scene {
 	private buildCrusher() {
 		const r = this.crushRect();
 		const g = this.add.graphics().setDepth(30);
-		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
-		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
-		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
-		g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 8);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 8);
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 7);
+		g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 6);
 		// franja de peligro abajo
 		const sx = r.x + 6, sw = r.w - 12, sy = r.y + r.h - 15, sh = 8;
 		g.fillStyle(0xf2c94c, 1); g.fillRect(sx, sy, sw, sh);
@@ -2842,10 +2909,11 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.add.graphics().setDepth(30);
 		for (let k = 0; k < MOD_SLOTS; k++) {
 			const r = this.modRect(k);
-			g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
-			g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
-			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+			g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 8);
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+			g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 8);
+			g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 7);
+			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 6);
 			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
 				.setInteractive({ useHandCursor: true })
 				.on("pointerdown", () => this.useMod(k));
@@ -4583,19 +4651,31 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Botón de silencio arriba a la izquierda (también tecla M). */
 	private buildMuteButton() {
-		const bg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		const bg = this.metalButtonBg(58);
 		this.muteIcon = this.add.graphics();
 		this.muteBtn = this.add.container(48, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.muteBtn.on("pointerdown", () => this.toggleMute());
 		this.drawMuteIcon();
 		// música: botón propio al lado (también tecla B)
-		const mbg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		const mbg = this.metalButtonBg(58);
 		this.musicIcon = this.add.graphics();
 		this.musicBtn = this.add.container(48 + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.musicBtn.on("pointerdown", () => this.toggleMusic());
 		this.drawMusicIcon();
+	}
+
+	/** Fondo de botón cuadrado de metal (maqueta): marco gris, cara oscura y remaches. */
+	private metalButtonBg(size: number) {
+		const g = this.add.graphics(), h = size / 2;
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(-h + 2, -h + 5, size, size, 9);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(-h - 2, -h - 2, size + 4, size + 4, 10);
+		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(-h, -h, size, size, 8);
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(-h + 2, -h + 3, size - 4, size - 5, 7);
+		g.fillStyle(PANEL, 1); g.fillRoundedRect(-h + 4, -h + 4, size - 8, size - 8, 6);
+		g.fillStyle(0xffffff, 0.06); g.fillRoundedRect(-h + 6, -h + 6, size - 12, (size - 12) / 2, 4);
+		return g;
 	}
 
 	private musicBtn!: Phaser.GameObjects.Container;
@@ -4700,12 +4780,14 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.add.graphics().setDepth(30);
 		this.drawPanel(g, x, y, w, h, 18);
 		this.drawWell(g, x + 10, y + 12, w - 20, h - 22, 10);
+		// placa del mundo y la profundidad (maqueta): marco propio encima del minimapa
+		this.drawPanel(g, x + 6, y - 66, w - 12, 56, 8, false);
 		this.miniG = this.add.graphics().setDepth(31);
 		this.miniRockG = this.add.graphics().setDepth(32.5);
-		this.miniDepth = this.add.text(x + w / 2, y - 6, "0m", {
+		this.miniDepth = this.add.text(x + w / 2, y - 14, "0m", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5, 1).setDepth(31);
-		this.worldText = this.add.text(x + w / 2, y - 32, `MUNDO ${this.world}`, {
+		this.worldText = this.add.text(x + w / 2, y - 40, `MUNDO ${this.world}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 1).setDepth(31);
 		this.miniFinalLabel = this.add.text(0, 0, "", {
@@ -4833,9 +4915,9 @@ export default class DigTest extends Phaser.Scene {
 		// ranuras oscuras de las barras
 		for (let i = 0; i < 3; i++) {
 			const r = this.speedBarRect(i);
-			g.fillStyle(0x56687e, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, r.w / 2 + 1);
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, r.w / 2);
-			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, r.w / 2 - 2);
+			g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, 6);
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 5);
+			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 4);
 		}
 		this.speedNeedle = this.add.graphics().setDepth(31);
 		this.speedText = this.add.text(x + w / 2, y + 30, "", {
@@ -4859,13 +4941,13 @@ export default class DigTest extends Phaser.Scene {
 			const fh = Math.max(r.w - 4, (r.h - 5) * f);
 			const top = r.y + 3 + (r.h - 5) - fh;
 			g.fillStyle(SPEED_BARS[i].color, 1);
-			g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, (r.w - 4) / 2);
+			g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
 			g.fillStyle(0xffffff, 0.35);                       // brillo lateral
 			g.fillRoundedRect(r.x + 6, top + 4, 5, Math.max(2, fh - 10), 2);
 			// sobre velocidad / boost: la barra roja destella
 			if (i === 2 && (v > max || boosting) && Math.floor(time / 90) % 2 === 0) {
 				g.fillStyle(0xffffff, 0.35);
-				g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, (r.w - 4) / 2);
+				g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
 			}
 		}
 		// marca: la velocidad máxima posible con este núcleo (palanca al 100 %, sin boost)
