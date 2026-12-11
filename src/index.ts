@@ -34,7 +34,11 @@ window.addEventListener('load', async function () {
 		width: 720,
 		height: 1280,
 		backgroundColor: "#2f2f2f",
+		// Phaser mide su contenedor #game (no el body): en iOS, con el body como padre,
+		// usa una altura 100vh que incluye la barra de Safari y corta la parte de abajo.
+		parent: "game",
 		scale: {
+			expandParent: false,
 			mode: Phaser.Scale.ScaleModes.FIT,
 			autoCenter: Phaser.Scale.Center.CENTER_BOTH
 		},
@@ -42,4 +46,12 @@ window.addEventListener('load', async function () {
 	});
 
 	game.scene.start("Boot");
+
+	// Reajustar en cuanto cambia el alto visible (barras del navegador, giro, iframe).
+	const refit = () => game.scale.refresh();
+	window.visualViewport?.addEventListener("resize", refit);
+	const holder = document.getElementById("game");
+	if (holder && "ResizeObserver" in window) {
+		new ResizeObserver(refit).observe(holder);
+	}
 });
