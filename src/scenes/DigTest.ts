@@ -620,6 +620,10 @@ export default class DigTest extends Phaser.Scene {
 	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
 	private bitSmokeT = 0;
 	private bitHinted = false;
+	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
+	private bitAlarmAt = 0;
+	private bitSlotG!: Phaser.GameObjects.Graphics;   // rota: casilleros con gema titilan
+	private bitHandAt = 0;
 	private bitSparkT = 0;
 	private hullHp = 1;                 // 0..1, igual a save.hull() (0 = averiado: se lo lleva la grúa al taller)
 	private hullShown = 1;
@@ -841,6 +845,12 @@ export default class DigTest extends Phaser.Scene {
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
 		this.bitG = this.add.graphics().setDepth(9);
+		this.bitSlotG = this.add.graphics().setDepth(34.3);
+		// aviso de broca rota: círculo rojo con una llave, sobre la broca
+		this.bitWarn = this.add.container(W / 2, TIP_Y - 130, [
+			this.add.circle(0, 0, 38, 0x2a0606, 0.85).setStrokeStyle(5, 0xff3b30, 1),
+			this.add.image(0, 0, "wrenchIcon").setScale(1.25),
+		]).setDepth(12).setVisible(false);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
 		this.alertLevel = 0;
 		this.leverZoneG = this.add.graphics().setDepth(30.5);
@@ -3372,6 +3382,7 @@ export default class DigTest extends Phaser.Scene {
 	private breakBit() {
 		sfx.play("coreShatter");
 		sfx.play("rockSmash");
+		this.bitAlarmAt = this.time.now + 600; this.bitHandAt = this.time.now + 900;   // alarma y manito enseguida
 		this.chunkFx.explode(18, W / 2, TIP_Y - 30);
 		this.sparkFx.explode(40, W / 2, TIP_Y - 20);
 		this.steamFx.explode(12, W / 2, TIP_Y - 120);
@@ -3427,13 +3438,32 @@ export default class DigTest extends Phaser.Scene {
 			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
 			g.strokeCircle(W / 2, TIP_Y - 110, over ? 104 : 96);
 		}
-		// pista (una vez por mundo, y otra al romperse): manito que lleva una gema a la broca
-		if (this.bitHp < 0.35 && !this.bitHinted && !this.drag && !this.tutObjs.length && !this.exiting) {
+		// pista: manito que lleva una gema a la broca (una vez al bajar del 35 %; rota, se repite cada ~5 s)
+		const handDue = broken ? time >= this.bitHandAt : this.bitHp < 0.35 && !this.bitHinted;
+		if (handDue && !this.drag && !this.tutObjs.length && !this.exiting) {
 			const i = this.tokens.slice(0, SLOTS).findIndex((t, k) => t && this.canDrag(k));
 			if (i >= 0) {
 				this.bitHinted = true;
+				this.bitHandAt = time + 5000;
 				const r = this.slotRect(i);
 				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110, this.tokens[i]!.color);
+			}
+		}
+		// rota: alarma cada ~4 s, llave que late sobre la broca y casilleros con gema que titilan en verde
+		const warn = broken && !this.exiting;
+		this.bitWarn.setVisible(warn);
+		this.bitSlotG.clear();
+		if (warn) {
+			if (time >= this.bitAlarmAt) { sfx.play("bitAlarm"); this.bitAlarmAt = time + 4000; }
+			const k = 0.5 + 0.5 * Math.sin(time / 140);
+			this.bitWarn.setScale(0.92 + 0.16 * k).setAngle(Math.sin(time / 260) * 10);
+			this.bitWarn.y = TIP_Y - 130 + this.drill.y;
+			const sg = this.bitSlotG;
+			sg.lineStyle(4, 0x9dff6b, 0.35 + 0.5 * k);
+			for (let i = 0; i < SLOTS; i++) {
+				if (!this.tokens[i] || !this.canDrag(i)) continue;
+				const r = this.slotRect(i);
+				sg.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12);
 			}
 		}
 		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
