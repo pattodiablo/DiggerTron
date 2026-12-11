@@ -86,6 +86,11 @@ const ROWS = 12, NCHUNKS = 4;       // 4 × 480 = 1920 px > 1280 + un chunk
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
 const TIP_Y = 690;                  // punta del taladro en pantalla
 const BASE_SPEED = 130;
+const LAUNCH_ARM_ROW = 920;          // fila (en px del arte base_fondo, 1494 de alto) del centro del recorrido de los brazos (borde de arriba)
+const LAUNCH_ARM_RANGE = 200;        // px (del arte de la base) que suben y bajan
+const LAUNCH_ARM_MS = 1700;          // ms de cada subida o bajada
+const LAUNCH_ARM_DESFASE = 650;      // ms que el brazo derecho va atrasado respecto del izquierdo
+const LAUNCH_ARM_SCALE = 0.53;       // el PSD de los brazos (1024 de ancho) a la escala del arte de la base (701)
 const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
@@ -505,6 +510,8 @@ export default class DigTest extends Phaser.Scene {
 	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
 	private launchBase?: Phaser.GameObjects.Image;
 	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
+	// brazos de la base (arte/brazosAimadosBase.psd): suben y bajan por los andamios, pegados a la base
+	private launchArms: { img: Phaser.GameObjects.Image; bob: { y: number } }[] = [];
 
 	// taladro
 	private drilling = false;
@@ -783,6 +790,17 @@ export default class DigTest extends Phaser.Scene {
 		this.launchBaseFront = this.textures.exists("launchBaseFront")
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
+		this.launchArms = [];
+		if (this.launchBase) {
+			const s = this.launchBase.scaleX * LAUNCH_ARM_SCALE;
+			([["launchArmL", 0, 0], ["launchArmR", 1, LAUNCH_ARM_DESFASE]] as const).forEach(([key, side, delay]) => {
+				if (!this.textures.exists(key)) return;
+				const img = this.add.image(side ? W : 0, 0, key).setOrigin(side, 0).setScale(s).setDepth(1.05);
+				const bob = { y: -LAUNCH_ARM_RANGE / 2 };
+				this.tweens.add({ targets: bob, y: LAUNCH_ARM_RANGE / 2, duration: LAUNCH_ARM_MS, delay, ease: "Sine.easeInOut", yoyo: true, repeat: -1 });
+				this.launchArms.push({ img, bob });
+			});
+		}
 
 		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
@@ -1136,6 +1154,11 @@ export default class DigTest extends Phaser.Scene {
 			const by = -cam + LAUNCH_BASE_SINK;
 			this.launchBase.setY(by).setVisible(by > 0);
 			this.launchBaseFront?.setY(by).setVisible(by > 0);
+			const bs = this.launchBase.scaleY;
+			for (const a of this.launchArms) {
+				const ay = by - (this.launchBase.height - LAUNCH_ARM_ROW - a.bob.y) * bs;
+				a.img.setY(ay).setVisible(ay + a.img.displayHeight > 0 && by > 0);
+			}
 		}
 		this.rocks.forEach(r => {
 			const y = r.row * T - cam;
