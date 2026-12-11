@@ -568,6 +568,7 @@ export default class DigTest extends Phaser.Scene {
 
 	// bichos
 	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
+	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean } | null)[] = [];   // gemas de reparación en el tablero
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Text } | null)[] = [];
 	private bugTipShown = false;
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
@@ -718,7 +719,7 @@ export default class DigTest extends Phaser.Scene {
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -1543,6 +1544,7 @@ export default class DigTest extends Phaser.Scene {
 				.setInteractive({ useHandCursor: true })
 				.on("pointerdown", (p: Phaser.Input.Pointer) => {
 					if (i < SLOTS && this.boardBugs[i]) this.squashBug(i);
+					else if (i < SLOTS && this.boardRepairs[i]) this.popRepairGem(i);
 					else if (i < SLOTS && !this.slotOpen[i]) this.tryBuySlot(i);
 					else this.startDrag(i, p);
 				});
@@ -2680,7 +2682,7 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- modificadores ----------
 
 	private slotBlocked(i: number) {
-		return !!this.boardBugs[i];
+		return !!this.boardBugs[i] || !!this.boardRepairs[i];
 	}
 
 	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
@@ -3560,24 +3562,66 @@ export default class DigTest extends Phaser.Scene {
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
 	}
 
-	/** Gema de reparación: salta de la roca, flota brillando y vuela a la barra del casco (tocarla la adelanta). */
+	/**
+	 * Gema de reparación: salta de la roca y cae en un casillero libre del tablero (lo ocupa, como un bicho).
+	 * Al tocarla estalla y suelta una llave de tuerca que vuela a la barra del casco y lo repara.
+	 * Con el tablero lleno estalla en el aire y suelta la llave igual (no se pierde).
+	 */
 	private dropRepairGem(x: number, y: number) {
-		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
 		const glow = this.add.image(x, y, "softGlow").setTint(0x5cff8a).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
 		const gem = this.add.image(x, y, "repairGem").setDepth(46).setScale(0.2);
-		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-90, 90), 90, W - 90), hy = Math.max(200, y - 130);
+		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-60, 60), 90, W - 90), hy = Math.max(200, y - 110);
 		sfx.play("discover");
 		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(14, x, y);
-		let gone = false;
-		const fly = () => {
-			if (gone) return;
-			gone = true;
-			this.tweens.killTweensOf([gem, glow]);
-			this.tweens.add({ targets: glow, x: tx, y: ty, scale: 0.4, alpha: 0, duration: 480, ease: "Cubic.easeIn" });
-			this.tweens.add({
-				targets: gem, x: tx, y: ty, scale: 0.5, angle: 360, duration: 480, ease: "Cubic.easeIn",
+		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
+		const rep = slot >= 0 ? { img: gem, glow, ready: false } : null;
+		if (slot >= 0) { this.boardRepairs[slot] = rep; this.updateSlots(); }
+		// salta de la roca…
+		this.tweens.add({ targets: [gem, glow], x: hx, y: hy, scale: 1.2, duration: 380, ease: "Back.easeOut",
+			onComplete: () => {
+				if (slot < 0) { this.burstRepair(gem, glow); return; }
+				// …y cae a su casillero
+				const r = this.slotRect(slot);
+				this.tweens.add({ targets: [gem, glow], x: r.cx, y: r.cy, scale: 1.5, delay: 250, duration: 420, ease: "Cubic.easeIn",
+					onComplete: () => {
+						if (this.boardRepairs[slot] !== rep) return;
+						rep!.ready = true;
+						sfx.play("drop");
+						this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(8, r.cx, r.cy);
+						glow.setScale(1.1).setAlpha(0.55);
+						this.tweens.add({ targets: glow, scale: 1.5, alpha: 0.85, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+						this.tweens.add({ targets: gem, scale: 1.62, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+						this.tapHint(r.cx, r.cy, 0x5cff8a);
+					} });
+			} });
+	}
+
+	/** Toque en el casillero con gema de reparación: estalla y suelta la llave. */
+	private popRepairGem(i: number) {
+		const rep = this.boardRepairs[i];
+		if (!rep || !rep.ready) return;
+		this.boardRepairs[i] = null;
+		this.updateSlots();
+		this.burstRepair(rep.img, rep.glow);
+	}
+
+	/** Estallido verde de la gema y la llave de tuerca que gira y vuela a la barra del casco; al llegar repara. */
+	private burstRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image) {
+		const x = gem.x, y = gem.y;
+		this.tweens.killTweensOf([gem, glow]);
+		gem.destroy(); glow.destroy();
+		sfx.play("weakHit");
+		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(18, x, y);
+		this.burstFx.setParticleTint(0x2fbf5a); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0x8ff0a0, 1).setDepth(47);
+		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
+		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
+		const key = this.add.image(x, y, "wrenchIcon").setDepth(48).setScale(0.4);
+		this.tweens.add({ targets: key, y: y - 70, scale: 1.4, angle: 200, duration: 300, ease: "Back.easeOut",
+			onComplete: () => this.tweens.add({
+				targets: key, x: tx, y: ty, scale: 0.8, angle: 560, duration: 520, delay: 80, ease: "Cubic.easeIn",
 				onComplete: () => {
-					gem.destroy(); glow.destroy();
+					key.destroy();
 					if (this.towing || this.exiting) return;
 					this.hullHp = Math.min(1, this.hullHp + Phaser.Math.FloatBetween(REPAIR_GEM_HEAL[0], REPAIR_GEM_HEAL[1]));
 					save.setHull(this.hullHp);
@@ -3585,13 +3629,7 @@ export default class DigTest extends Phaser.Scene {
 					this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(16, tx, ty);
 					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
 				}
-			});
-		};
-		gem.setInteractive({ useHandCursor: true }).on("pointerdown", fly);
-		this.tweens.add({ targets: gem, x: hx, y: hy, scale: 1.25, duration: 420, ease: "Back.easeOut" });
-		this.tweens.add({ targets: glow, x: hx, y: hy, scale: 1.4, duration: 420, ease: "Back.easeOut",
-			onComplete: () => this.tweens.add({ targets: glow, scale: 1.8, alpha: 0.5, duration: 300, yoyo: true, repeat: -1 }) });
-		this.time.delayedCall(1300, fly);
+			}) });
 	}
 
 	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
@@ -5241,6 +5279,18 @@ export default class DigTest extends Phaser.Scene {
 			wrench("#0b3a1a", 10, 10, 7); wrench("#ffffff", 6, 7, 4.5);
 			ctx.fillStyle = "#2fbf5a"; ctx.save(); ctx.translate(31, 17); ctx.rotate(-Math.PI / 4); ctx.fillRect(-3, -10, 6, 8); ctx.restore();   // boca de la llave
 			ctx.fillStyle = "#2fbf5a"; ctx.beginPath(); ctx.arc(14, 34, 2, 0, Math.PI * 2); ctx.fill();
+		}, false);
+		// llave de tuerca (sale al reventar la gema de reparación)
+		this.canvasTex("wrenchIcon", 40, 40, ctx => {
+			const wrench = (c: string, w: number, head: number, tail: number) => {
+				ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = "round";
+				ctx.beginPath(); ctx.moveTo(9, 31); ctx.lineTo(25, 15); ctx.stroke();
+				ctx.fillStyle = c; ctx.beginPath(); ctx.arc(28, 12, head, 0, Math.PI * 2); ctx.fill();
+				ctx.beginPath(); ctx.arc(9, 31, tail, 0, Math.PI * 2); ctx.fill();
+			};
+			wrench("#0b3a1a", 11, 11, 8); wrench("#e8edf3", 7, 8, 5);
+			ctx.save(); ctx.translate(28, 12); ctx.rotate(-Math.PI / 4); ctx.clearRect(-3.5, -12, 7, 9); ctx.restore();   // boca de la llave
+			ctx.fillStyle = "#0b3a1a"; ctx.beginPath(); ctx.arc(9, 31, 2.2, 0, Math.PI * 2); ctx.fill();
 		}, false);
 		this.canvasTex("star", 16, 16, ctx => {
 			ctx.fillStyle = "#ffffff";
