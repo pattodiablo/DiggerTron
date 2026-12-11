@@ -63,6 +63,26 @@
                 "key": "rockSpiderLegs"
             },
             {
+                "url": "assets/jefes/tardigradoRoca.png",
+                "type": "image",
+                "key": "rockTardigrade"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_cuerpo.png",
+                "type": "image",
+                "key": "rockTardigradeBody"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_patas.png",
+                "type": "image",
+                "key": "rockTardigradeLegs"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_patas.json",
+                "type": "json",
+                "key": "rockTardigradeLegs"
+            },
+            {
                 "url": "assets/base_fondo.jpg",
                 "type": "image",
                 "key": "launchBase"

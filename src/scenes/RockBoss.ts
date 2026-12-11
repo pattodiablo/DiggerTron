@@ -23,6 +23,8 @@ export const ROCK_BOSS_TEX = "rockBoss";
 export const ROCK_SPIDER_TEX = "rockSpider";               // araña completa
 export const ROCK_SPIDER_BODY = "rockSpiderBody";          // solo cuerpo (mismo lienzo)
 export const ROCK_SPIDER_LEGS = "rockSpiderLegs";          // solo patas (mismo lienzo) + json con cada pata
+// tardígrado de roca (arte/tardigradoRoca.png, mismo script con radio 14): igual que la araña
+export const ROCK_TARDI_TEX = "rockTardigrade", ROCK_TARDI_BODY = "rockTardigradeBody", ROCK_TARDI_LEGS = "rockTardigradeLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
 
 interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number }
@@ -284,7 +286,7 @@ class RockBossKind {
 }
 
 /**
- * Los jefes rocosos disponibles (bicho y araña). DigTest habla solo con esta clase:
+ * Los jefes rocosos disponibles (bicho, araña y tardígrado), en turno: bicho → araña → tardígrado → bicho… DigTest habla solo con esta clase:
  * elige el tipo al crear el jefe y luego cada llamada va al tipo que vistió esa imagen.
  */
 export class RockBossFx {
@@ -294,12 +296,13 @@ export class RockBossFx {
 		this.kinds = [
 			new RockBossKind(scene, { tex: ROCK_BOSS_TEX, bodyW: 250 }),
 			new RockBossKind(scene, { tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285 }),
+			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
 		].filter(k => k.available);
 	}
 
 	get available() { return this.kinds.length > 0; }
 
-	/** Tipo de jefe para el n-ésimo jefe (se alternan). */
+	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
 	pick(n: number) { return this.kinds.length ? ((n % this.kinds.length) + this.kinds.length) % this.kinds.length : -1; }
 
 	scaleOf(kind: number) { return this.kinds[kind]?.scale ?? 1; }

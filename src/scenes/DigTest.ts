@@ -3028,8 +3028,9 @@ export default class DigTest extends Phaser.Scene {
 		for (let k = -1; k <= ROCK_ROWS + (red ? 2 : 0); k++) this.noGemRows.add(row + k);
 		const x = W / 2 + rng.between(-20, 20);
 		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
-		// los tipos de jefe se alternan (bicho, araña, bicho…) según el número aproximado de jefe en el mundo
-		const kind = boss ? this.bossFx.pick(Math.round((row - RED_FROM) / BOSS_EVERY)) : -1;
+		// los tipos de jefe se turnan (bicho, araña, tardígrado…) según el número aproximado de jefe en el mundo;
+		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
+		const kind = boss ? this.bossFx.pick(Math.round((row - RED_FROM) / BOSS_EVERY) + this.world - 1) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }

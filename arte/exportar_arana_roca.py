@@ -6,7 +6,9 @@ Exporta arte/aranaRoca.jpg (pixel art sobre verde croma, JPEG) -> static/assets/
   aranaRoca_patas.png   solo patas (mismo lienzo)
   aranaRoca_patas.json  rectángulo y pivote (unión con el cuerpo) de cada pata, para animarlas
 Quita el verde con un margen para el halo de compresión (y lo "des-tiñe" en los bordes).
-Uso (desde la raíz): python3 arte/exportar_arana_roca.py [entrada] [carpeta_salida]
+Uso (desde la raíz): python3 arte/exportar_arana_roca.py [entrada] [carpeta_salida] [nombre] [radio_cuerpo]
+  Sirve también para otros bichos con patas: p. ej. el tardígrado
+  python3 arte/exportar_arana_roca.py arte/tardigradoRoca.png static/assets/jefes tardigradoRoca 12
 Requiere Pillow y numpy.
 """
 import json, os, sys
@@ -17,6 +19,8 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "arte", "aranaRoca.jpg")
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "static", "assets", "jefes")
+NAME = sys.argv[3] if len(sys.argv) > 3 else "aranaRoca"
+RAD = int(sys.argv[4]) if len(sys.argv) > 4 else 7      # más grande = patas más gruesas se separan del cuerpo
 DOWN = 4          # el JPEG viene con píxeles de ~8 px: se deja a la mitad de esa resolución
 
 
@@ -94,7 +98,7 @@ solid, col = solid[y0:y1, x0:x1], col[y0:y1, x0:x1]
 h, w = solid.shape
 
 # cuerpo = lo que sobrevive a una apertura gruesa (las patas son finas)
-body = dilate(erode(solid, 7), 7) & solid
+body = dilate(erode(solid, RAD), RAD) & solid
 lab, n = components(body)
 if n > 1:   # quedarse con lo grande
     sizes = [(lab == i).sum() for i in range(1, n + 1)]
@@ -129,8 +133,8 @@ def save(mask, name):
 
 
 os.makedirs(OUT, exist_ok=True)
-save(solid, "aranaRoca.png")
-save(body, "aranaRoca_cuerpo.png")
-save(legs, "aranaRoca_patas.png")
-json.dump({"w": w, "h": h, "legs": legs_info}, open(os.path.join(OUT, "aranaRoca_patas.json"), "w"), indent=1)
+save(solid, f"{NAME}.png")
+save(body, f"{NAME}_cuerpo.png")
+save(legs, f"{NAME}_patas.png")
+json.dump({"w": w, "h": h, "legs": legs_info}, open(os.path.join(OUT, f"{NAME}_patas.json"), "w"), indent=1)
 print(f"{w}x{h}, {len(legs_info)} patas")
