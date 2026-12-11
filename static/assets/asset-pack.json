@@ -22,6 +22,11 @@
                 "key": "coinHud"
             },
             {
+                "url": "assets/check.png",
+                "type": "image",
+                "key": "checkIcon"
+            },
+            {
                 "type": "atlas",
                 "key": "vehiculo",
                 "textureURL": "assets/vehiculo/vehiculo.png",
