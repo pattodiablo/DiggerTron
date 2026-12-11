@@ -91,6 +91,13 @@
                 "url": "assets/base_frente.png",
                 "type": "image",
                 "key": "launchBaseFront"
+            },
+            {
+                "type": "audio",
+                "key": "sfx_laserFire",
+                "url": [
+                    "assets/audio/FinalLaser.mp3"
+                ]
             }
         ]
     },
