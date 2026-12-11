@@ -67,6 +67,7 @@ import { TunnelWalls } from "./TunnelWalls";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
+import { BossDrones, DRONE_BITE } from "./BossDrones";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -681,6 +682,7 @@ export default class DigTest extends Phaser.Scene {
 	private laserBeam: Phaser.GameObjects.Graphics | null = null;
 	private laserHinted = false;
 	private laserBurning = false;      // el rayo está quemando al guardián
+	private drones!: BossDrones;       // bichitos que el guardián pega al casco
 	private laserNagAt = 0;
 
 	// partida guardada (Progress.ts)
@@ -809,6 +811,7 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
 		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		this.drones = new BossDrones(this);
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
 		this.hullSkin.set(this.hullHp);
@@ -1168,6 +1171,7 @@ export default class DigTest extends Phaser.Scene {
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.updateHull(time, dt, moving);
+		this.updateDrones(time, dt);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
@@ -2551,6 +2555,7 @@ export default class DigTest extends Phaser.Scene {
 	/** El rayo: de la punta del taladro hacia abajo. */
 	private shootBeam() {
 		sfx.play("laserFire");
+		this.zapAllDrones();
 		const beam = this.laserBeam = this.add.graphics().setPosition(W / 2, 0).setDepth(9.7).setBlendMode(Phaser.BlendModes.ADD);
 		const y0 = TIP_Y - 20, len = H - y0;
 		beam.fillStyle(LASER_COLOR, 0.3); beam.fillRect(-85, y0, 170, len);
@@ -3428,6 +3433,63 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	// =====================================================================
+	// Drones del guardián: se pegan al casco y lo carcomen (láser: todos fuera; fusión: uno o algunos)
+	// =====================================================================
+
+	private updateDrones(time: number, dt: number) {
+		const r = this.blockingRock();
+		const fighting = !!r && !!r.final && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive && !this.laserBurning;
+		const from = fighting ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
+		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
+		if (this.drones.update(dt, fighting, from, rig, time) && from) {
+			// aviso: la boca del guardián se abre un instante (anillo rojo) y sale el bicho
+			sfx.play("bossDrop");
+			const ring = this.add.circle(from.x, from.y, 16).setStrokeStyle(5, 0xff3b30, 1).setDepth(9.9);
+			this.tweens.add({ targets: ring, scale: 3, alpha: 0, duration: 380, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+			this.chunkFx.explode(4, from.x, from.y);
+		}
+		const n = this.drones.stuck;
+		if (n <= 0) return;
+		this.damageHull(DRONE_BITE * n * dt);
+		for (const d of this.drones.pick(n)) {
+			if (Math.random() < dt * 1.2) { this.sparkFx.explode(2, d.img.x, d.img.y + 6); if (Math.random() < 0.3) sfx.play("bugHit"); }
+		}
+	}
+
+	/** El mega láser fríe a todos los drones pegados. */
+	private zapAllDrones() {
+		if (this.drones.alive <= 0) return;
+		this.starFx.setParticleTint(LASER_COLOR);
+		for (const d of this.drones.pick(99)) this.starFx.explode(8, d.img.x, d.img.y);
+		this.drones.killAll(LASER_COLOR);
+		sfx.play("bugSquash");
+	}
+
+	/** Cada fusión manda una chispa del color de la gema que revienta 1 drone (2 desde Lv.4, 3 desde Lv.6). */
+	private mergeZapDrones(slot: number, type: number) {
+		if (this.drones.alive <= 0) return;
+		const tier = tierOf(type);
+		const targets = this.drones.pick(1 + (tier >= 3 ? 1 : 0) + (tier >= 5 ? 1 : 0), true);
+		const s = this.slotRect(slot), col = TIER_COLORS[tier];
+		targets.forEach((d, i) => {
+			const orb = this.add.image(s.cx, s.cy, "star").setTint(col).setDepth(48).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
+			const o = { t: 0 };
+			this.tweens.add({
+				targets: o, t: 1, duration: 300, delay: 60 + i * 90, ease: "Cubic.easeIn",
+				onUpdate: () => orb.setPosition(Phaser.Math.Linear(s.cx, d.img.x, o.t), Phaser.Math.Linear(s.cy, d.img.y, o.t)).setScale(2.2 + o.t),
+				onComplete: () => {
+					orb.destroy();
+					if (!d.img.active) return;
+					this.starFx.setParticleTint(col); this.starFx.explode(10, d.img.x, d.img.y);
+					this.sparkFx.explode(6, d.img.x, d.img.y);
+					sfx.play("bugSquash");
+					this.drones.kill(d, col);
+				}
+			});
+		});
+	}
+
+	// =====================================================================
 	// Casco (hull): daño general del vehículo, aparte de la broca
 	// =====================================================================
 
@@ -3536,6 +3598,7 @@ export default class DigTest extends Phaser.Scene {
 	private breakdown() {
 		if (this.towing) return;
 		this.towing = true;
+		this.drones.killAll(0xffffff);
 		this.grinding = false;
 		sfx.play("coreShatter"); sfx.play("rockSmash");
 		this.chunkFx.explode(26, W / 2, TIP_Y - 200);
@@ -3877,6 +3940,7 @@ export default class DigTest extends Phaser.Scene {
 	private worldExit(bottomPx: number) {
 		if (this.exiting) return;
 		this.exiting = true;
+		this.drones.killAll(0xffffff);
 		this.heat = 0; this.overheatMs = 0;
 		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
 		this.cameras.main.flash(300, 255, 255, 255);
@@ -3985,6 +4049,7 @@ export default class DigTest extends Phaser.Scene {
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (this.grinding && rock && slot >= 0) this.mergeStrike(rock, slot, type);
+		if (slot >= 0) this.mergeZapDrones(slot, type);
 	}
 
 	/** Descarga de energía desde el casillero de la fusión hasta la roca: le quita vida de golpe. */
