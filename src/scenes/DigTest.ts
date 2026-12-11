@@ -238,7 +238,8 @@ const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
 // DESGASTE DE BROCA (vida 0..1). Se gasta al chocar fuerte y al moler rocas duras; × broca equipada × Blindaje.
-const BIT_IMPACT = 0.008, BIT_IMPACT_EXP = 1.2;   // choque: BIT_IMPACT × (m/s)^EXP (a 15 m/s ≈ 21 %)
+const BIT_WEAR_SCALE = 0.5;         // escala global del desgaste (Pat, 11 dic: probar con la mitad)
+const BIT_IMPACT = 0.008, BIT_IMPACT_EXP = 1.2;   // choque: BIT_IMPACT × (m/s)^EXP (a 15 m/s ≈ 21 %, × BIT_WEAR_SCALE)
 const BIT_ONESHOT = 0.003;          // atravesar una roca normal de un golpe casi no la gasta
 const BIT_GRIND = 0.004;            // /s moliendo roca normal (× palanca)
 const BIT_GRIND_RED = 0.014;        // /s moliendo jefe en fase roja (× palanca, × 1 + 2·calor)
@@ -3567,7 +3568,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Gasta la broca (cantidad base: se multiplica por la broca equipada y el Blindaje). */
 	private wearBit(base: number) {
 		if (this.bitHp <= 0 || base <= 0 || this.exiting) return;
-		this.bitHp = Math.max(0, this.bitHp - base * upg.bitWear() * upg.armor());
+		this.bitHp = Math.max(0, this.bitHp - base * BIT_WEAR_SCALE * upg.bitWear() * upg.armor());
 		if (this.bitHp <= 0) this.breakBit();
 	}
 
