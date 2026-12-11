@@ -745,7 +745,7 @@ export default class DigTest extends Phaser.Scene {
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
-		this.lockImgs = []; this.lockTexts = []; this.lockCoins = [];
+		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
@@ -1455,7 +1455,13 @@ export default class DigTest extends Phaser.Scene {
 			this.lockTexts[i].setVisible(false);
 			this.lockCoins[i].setVisible(false);
 			const plate = this.lockPlates[i];
-			if (plate) this.tweens.add({ targets: plate, alpha: 0, duration: 350, onComplete: () => plate.setVisible(false).setAlpha(1) });
+			// la tapa se desprende: salta un poco, gira y cae desvaneciéndose, dejando el hueco oscuro
+			if (plate) {
+				plate.setDepth(35.5);
+				this.tweens.add({ targets: plate, y: plate.y - 14, scale: 1.06, duration: 120, ease: "Quad.easeOut",
+					onComplete: () => this.tweens.add({ targets: plate, y: plate.y + 90, angle: i % 2 ? -18 : 18, alpha: 0, scale: 0.9,
+						duration: 420, ease: "Quad.easeIn", onComplete: () => plate.setVisible(false) }) });
+			}
 			this.tweens.killTweensOf(lock);
 			this.tweens.add({
 				targets: lock, y: lock.y - 40, alpha: 0, angle: 30, scale: 1.5, duration: 450, ease: "Cubic.easeOut",
@@ -1652,8 +1658,9 @@ export default class DigTest extends Phaser.Scene {
 			}).setOrigin(0.5, 0).setDepth(33));
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
-				const plate = this.add.graphics().setDepth(30.2).setVisible(!open);
-				this.drawLockPlate(plate, r.x, r.y, r.w, r.h);
+				// centrada en el casillero para poder girarla al desprenderse
+				const plate = this.add.graphics({ x: r.cx, y: r.cy }).setDepth(30.2).setVisible(!open);
+				this.drawLockPlate(plate, -r.w / 2, -r.h / 2, r.w, r.h);
 				this.lockPlates.push(plate);
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
