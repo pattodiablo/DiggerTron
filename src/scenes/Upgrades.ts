@@ -21,15 +21,15 @@ export type UpgId = "power" | "tank" | "heat" | "luck";
 
 export interface UpgDef { id: UpgId; name: string; max: number; prices: number[]; color: number; }
 
-// ECONOMÍA (balance dic 2026, con la partida limpia de Pat: ~7.000 monedas en el mundo 1 hasta el guardián).
+// ECONOMÍA (rebalance 11 dic 2026, corridas limpias de Pat: ~900 monedas como máximo en el mundo 1).
 // Las rocas dan monedas según su vida, que crece ×1,6 por mundo (WORLD_HP_GROWTH), así que lo que se junta en el
-// mundo N es ≈ 7.000 × 1,6^(N−1): mundo 5 ≈ 46 mil, 10 ≈ 480 mil, 15 ≈ 5 M, 20 ≈ 53 M, 25 ≈ 550 M.
+// mundo N es ≈ 900 × 1,6^(N−1): mundo 5 ≈ 5.900, 10 ≈ 62K, 15 ≈ 650K, 20 ≈ 6,8M, 25 ≈ 71M.
 // Los precios siguen esa curva para que siempre haya algo que comprar hasta el final (~mundo 25):
-//   · Mundo 1: los 4 primeros niveles (700–1.000) + broca de Oro (1.500) + 1–2 pinturas → enganche, te sientes fuerte.
+//   · Mundo 1: los 4 primeros niveles (90–130) + broca de Oro (200) + 1–2 pinturas → enganche, te sientes fuerte.
 //   · Nivel 2 ≈ mundo 2–3, nivel 3 ≈ mundo 5–6, nivel 4 ≈ mundo 10–11, nivel 5 ≈ mundo 16–18.
 //   · Brocas: una cada ~4 mundos (Cristal ≈ 4, Magma ≈ 8, Titanio ≈ 12, Ámbar ≈ 16, Esmeralda ≈ 21, Rubí ≈ 25).
-//   · Pinturas: estética, de 300 a 3 M (mundos 1–14), cada una ×2,5 la anterior.
-/** Monedas del anuncio con premio: 200 en la primera visita al taller (antes del mundo 2) y sube ×1,6 por mundo. */
+//   · Pinturas: estética, de 40 a 400K (mundos 1–14), cada una ×2,5 la anterior.
+/** Monedas del anuncio con premio: 200 en la primera visita al taller (antes del mundo 2, ~20 % de un mundo: vale la pena verlo) y sube ×1,6 por mundo. */
 export const adReward = (world: number) => {
 	const n = 200 * Math.pow(1.6, Math.max(0, world - 2));
 	const e = Math.pow(10, Math.max(0, Math.floor(Math.log10(n)) - 1));   // redondeo a 2 cifras
@@ -46,10 +46,10 @@ export function fmtPrice(n: number) {
 }
 
 export const UPGRADES: UpgDef[] = [
-	{ id: "power", name: "Potencia", max: 5, prices: [800, 3500, 30000, 400000, 6000000], color: 0xff8a3d },
-	{ id: "tank", name: "Blindaje", max: 5, prices: [700, 3000, 26000, 350000, 5000000], color: 0x8fc4e8 },
-	{ id: "heat", name: "Calor", max: 5, prices: [900, 4000, 34000, 450000, 7000000], color: 0x7cf0c8 },
-	{ id: "luck", name: "Láser", max: 5, prices: [1000, 4500, 38000, 500000, 8000000], color: 0xff4fd8 },
+	{ id: "power", name: "Potencia", max: 5, prices: [100, 450, 4000, 52000, 780000], color: 0xff8a3d },
+	{ id: "tank", name: "Blindaje", max: 5, prices: [90, 400, 3400, 45000, 650000], color: 0x8fc4e8 },
+	{ id: "heat", name: "Calor", max: 5, prices: [120, 520, 4400, 58000, 900000], color: 0x7cf0c8 },
+	{ id: "luck", name: "Láser", max: 5, prices: [130, 580, 5000, 65000, 1000000], color: 0xff4fd8 },
 ];
 
 export interface Cosmetic { id: string; name: string; price: number; swatch: number; }
@@ -58,36 +58,36 @@ export interface Cosmetic { id: string; name: string; price: number; swatch: num
 /** wear: × desgaste de la broca en el juego (las mejores se gastan menos). */
 export const BITS: (Cosmetic & { ramp: number[] | null; wear: number; dmg?: number })[] = [
 	{ id: "acero", name: "Acero", price: 0, swatch: 0x9aa3ad, ramp: null, wear: 1 },
-	{ id: "oro", name: "Oro", price: 1500, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8], wear: 0.8 },
-	{ id: "cristal", name: "Cristal", price: 12000, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff], wear: 0.62 },
-	{ id: "magma", name: "Magma", price: 90000, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a], wear: 0.45 },
+	{ id: "oro", name: "Oro", price: 200, swatch: 0xf2c94c, ramp: [0x3a2406, 0x8a5a12, 0xd89a22, 0xf7d25a, 0xfff3b8], wear: 0.8 },
+	{ id: "cristal", name: "Cristal", price: 1600, swatch: 0x5fe8ff, ramp: [0x0b2a3a, 0x1f6f8f, 0x3fb8d8, 0x8ff0ff, 0xeaffff], wear: 0.62 },
+	{ id: "magma", name: "Magma", price: 12000, swatch: 0xff5a2a, ramp: [0x2a0606, 0x7a1408, 0xd2400e, 0xff8a2a, 0xffe08a], wear: 0.45 },
 	// 2.ª fila (boceto de Pat, dic 2026): versiones oscuras y más fuertes; además muelen más (dmg)
-	{ id: "titanio", name: "Titanio", price: 800000, swatch: 0x56606e, ramp: [0x0c0f14, 0x262d38, 0x4c5666, 0x8692a4, 0xd0d8e4], wear: 0.38, dmg: 1.1 },
-	{ id: "ambar", name: "Ámbar", price: 7000000, swatch: 0xc07a14, ramp: [0x1a0c02, 0x4e2a06, 0x9a5a0c, 0xd8962a, 0xffd474], wear: 0.32, dmg: 1.2 },
-	{ id: "esmeralda", name: "Esmeralda", price: 60000000, swatch: 0x2aa848, ramp: [0x041a0c, 0x0c4c20, 0x1e9238, 0x62d85a, 0xd4ffae], wear: 0.27, dmg: 1.32 },
-	{ id: "rubi", name: "Rubí", price: 500000000, swatch: 0xc0142e, ramp: [0x160206, 0x4e0612, 0xa20e28, 0xe83c4c, 0xffaaae], wear: 0.22, dmg: 1.45 },
+	{ id: "titanio", name: "Titanio", price: 100000, swatch: 0x56606e, ramp: [0x0c0f14, 0x262d38, 0x4c5666, 0x8692a4, 0xd0d8e4], wear: 0.38, dmg: 1.1 },
+	{ id: "ambar", name: "Ámbar", price: 900000, swatch: 0xc07a14, ramp: [0x1a0c02, 0x4e2a06, 0x9a5a0c, 0xd8962a, 0xffd474], wear: 0.32, dmg: 1.2 },
+	{ id: "esmeralda", name: "Esmeralda", price: 7800000, swatch: 0x2aa848, ramp: [0x041a0c, 0x0c4c20, 0x1e9238, 0x62d85a, 0xd4ffae], wear: 0.27, dmg: 1.32 },
+	{ id: "rubi", name: "Rubí", price: 65000000, swatch: 0xc0142e, ramp: [0x160206, 0x4e0612, 0xa20e28, 0xe83c4c, 0xffaaae], wear: 0.22, dmg: 1.45 },
 ];
 
 /** Pinturas: giran el tono de los píxeles amarillos/naranjas de la carrocería (hue en grados). */
 export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
 	{ id: "amarillo", name: "Amarillo", price: 0, swatch: 0xf2ce34, hue: null },
-	{ id: "rojo", name: "Rojo", price: 300, swatch: 0xe0443a, hue: -42 },
-	{ id: "naranja", name: "Naranja", price: 800, swatch: 0xf08a24, hue: -20 },
-	{ id: "lima", name: "Lima", price: 2000, swatch: 0x9bdc3a, hue: 35 },
-	{ id: "azul", name: "Azul", price: 5000, swatch: 0x3f7be0, hue: 175 },
-	{ id: "verde", name: "Verde", price: 12000, swatch: 0x4fc45a, hue: 72 },
-	{ id: "rosa", name: "Rosa", price: 30000, swatch: 0xf27ab6, hue: -72, sat: 0.75 },
-	{ id: "morado", name: "Morado", price: 75000, swatch: 0x8a4fe0, hue: -135 },
-	{ id: "cian", name: "Cian", price: 200000, swatch: 0x34c6e8, hue: 140 },
-	{ id: "turquesa", name: "Turquesa", price: 500000, swatch: 0x2fc9a6, hue: 115 },
-	{ id: "plata", name: "Plata", price: 1200000, swatch: 0xb8bec8, hue: 0, sat: 0.06 },
-	{ id: "magenta", name: "Magenta", price: 3000000, swatch: 0xd23aa8, hue: -100 },
+	{ id: "rojo", name: "Rojo", price: 40, swatch: 0xe0443a, hue: -42 },
+	{ id: "naranja", name: "Naranja", price: 100, swatch: 0xf08a24, hue: -20 },
+	{ id: "lima", name: "Lima", price: 260, swatch: 0x9bdc3a, hue: 35 },
+	{ id: "azul", name: "Azul", price: 650, swatch: 0x3f7be0, hue: 175 },
+	{ id: "verde", name: "Verde", price: 1600, swatch: 0x4fc45a, hue: 72 },
+	{ id: "rosa", name: "Rosa", price: 4000, swatch: 0xf27ab6, hue: -72, sat: 0.75 },
+	{ id: "morado", name: "Morado", price: 10000, swatch: 0x8a4fe0, hue: -135 },
+	{ id: "cian", name: "Cian", price: 26000, swatch: 0x34c6e8, hue: 140 },
+	{ id: "turquesa", name: "Turquesa", price: 65000, swatch: 0x2fc9a6, hue: 115 },
+	{ id: "plata", name: "Plata", price: 160000, swatch: 0xb8bec8, hue: 0, sat: 0.06 },
+	{ id: "magenta", name: "Magenta", price: 400000, swatch: 0xd23aa8, hue: -100 },
 ];
 
 /** Reparación del casco en el taller: cada toque del botón repara este tramo. */
 export const HULL_REPAIR_STEP = 0.1;
-/** Precio de un tramo: sube con el mundo al mismo ritmo que las monedas (mundo 1: casco de 0 a 100 % ≈ 600, ~9 % de lo que se junta). */
-const HULL_PRICE_BASE = 60, HULL_PRICE_GROW = 1.6;
+/** Precio de un tramo: sube con el mundo al mismo ritmo que las monedas (mundo 1: casco de 0 a 100 % ≈ 80, ~9 % de lo que se junta). */
+const HULL_PRICE_BASE = 8, HULL_PRICE_GROW = 1.6;
 
 export interface SaveData {
 	coins: number;
