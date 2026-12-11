@@ -11,8 +11,9 @@
 //   para el LADO IZQUIERDO, pegado al borde; en el lado derecho se refleja solo.
 
 import Phaser from "phaser";
+import { GAME_H, GAME_W } from "./Screen";
 
-const W = 720, H = 1280;
+const W = GAME_W, H = GAME_H;
 export const FG_DEPTH = 20;            // por encima del taladro (10) y por debajo del HUD (21+)
 const FG_GAP_MIN = 480;                // px de descenso entre objetos (12 m)…
 const FG_GAP_MAX = 1200;               // …a 30 m

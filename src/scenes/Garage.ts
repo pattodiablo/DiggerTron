@@ -15,8 +15,10 @@ import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
 import { tut } from "./Tutorial";
+import { EXTRA, GAME_H, GAME_W } from "./Screen";
 
-const W = 720, H = 1280;
+const W = GAME_W, H = GAME_H;
+const DY = EXTRA;   // alto extra de esta pantalla (Screen.ts): el hangar queda arriba, lo de abajo baja
 const GOLD = 0xf2c94c, CARD = 0x1a2230, EDGE = 0xa9bccf, COPPER = 0xa8692e, PIP = 0xf08a3c;
 const AD_REWARD = 200;                 // monedas por ver un anuncio (una vez por visita al taller)
 const RIG_S = 1.6, RIG_Y = 162;      // taladro de muestra: escala y arriba (80×202 → 128×323, entre las dos columnas de pinturas)
@@ -470,7 +472,7 @@ export default class Garage extends Phaser.Scene {
 
 	private buildUpgrades() {
 		// 2×2 tarjetas grandes (como el boceto): icono en su marco a la izquierda, nombre + efecto, barra de niveles y precio
-		const CW = 310, CH = 126, GX = 14, GY = 14, X0 = (W - CW * 2 - GX) / 2, Y0 = 512;
+		const CW = 310, CH = 126, GX = 14, GY = 14, X0 = (W - CW * 2 - GX) / 2, Y0 = 512 + Math.round(DY / 3);
 		UPGRADES.forEach((u, k) => {
 			const x = X0 + (k % 2) * (CW + GX) + CW / 2, y = Y0 + Math.floor(k / 2) * (CH + GY) + CH / 2;
 			const L = -CW / 2, T = -CH / 2;
@@ -576,7 +578,7 @@ export default class Garage extends Phaser.Scene {
 		});
 
 		// BROCAS: rejilla de 2 filas × 4 abajo (como el boceto), con la broca de verdad y el precio encima
-		const S = 112, SH = 112, G = 11, x0 = 120, BY = 852, GY = 10;
+		const S = 112, SH = 112, G = 11, x0 = 120, BY = 852 + Math.round(DY * 2 / 3), GY = 10;
 		const tag = this.add.graphics().setPosition(73, BY + (SH + GY) / 2);   // etiqueta de la fila (broca), a la izquierda
 		tag.fillStyle(CARD, 1); tag.fillRoundedRect(-32, -30, 64, 60, 22);
 		tag.lineStyle(3, EDGE, 0.75); tag.strokeRoundedRect(-32, -30, 64, 60, 22);
@@ -635,7 +637,7 @@ export default class Garage extends Phaser.Scene {
 	}
 
 	private buildPlay() {
-		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112;
+		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112 + DY;
 		const bg = this.greenButton(BW, BH, 30);
 		const label = this.carry || this.tow ? `Mundo ${this.world}` : "Excavar";
 		const t = this.add.text(0, -8, label, txt(54, "#ffffff", "#163a0e")).setOrigin(0.5);
@@ -741,9 +743,9 @@ export default class Garage extends Phaser.Scene {
 		}
 		g.fillCircle(0, 0, 14);
 		g.fillStyle(0x7cc562, 1); g.fillCircle(0, 0, 6);
-		const gear = this.add.container(46, 1236, [g]).setSize(56, 52).setInteractive({ useHandCursor: true }).setDepth(10);
+		const gear = this.add.container(46, 1236 + DY, [g]).setSize(56, 52).setInteractive({ useHandCursor: true }).setDepth(10);
 
-		const PW = 250, PH = 222, px = 30 + PW / 2, py = 1236 - 40 - PH / 2;
+		const PW = 250, PH = 222, px = 30 + PW / 2, py = 1236 + DY - 40 - PH / 2;
 		const panel = this.add.container(px, py).setDepth(40).setVisible(false);
 		const pg = this.add.graphics();
 		pg.fillStyle(0x000000, 0.5); pg.fillRoundedRect(-PW / 2 + 4, -PH / 2 + 6, PW, PH, 20);

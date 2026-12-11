@@ -67,13 +67,15 @@ import { TunnelWalls } from "./TunnelWalls";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
+import { EXTRA, GAME_H, GAME_W } from "./Screen";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
 const VEH_PORTHOLE = { x: 39.6, y: 57.4 }, VEH_LAMP = { x: 31, y: 34 };
 
 // ---------- Pantalla / terreno ----------
-const W = 720, H = 1280;
+const W = GAME_W, H = GAME_H;
+const DY = EXTRA;                   // alto extra de esta pantalla (Screen.ts): la UI de abajo y el taladro bajan DY
 // temblor de cámara: los golpes fuertes se suavizan (Pat, dic 2026) y dejan grietas en la "lente"
 const SHAKE_SOFT_FROM = 0.004;   // hasta aquí la intensidad queda igual
 const SHAKE_MAX = 0.005;         // tope tras suavizar
@@ -81,14 +83,14 @@ const CRACK_FROM = 0.01;         // solo los temblores originalmente extremos de
 const CRACK_MAX = 3, CRACK_HOLD = 900, CRACK_FADE = 1700, CRACK_DEPTH = 78;
 const T = 40, PX = 4, N = T / PX;   // tiles de 40 px con "pixeles" de 4 px (10×10)
 const COLS = 18;                    // 18 × 40 = 720
-const ROWS = 12, NCHUNKS = 4;       // 4 × 480 = 1920 px > 1280 + un chunk
+const ROWS = 12, NCHUNKS = Math.ceil(H / 480) + 1;   // chunks de 480 px: cubren el alto + uno de reserva
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
-const TIP_Y = 690;                  // punta del taladro en pantalla
+const TIP_Y = 690 + DY;                // punta del taladro en pantalla
 const BASE_SPEED = 130;
 const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
-const UI_Y = 910, UI_H = 329;
+const UI_Y = 910 + DY, UI_H = 329;
 const MATCH_X = 21, MATCH_W = 538;
 const BOARD_COLS = 5, BOARD_ROWS = 3;
 const LEVER_X = 571, LEVER_W = 128;
@@ -165,7 +167,7 @@ const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
 const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
 const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
-const CORE_BOX = { x: 77, y: 735, w: 115, h: 160 };
+const CORE_BOX = { x: 77, y: 735 + DY, w: 115, h: 160 };
 
 // ---------- Potencia del núcleo ----------
 // cada gema nueva multiplica la velocidad máxima (×1.2 por escalón): Cuarzo ×1, 5.ª gema ×2, 9.ª ×4.3, 13.ª ×8.9…
@@ -190,7 +192,7 @@ const ROCK_BOOST_MS = 2500;
 const ROCK_IMPACT = 0.3, ROCK_IMPACT_EXP = 1.3;
 const BOSS_IMPACT_CAP = 0.5;        // un jefe pierde como mucho la mitad de su vida en el choque
 const ROCK_BAR_DEPTH = 25;         // avisos sobre la roca: sobre el taladro y la decoración, bajo el HUD (30+)
-const ROCK_BAR_MAX_Y = 716;        // más abajo los tapan el núcleo y el tablero
+const ROCK_BAR_MAX_Y = 716 + DY;       // más abajo los tapan el núcleo y el tablero
 // golpe crítico al primer impacto: la probabilidad sube con velocidad, potencia, broca y mejora "Potencia"
 const CRIT_BASE = 0.04, CRIT_PER_SPEED = 0.015, CRIT_SPEED_CAP = 20, CRIT_THROTTLE = 0.08, CRIT_BIT = 0.15, CRIT_POWER_UPG = 0.1;
 const CRIT_MAX = 0.5;               // tope de probabilidad
@@ -236,7 +238,7 @@ const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
 const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
 // barras de broca (derecha) y casco (izquierda): centradas sobre la gema del núcleo y por encima del casillero del láser
 const BARS_CX = CORE_BOX.x + CORE_BOX.w / 2;
-const BIT_BAR = { x: BARS_CX + 12, y: 430, w: 16, h: 150 };
+const BIT_BAR = { x: BARS_CX + 12, y: 430 + DY, w: 16, h: 150 };
 // Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
 // Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
 // Calibrado (11 dic, Pat: "que dure hasta el guardián"): un mundo normal (~40 rocas y ~10 jefes chocados a 8–12 m/s,
@@ -357,14 +359,14 @@ const eraHeatGuard = () => Math.pow(ERA_HEAT_GUARD, gemEra);
 
 // ---------- Trituradora: arrastra una gema aquí para destruirla ----------
 // libera el casillero (para que el tablero no se atasque sin parejas) y devuelve unas monedas
-const CRUSH_BOX = { x: 478, y: 838, w: 62, h: 62 };
+const CRUSH_BOX = { x: 478, y: 838 + DY, w: 62, h: 62 };
 const crushCoins = (t: Token) => Math.max(1, Math.round((t.color + 1) * (0.3 + 0.7 * t.charge)));
 const CRUSH_HINT_AFTER = 2500;      // ms con el tablero lleno y sin parejas antes de enseñar la trituradora
 const CRUSH_HINT_EVERY = 6000;      // ms entre pistas mientras siga atascado
 
 // ---------- Mega láser (destino de las gemas finales) ----------
 const FINAL_GEM = GEM_TYPES.length - 1;   // Diamante: no se fusiona más
-const LASER_BOX = { x: CORE_BOX.x + 9, y: 620, w: 97, h: 97 };   // casillero sobre el núcleo
+const LASER_BOX = { x: CORE_BOX.x + 9, y: 620 + DY, w: 97, h: 97 };   // casillero sobre el núcleo
 const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
 const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
@@ -414,14 +416,14 @@ const BROCA_MS = 5000;              // broca diamante: duración (+1 s por nivel
 const BROCA_MUL = 2.5;
 const BOMBA_BUGS = 2;               // bomba: bichos que revienta (los más duros)
 const MOD_SLOTS = MOD_SLOTS_N;       // casilleros de modificadores junto al núcleo
-const MOD_BOX = { x: 243, y: 838, w: 62, h: 62, gap: 14 };
+const MOD_BOX = { x: 243, y: 838 + DY, w: 62, h: 62, gap: 14 };
 const MOD_SCALE = 0.9;              // x daño de molienda; además no se calienta con jefes
 
 // ---------- Velocímetro ----------
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
-const MINI = { x: LEVER_X, y: 384, w: LEVER_W, h: SPEEDO.y - 384 - 16, behind: 10, ahead: 50 };   // behind/ahead en m
+const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: SPEEDO.y - (384 + DY) - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
 const fmtCoins = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -2305,7 +2307,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Era nueva (mundo 5, 9…): la colección vuelve a empezar, ahora con gemas engarzadas. */
 	private newEraFx() {
 		const st = SETTINGS[settingOf(gemEra)];
-		const cx = W / 2, cy = 560;
+		const cx = W / 2, cy = 560 + DY / 2;
 		sfx.play("discover");
 		const rays = this.add.image(cx, cy, "rays").setDepth(66).setTint(st.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
 		const gem = this.add.image(cx, cy, gemKey(0)).setDepth(67).setScale(0);
@@ -3311,10 +3313,10 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play(final ? "finalAlert" : "bossAlert");
 		// el guardián usa una calavera dibujada (no depende de la fuente del dispositivo)
 		const k = final ? 7 : 1;
-		const t1 = (final ? this.add.image(W / 2, 430, "skullIcon") : this.add.text(W / 2, 430, "⚠", {
+		const t1 = (final ? this.add.image(W / 2, 430 + DY, "skullIcon") : this.add.text(W / 2, 430 + DY, "⚠", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(110), color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
 		})).setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
-		const t2 = this.add.text(W / 2, 510, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
+		const t2 = this.add.text(W / 2, 510 + DY, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
@@ -4263,7 +4265,7 @@ export default class DigTest extends Phaser.Scene {
 			}
 			this.catalogItems.push({ img, name });
 		});
-		this.catalog = this.add.container(W / 2, 560, children).setDepth(70).setVisible(false);
+		this.catalog = this.add.container(W / 2, 560 + DY / 2, children).setDepth(70).setVisible(false);
 	}
 
 	private toggleCatalog() {

@@ -7,6 +7,7 @@ import DigTest from "./scenes/DigTest";
 import Garage from "./scenes/Garage";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
+import { GAME_H, GAME_W } from "./scenes/Screen";
 
 class Boot extends Phaser.Scene {
 
@@ -31,8 +32,9 @@ window.addEventListener('load', async function () {
 	await Promise.all([loadGameFonts(), poki.init()]);
 
 	const game = new Phaser.Game({
-		width: 720,
-		height: 1280,
+		// 720 de ancho fijo; el alto se estira según la pantalla (ver scenes/Screen.ts)
+		width: GAME_W,
+		height: GAME_H,
 		backgroundColor: "#2f2f2f",
 		// Phaser mide su contenedor #game (no el body): en iOS, con el body como padre,
 		// usa una altura 100vh que incluye la barra de Safari y corta la parte de abajo.
