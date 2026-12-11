@@ -14,14 +14,30 @@ import Phaser from "phaser";
  * - parpadeo de color mientras el taladro lo muele (rojo en fase roja, verde en fase verde),
  * - las grietas de punto débil aparecen sobre las grietas naranjas del arte,
  * - al romperse se parte en trozos que salen volando.
+ *
+ * Variante "araña de roca" (arte/aranaRoca.jpg → arte/exportar_arana_roca.py): además del cuerpo,
+ * cada pata es un trozo aparte que gira sobre su rodilla, así camina en el sitio, se agita cuando
+ * el taladro la muele y patalea al recibir golpes. Sus ojos naranjas brillan con las grietas.
  */
 export const ROCK_BOSS_TEX = "rockBoss";
-const GLOW_TEX = "rockBoss_glow";
-const PIECES_TEX = "rockBoss_pieces";   // misma imagen, con un frame por trozo (no se tocan los frames del arte)
+export const ROCK_SPIDER_TEX = "rockSpider";               // araña completa
+export const ROCK_SPIDER_BODY = "rockSpiderBody";          // solo cuerpo (mismo lienzo)
+export const ROCK_SPIDER_LEGS = "rockSpiderLegs";          // solo patas (mismo lienzo) + json con cada pata
+// tardígrado de roca (arte/tardigradoRoca.png, mismo script con radio 14): igual que la araña
+export const ROCK_TARDI_TEX = "rockTardigrade", ROCK_TARDI_BODY = "rockTardigradeBody", ROCK_TARDI_LEGS = "rockTardigradeLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
-const BODY_W = 250;        // ancho en pantalla del cuerpo con patas (sin márgenes transparentes)
+
+interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number }
+
+interface BossKind {
+	tex: string;          // arte completo: medidas, grietas y trozos
+	bodyTex?: string;     // si hay patas animadas: lo que se ve como imagen principal
+	legsTex?: string;     // patas (con el json de la misma clave)
+	bodyW: number;        // ancho en pantalla del bicho con patas (sin márgenes transparentes)
+}
 
 interface Parts {
+	legs: { img: Phaser.GameObjects.Image; info: LegInfo; phase: number }[];
 	glow: Phaser.GameObjects.Image;
 	white: Phaser.GameObjects.Image;
 	phase: number;
@@ -35,28 +51,37 @@ export interface BossRockLike {
 	hp: number; maxHp: number; green: boolean; hitT: number; scale: number;
 }
 
-export class RockBossFx {
+/** Un tipo de jefe rocoso (bicho o araña). */
+class RockBossKind {
 	private parts = new Map<Phaser.GameObjects.Image, Parts>();
 	private cracks: { x: number; y: number }[] = [];   // píxeles naranjas, en px del arte
 	private pieces: { name: string; cx: number; cy: number }[] = [];
 	private w = 0; private h = 0; private headTop = 0; private contentW = 0;
 
-	constructor(private scene: Phaser.Scene) {
+	private legs: LegInfo[] = [];
+	private glowTex: string; private piecesTex: string;
+
+	constructor(private scene: Phaser.Scene, private kind: BossKind) {
+		this.glowTex = kind.tex + "_glow";
+		this.piecesTex = kind.tex + "_pieces";   // misma imagen, con un frame por trozo (no se tocan los frames del arte)
 		this.bake();
 	}
 
 	get available() { return this.w > 0; }
 
-	/** Escala para que el bicho ocupe BODY_W px de ancho (patas sobre las paredes del canal). */
-	get scale() { return BODY_W / Math.max(1, this.contentW); }
+	/** Escala para que el bicho ocupe bodyW px de ancho (patas sobre las paredes del canal). */
+	get scale() { return this.kind.bodyW / Math.max(1, this.contentW); }
 
 	isBoss(img: Phaser.GameObjects.Image) { return this.parts.has(img); }
 
 	/** Lee el arte una vez: grietas naranjas, máscara de brillo, cabeza y trozos para romperlo. */
 	private bake() {
 		const tm = this.scene.textures;
-		if (!tm.exists(ROCK_BOSS_TEX)) return;
-		const tex = tm.get(ROCK_BOSS_TEX);
+		const K = this.kind;
+		if (!tm.exists(K.tex)) return;
+		if (K.legsTex && (!K.bodyTex || !tm.exists(K.bodyTex) || !tm.exists(K.legsTex))) return;
+		const tex = tm.get(K.tex);
+		const GLOW_TEX = this.glowTex, PIECES_TEX = this.piecesTex;
 		const src = tex.getSourceImage() as HTMLImageElement;
 		const w = src.width, h = src.height;
 		const cv = document.createElement("canvas");
@@ -109,19 +134,52 @@ export class RockBossFx {
 			this.pieces.push({ name, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 });
 		}
 		tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+
+		// patas animadas: un frame por pata; la "cabeza" la marca el cuerpo (las patas delanteras sobresalen)
+		this.legs = [];
+		if (K.legsTex && K.bodyTex) {
+			const data = this.scene.cache.json.get(K.legsTex) as { legs: LegInfo[] } | undefined;
+			const ltex = tm.get(K.legsTex);
+			ltex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+			tm.get(K.bodyTex).setFilter(Phaser.Textures.FilterMode.NEAREST);
+			(data?.legs ?? []).forEach((L, i) => {
+				const name = `leg${i}`;
+				if (!ltex.has(name)) ltex.add(name, 0, L.x, L.y, L.w, L.h);
+				this.legs.push(L);
+			});
+			const bsrc = tm.get(K.bodyTex).getSourceImage() as HTMLImageElement;
+			c2.clearRect(0, 0, w, h);
+			c2.drawImage(bsrc, 0, 0);
+			const bd = c2.getImageData(0, 0, w, h).data;
+			for (let y = 0; y < h; y++) {
+				let n = 0;
+				for (let x = 0; x < w; x++) if (bd[(y * w + x) * 4 + 3]) n++;
+				if (n > 6) { this.headTop = y; break; }
+			}
+		}
 	}
 
 	/** Convierte una roca roja recién creada en el bicho. Devuelve las filas que ocupa por debajo de su fila. */
 	dress(img: Phaser.GameObjects.Image, rowPx: number) {
 		const oy = this.headTop / this.h;
-		img.setTexture(ROCK_BOSS_TEX).setOrigin(0.5, oy).setScale(this.scale).clearTint();
-		const glow = this.scene.add.image(img.x, img.y, GLOW_TEX).setOrigin(0.5, oy).setDepth(img.depth + 0.05)
+		const K = this.kind, mainTex = K.bodyTex && this.legs.length ? K.bodyTex : K.tex;
+		img.setTexture(mainTex).setOrigin(0.5, oy).setScale(this.scale).clearTint();
+		if (this.legs.length) img.setFlipX(false);   // la araña es simétrica; volteada, las patas quedaban mal puestas
+		const legs = this.legs.map((L, i) => {
+			const li = this.scene.add.image(img.x, img.y, K.legsTex!, `leg${i}`)
+				.setOrigin((L.px - L.x) / L.w, (L.py - L.y) / L.h).setDepth(img.depth - 0.02);
+			// paso alterno: patas 1 y 3 de un lado con 2 y 4 del otro
+			return { img: li, info: L, phase: ((i + (L.side > 0 ? 1 : 0)) % 2) * Math.PI };
+		});
+		const glow = this.scene.add.image(img.x, img.y, this.glowTex).setOrigin(0.5, oy).setDepth(img.depth + 0.05)
 			.setBlendMode(Phaser.BlendModes.ADD);
-		const white = this.scene.add.image(img.x, img.y, ROCK_BOSS_TEX).setOrigin(0.5, oy).setDepth(img.depth + 0.06)
+		const white = this.scene.add.image(img.x, img.y, mainTex).setOrigin(0.5, oy).setDepth(img.depth + 0.06)
 			.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL).setAlpha(0);
-		const parts: Parts = { glow, white, phase: Math.random() * 6, flash: 0, flashAt: 0, shake: 0, shakeUntil: 0 };
+		const parts: Parts = { legs, glow, white, phase: Math.random() * 6, flash: 0, flashAt: 0, shake: 0, shakeUntil: 0 };
 		this.parts.set(img, parts);
-		img.once(Phaser.GameObjects.Events.DESTROY, () => { glow.destroy(); white.destroy(); this.parts.delete(img); });
+		img.once(Phaser.GameObjects.Events.DESTROY, () => {
+			glow.destroy(); white.destroy(); legs.forEach(l => l.img.destroy()); this.parts.delete(img);
+		});
 		return Math.ceil(img.displayHeight * (1 - oy) / rowPx);
 	}
 
@@ -150,6 +208,28 @@ export class RockBossFx {
 		p.white.setAlpha(p.flash * Math.max(0, 1 - (time - p.flashAt) / 180));
 		for (const o of [p.glow, p.white]) {
 			o.setPosition(img.x, img.y).setScale(img.scaleX, img.scaleY).setFlipX(img.flipX).setVisible(img.visible);
+		}
+		if (p.legs.length) this.updateLegs(p, img, time, grinding, lost);
+	}
+
+	/** Patas de la araña: caminan en el sitio, se agitan al molerla, patalean con los golpes. */
+	private updateLegs(p: Parts, img: Phaser.GameObjects.Image, time: number, grinding: boolean, lost: number) {
+		const sx = img.scaleX, sy = img.scaleY;
+		const hurt = Math.max(0, 1 - (time - p.flashAt) / 260) * p.flash;      // 0..0.9 justo tras un golpe
+		const speed = grinding ? 75 : 210 - 60 * lost;                         // ms por radián
+		const amp = (grinding ? 9 : 4 + 3 * lost) + 14 * hurt;                 // grados
+		const tint = img.tintTopLeft;
+		for (const l of p.legs) {
+			const L = l.info;
+			const x = img.x + (L.px - this.w * img.originX) * sx;
+			const y = img.y + (L.py - this.h * img.originY) * sy;
+			const wave = Math.sin(time / speed + l.phase + p.phase);
+			// un leve "paso": la pata gira y se encoge un poco al levantarse
+			const lift = Math.max(0, wave);
+			l.img.setPosition(x, y).setScale(img.scaleX * (1 - 0.04 * lift), img.scaleY * (1 - 0.06 * lift))
+				.setAngle(wave * amp * L.side).setVisible(img.visible);
+			if (hurt > 0.35) l.img.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+			else l.img.setTint(tint).setTintMode(Phaser.TintModes.MULTIPLY);
 		}
 	}
 
@@ -186,7 +266,7 @@ export class RockBossFx {
 			const x = img.x + (pc.cx - this.w * img.originX) * sx;
 			const y = img.y + (pc.cy - this.h * img.originY) * sy;
 			if (y > maxY + 60) continue;    // lo que queda bajo el panel no se ve
-			const piece = sc.add.image(x, y, PIECES_TEX, pc.name).setScale(img.scaleX, img.scaleY).setFlipX(img.flipX)
+			const piece = sc.add.image(x, y, this.piecesTex, pc.name).setScale(img.scaleX, img.scaleY).setFlipX(img.flipX)
 				.setDepth(img.depth + 0.2).setTint(0xffd2c0);
 			const dir = Math.sign(x - cx) || (Math.random() < 0.5 ? -1 : 1);
 			const dx = dir * Phaser.Math.Between(60, 220), up = Phaser.Math.Between(40, 160);
@@ -198,8 +278,46 @@ export class RockBossFx {
 				onComplete: () => piece.destroy() });
 		}
 		// las grietas se encienden un instante
-		const burst = sc.add.image(img.x, img.y, GLOW_TEX).setOrigin(img.originX, img.originY).setScale(img.scaleX, img.scaleY)
+		for (const l of p.legs) l.img.setVisible(false);
+		const burst = sc.add.image(img.x, img.y, this.glowTex).setOrigin(img.originX, img.originY).setScale(img.scaleX, img.scaleY)
 			.setFlipX(img.flipX).setDepth(img.depth + 0.3).setBlendMode(Phaser.BlendModes.ADD);
 		sc.tweens.add({ targets: burst, alpha: 0, scaleX: img.scaleX * 1.15, scaleY: img.scaleY * 1.08, duration: 300, onComplete: () => burst.destroy() });
 	}
+}
+
+/**
+ * Los jefes rocosos disponibles (bicho, araña y tardígrado), en turno: bicho → araña → tardígrado → bicho… DigTest habla solo con esta clase:
+ * elige el tipo al crear el jefe y luego cada llamada va al tipo que vistió esa imagen.
+ */
+export class RockBossFx {
+	private kinds: RockBossKind[];
+
+	constructor(scene: Phaser.Scene) {
+		this.kinds = [
+			new RockBossKind(scene, { tex: ROCK_BOSS_TEX, bodyW: 250 }),
+			new RockBossKind(scene, { tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285 }),
+			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
+		].filter(k => k.available);
+	}
+
+	get available() { return this.kinds.length > 0; }
+
+	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
+	pick(n: number) { return this.kinds.length ? ((n % this.kinds.length) + this.kinds.length) % this.kinds.length : -1; }
+
+	scaleOf(kind: number) { return this.kinds[kind]?.scale ?? 1; }
+
+	dress(img: Phaser.GameObjects.Image, rowPx: number, kind: number) {
+		return this.kinds[kind].dress(img, rowPx);
+	}
+
+	private of(img: Phaser.GameObjects.Image) { return this.kinds.find(k => k.isBoss(img)); }
+
+	isBoss(img: Phaser.GameObjects.Image) { return !!this.of(img); }
+	update(r: BossRockLike, time: number) { this.of(r.img)?.update(r, time); }
+	hit(img: Phaser.GameObjects.Image, k = 1) { this.of(img)?.hit(img, k); }
+	weakPoint(img: Phaser.GameObjects.Image, y0: number, y1: number, xMin: number, xMax: number) {
+		return this.of(img)?.weakPoint(img, y0, y1, xMin, xMax) ?? null;
+	}
+	shatter(img: Phaser.GameObjects.Image, maxY: number) { this.of(img)?.shatter(img, maxY); }
 }

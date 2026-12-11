@@ -17,14 +17,14 @@
                 "key": "bug"
             },
             {
-                "url": "assets/weveana.png",
-                "type": "image",
-                "key": "weveanaLogo"
-            },
-            {
                 "url": "assets/coin.png",
                 "type": "image",
                 "key": "coinHud"
+            },
+            {
+                "url": "assets/check.png",
+                "type": "image",
+                "key": "checkIcon"
             },
             {
                 "type": "atlas",
@@ -38,9 +38,59 @@
                 "key": "hullDamage"
             },
             {
+                "url": "assets/repair_gem.png",
+                "type": "image",
+                "key": "repairGemArt"
+            },
+            {
+                "url": "assets/bit_repair_gem.png",
+                "type": "image",
+                "key": "bitRepairGemArt"
+            },
+            {
                 "url": "assets/jefes/jefeRocoso.png",
                 "type": "image",
                 "key": "rockBoss"
+            },
+            {
+                "url": "assets/jefes/aranaRoca.png",
+                "type": "image",
+                "key": "rockSpider"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_cuerpo.png",
+                "type": "image",
+                "key": "rockSpiderBody"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_patas.png",
+                "type": "image",
+                "key": "rockSpiderLegs"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_patas.json",
+                "type": "json",
+                "key": "rockSpiderLegs"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca.png",
+                "type": "image",
+                "key": "rockTardigrade"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_cuerpo.png",
+                "type": "image",
+                "key": "rockTardigradeBody"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_patas.png",
+                "type": "image",
+                "key": "rockTardigradeLegs"
+            },
+            {
+                "url": "assets/jefes/tardigradoRoca_patas.json",
+                "type": "json",
+                "key": "rockTardigradeLegs"
             },
             {
                 "url": "assets/base_fondo.jpg",
@@ -51,6 +101,48 @@
                 "url": "assets/base_frente.png",
                 "type": "image",
                 "key": "launchBaseFront"
+            },
+            {
+                "url": "assets/base_brazo_izq.png",
+                "type": "image",
+                "key": "launchArmL"
+            },
+            {
+                "url": "assets/base_brazo_der.png",
+                "type": "image",
+                "key": "launchArmR"
+            },
+            {
+                "type": "audio",
+                "key": "sfx_laserFire",
+                "url": [
+                    "assets/audio/FinalLaser.mp3"
+                ]
+            },
+            {
+                "url": "assets/ui/btnMusic_on.png",
+                "type": "image",
+                "key": "btnMusic_on"
+            },
+            {
+                "url": "assets/ui/btnMusic_off.png",
+                "type": "image",
+                "key": "btnMusic_off"
+            },
+            {
+                "url": "assets/ui/btnSfx_on.png",
+                "type": "image",
+                "key": "btnSfx_on"
+            },
+            {
+                "url": "assets/ui/btnSfx_off.png",
+                "type": "image",
+                "key": "btnSfx_off"
+            },
+            {
+                "url": "assets/gems/gemArtDiamond.png",
+                "type": "image",
+                "key": "gemArtDiamond"
             }
         ]
     },

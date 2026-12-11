@@ -1,6 +1,6 @@
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
-import { BITS, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, fmtPrice, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -68,6 +68,7 @@ import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, GAME_H, GAME_W } from "./Screen";
+import { BossDrones, DRONE_BITE } from "./BossDrones";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -87,6 +88,11 @@ const ROWS = 12, NCHUNKS = Math.ceil(H / 480) + 1;   // chunks de 480 px: cubren
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
 const TIP_Y = 690 + DY;                // punta del taladro en pantalla
 const BASE_SPEED = 130;
+const LAUNCH_ARM_ROW = 920;          // fila (en px del arte base_fondo, 1494 de alto) del centro del recorrido de los brazos (borde de arriba)
+const LAUNCH_ARM_RANGE = 200;        // px (del arte de la base) que suben y bajan
+const LAUNCH_ARM_MS = 1700;          // ms de cada subida o bajada
+const LAUNCH_ARM_DESFASE = 650;      // ms que el brazo derecho va atrasado respecto del izquierdo
+const LAUNCH_ARM_SCALE = 0.53;       // el PSD de los brazos (1024 de ancho) a la escala del arte de la base (701)
 const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
@@ -98,8 +104,9 @@ const RAIL_W = 50;                  // los dos rieles de la palanca
 const HANDLE_H = 148;               // alto del mango
 const LEVER_STEP = 0.05;            // la palanca encaja de 5 en 5 %
 // estilo UI: pizarra oscura, borde claro, acentos dorados
-const PANEL = 0x222c3a, SLOT = 0x131a24;
-const UI_EDGE = 0xa9bccf, UI_EDGE_DARK = 0x0a0e14, UI_HI = 0x34445a, GOLD = 0xf2c94c;
+const PANEL = 0x2a2f36, SLOT = 0x12161c;
+const UI_EDGE = 0x8e969f, UI_EDGE_DARK = 0x0b0d10, UI_HI = 0x454c55, GOLD = 0xf2c94c;
+const UI_EDGE_SH = 0x5d646d, UI_WELL_LIP = 0x4a5159;   // sombra del marco y filo de luz de los casilleros
 
 // ---------- Match (gemas → núcleo) ----------
 type GemShape = "diamond" | "circle" | "triangle" | "hexagon" | "pentagon" | "emerald" | "oval" | "square"
@@ -206,6 +213,11 @@ const TAP_HEAT = 0.13;              // calor por toque a un jefe en fase roja: s
 const TAP_HINT_IDLE = 1400;         // ms en contacto con una roca sin tocarla → aparece la mano que enseña a tocar
 const TAP_HINT_IDLE_LEARNED = 4500; // …cuando ya tocó TAP_LEARNED veces, solo con jefes y tras más espera
 const TAP_LEARNED = 10;
+const LASER_HAND_FIRST = 5000;     // láser cargado sin usar: primera manito…
+const LASER_HAND_EVERY = 25000;    // …y luego cada tanto
+const PAIR_HINT_MS = 9000;        // un par fusionable sin fusionar durante este tiempo → las dos gemas titilan
+const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
+const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
@@ -228,7 +240,8 @@ const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
 // DESGASTE DE BROCA (vida 0..1). Se gasta al chocar fuerte y al moler rocas duras; × broca equipada × Blindaje.
-const BIT_IMPACT = 0.008, BIT_IMPACT_EXP = 1.2;   // choque: BIT_IMPACT × (m/s)^EXP (a 15 m/s ≈ 21 %)
+const BIT_WEAR_SCALE = 0.5;         // escala global del desgaste (Pat, 11 dic: probar con la mitad)
+const BIT_IMPACT = 0.008, BIT_IMPACT_EXP = 1.2;   // choque: BIT_IMPACT × (m/s)^EXP (a 15 m/s ≈ 21 %, × BIT_WEAR_SCALE)
 const BIT_ONESHOT = 0.003;          // atravesar una roca normal de un golpe casi no la gasta
 const BIT_GRIND = 0.004;            // /s moliendo roca normal (× palanca)
 const BIT_GRIND_RED = 0.014;        // /s moliendo jefe en fase roja (× palanca, × 1 + 2·calor)
@@ -259,13 +272,19 @@ const REPAIR_GEM_HEAL = [0.05, 0.1];   // repara entre 5 y 10 % (no depende del 
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
 const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
-const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
-/** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
-const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
+// gema de reparación de broca (naranja, con una broca): cae al tablero como la del casco; al tocarla repara la broca
+const BIT_GEM_CHANCE = 0.09;        // roca normal, broca dañada
+const BIT_GEM_BOSS = 0.3;           // jefe rocoso
+const BIT_GEM_LOW = 0.45;           // broca bajo el 35 %
+const BIT_GEM_HEAL = [0.25, 0.4];   // repara entre 25 y 40 %
+const BIT_GEM_COLOR = 0xffc83a;   // dorado, como el arte de Pat
 // sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
 // (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
+const FINAL_DROP_S = 4.5;           // el guardián, además, suelta una gema cada tantos s de ataque (taladrándolo; menos con la palanca baja, nada sobrecalentado)…
+const FINAL_DROP_TAP = 0.35;        // …cada toque adelanta tantos s…
+const FINAL_DROP_FREE = 3;          // …y solo si quedan al menos tantos casilleros libres (para no llenar el tablero)
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
 const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * upg.bitPower() * eraPower();   // tienda: "Potencia" y broca   // moler: según la gema
 const ROCK_ROWS = 4;                // filas que ocupa (no salen gemas ahí)
@@ -286,7 +305,7 @@ const FINAL_HP_MUL = 6;             // × vida de un jefe rojo en ese metro
 // Su punto débil es el mega láser (LASER_FINAL): cada disparo lo quema un buen rato.
 const FINAL_ARMOR = 0.3;
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
-const WORLD_PRICE_GROWTH = 2;       // × precio de los candados por cada mundo
+const WORLD_PRICE_GROWTH = 1.6;     // × precio de los candados por cada mundo (igual que las monedas; con ×2 los candados terminaban costando más que todo un mundo)
 const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
 interface WorldTheme {
 	name: string; sky: number;
@@ -426,7 +445,7 @@ const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // 
 const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: SPEEDO.y - (384 + DY) - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
-const fmtCoins = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const fmtCoins = (n: number) => n >= 1e8 ? fmtPrice(n) : String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 /**
  * Monedas en montones: hasta COIN_FLY_MAX salen de una en una; si son más (niveles avanzados)
  * se agrupan en montones de 5, 10, 25, 50, 100… para que nunca vuelen más de COIN_FLY_MAX piezas.
@@ -441,8 +460,10 @@ const coinPieces = (n: number): number[] => {
 	for (let left = n; left > 0; left -= unit) out.push(Math.min(unit, left));
 	return out;
 };
-/** Textura según el valor de la pieza: moneda suelta, pila chica, doble pila o montón. */
-const pileKey = (v: number) => v <= 1 ? "coin" : v < 10 ? "coinPile1" : v < 100 ? "coinPile2" : "coinPile3";
+/** Todas son monedas de frente: la que vale más de 1 lleva halo dorado y destello ("coinBig"). */
+const pileKey = (v: number) => v <= 1 ? "coin" : "coinBig";
+/** El tamaño dice cuánto vale (pedido de Pat): 1 → ×1, 5 → ×1,2, 10 → ×1,3, 50 → ×1,5, 100 → ×1,6, 1000+ → ×1,9. */
+const coinScale = (v: number) => v <= 1 ? 1 : Math.min(1.9, 1 + 0.3 * Math.log10(v));
 const SPEED_BARS = [
 	{ color: 0x8bd35f, h: 54 }, { color: 0xe6bb35, h: 76 }, { color: 0xd23b22, h: 100 },
 ];
@@ -498,6 +519,8 @@ export default class DigTest extends Phaser.Scene {
 	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
 	private launchBase?: Phaser.GameObjects.Image;
 	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
+	// brazos de la base (arte/brazosAimadosBase.psd): suben y bajan por los andamios, pegados a la base
+	private launchArms: { img: Phaser.GameObjects.Image; bob: { y: number } }[] = [];
 
 	// taladro
 	private drilling = false;
@@ -569,6 +592,7 @@ export default class DigTest extends Phaser.Scene {
 
 	// bichos
 	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
+	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Text } | null)[] = [];
 	private bugTipShown = false;
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
@@ -589,6 +613,9 @@ export default class DigTest extends Phaser.Scene {
 	// tutorial (manito): ver Tutorial.ts
 	private tutStart = 0;             // this.time.now al crear la escena
 	private tutHintAt = 0;            // cuándo termina la última manito
+	private lockHintAt = 0;           // próxima vez que la manito puede señalar un candado comprable
+	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
+	private pairSince = 0;
 	private lastInputAt = 0;          // último toque del jugador
 	private tutShown = new Set<string>();   // pasos que ya mostraron su manito en esta partida
 	private tutObjs: Phaser.GameObjects.GameObject[] = [];
@@ -613,7 +640,10 @@ export default class DigTest extends Phaser.Scene {
 	private bitShown = 1;              // lo que muestra la barra (baja/sube suave)
 	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
 	private bitSmokeT = 0;
-	private bitHinted = false;
+	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
+	private bitAlarmAt = 0;
+	private bitSlotG!: Phaser.GameObjects.Graphics;   // rota: casilleros con gema titilan
+	private bitHandAt = 0;
 	private bitSparkT = 0;
 	private hullHp = 1;                 // 0..1, igual a save.hull() (0 = averiado: se lo lleva la grúa al taller)
 	private hullShown = 1;
@@ -635,6 +665,7 @@ export default class DigTest extends Phaser.Scene {
 	// candados del tablero
 	private slotOpen: boolean[] = [];
 	private lockImgs: Phaser.GameObjects.Image[] = [];
+	private lockPlates: Phaser.GameObjects.Graphics[] = [];   // placa de metal de los casilleros cerrados
 	private lockTexts: Phaser.GameObjects.Text[] = [];
 	private lockCoins: Phaser.GameObjects.Image[] = [];
 
@@ -672,6 +703,7 @@ export default class DigTest extends Phaser.Scene {
 
 	// mega láser
 	private laserOn = false;           // el casillero ya apareció en este mundo
+	private laserComing = false;       // la gema final va volando a crear el casillero
 	private laserCharge = 0;           // 0..1
 	private laserShown = 0;            // carga dibujada (sube suave)
 	private laserDive: { phase: "brake" | "count" | "fire" | "fall"; t: number; count: number; prev: number; target: number; v: number; boss: Rock | null } | null = null;
@@ -679,11 +711,16 @@ export default class DigTest extends Phaser.Scene {
 	private laserFillG!: Phaser.GameObjects.Graphics;
 	private laserGlow!: Phaser.GameObjects.Arc;
 	private laserIcon!: Phaser.GameObjects.Graphics;
+	private laserBadge!: Phaser.GameObjects.Container;     // insignia con el Diamante: con esa gema se recarga
+	private laserBadgeGem!: Phaser.GameObjects.Image;
 	private laserZone!: Phaser.GameObjects.Zone;
 	private laserBeam: Phaser.GameObjects.Graphics | null = null;
 	private laserHinted = false;
 	private laserBurning = false;      // el rayo está quemando al guardián
+	private drones!: BossDrones;       // bichitos que el guardián pega al casco
+	private finalDropT = 0;            // s de ataque al guardián acumulados para su próxima gema
 	private laserNagAt = 0;
+	private laserHandAt = 0;          // próxima manito sobre el láser cargado sin usar (0 = no programada)
 
 	// partida guardada (Progress.ts)
 	private resumeFrom = -1;           // al retomar: filas por encima ya se excavaron (no se crean rocas/gemas ahí)
@@ -710,7 +747,7 @@ export default class DigTest extends Phaser.Scene {
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
-		this.lockImgs = []; this.lockTexts = []; this.lockCoins = [];
+		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
@@ -718,15 +755,16 @@ export default class DigTest extends Phaser.Scene {
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
-		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
+		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
-		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
+		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
+		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -761,6 +799,17 @@ export default class DigTest extends Phaser.Scene {
 		this.launchBaseFront = this.textures.exists("launchBaseFront")
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
+		this.launchArms = [];
+		if (this.launchBase) {
+			const s = this.launchBase.scaleX * LAUNCH_ARM_SCALE;
+			([["launchArmL", 0, 0], ["launchArmR", 1, LAUNCH_ARM_DESFASE]] as const).forEach(([key, side, delay]) => {
+				if (!this.textures.exists(key)) return;
+				const img = this.add.image(side ? W : 0, 0, key).setOrigin(side, 0).setScale(s).setDepth(1.05);
+				const bob = { y: -LAUNCH_ARM_RANGE / 2 };
+				this.tweens.add({ targets: bob, y: LAUNCH_ARM_RANGE / 2, duration: LAUNCH_ARM_MS, delay, ease: "Sine.easeInOut", yoyo: true, repeat: -1 });
+				this.launchArms.push({ img, bob });
+			});
+		}
 
 		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
@@ -811,6 +860,7 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
 		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		this.drones = new BossDrones(this);
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
 		this.hullSkin.set(this.hullHp);
@@ -833,6 +883,12 @@ export default class DigTest extends Phaser.Scene {
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
 		this.bitG = this.add.graphics().setDepth(9);
+		this.bitSlotG = this.add.graphics().setDepth(34.3);
+		// aviso de broca rota: círculo rojo con una llave, sobre la broca
+		this.bitWarn = this.add.container(W / 2, TIP_Y - 130, [
+			this.add.circle(0, 0, 38, 0x2a0606, 0.85).setStrokeStyle(5, 0xff3b30, 1),
+			this.add.image(0, 0, "wrenchIcon").setScale(1.25),
+		]).setDepth(12).setVisible(false);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
 		this.alertLevel = 0;
 		this.leverZoneG = this.add.graphics().setDepth(30.5);
@@ -1107,6 +1163,11 @@ export default class DigTest extends Phaser.Scene {
 			const by = -cam + LAUNCH_BASE_SINK;
 			this.launchBase.setY(by).setVisible(by > 0);
 			this.launchBaseFront?.setY(by).setVisible(by > 0);
+			const bs = this.launchBase.scaleY;
+			for (const a of this.launchArms) {
+				const ay = by - (this.launchBase.height - LAUNCH_ARM_ROW - a.bob.y) * bs;
+				a.img.setY(ay).setVisible(ay + a.img.displayHeight > 0 && by > 0);
+			}
 		}
 		this.rocks.forEach(r => {
 			const y = r.row * T - cam;
@@ -1170,6 +1231,7 @@ export default class DigTest extends Phaser.Scene {
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.updateHull(time, dt, moving);
+		this.updateDrones(time, dt);
 		this.drawHeat(time);
 		this.updateRedAlert(time, dt);
 
@@ -1359,9 +1421,9 @@ export default class DigTest extends Phaser.Scene {
 	/** Candados: los que ya puedes pagar laten y su precio se pone verde. */
 	private updateLocks(time: number) {
 		for (let i = 0; i < SLOTS; i++) {
-			if (this.slotOpen[i]) continue;
+			if (this.slotOpen[i]) { if (this.lockPlates[i]?.visible && !this.tweens.isTweening(this.lockPlates[i])) this.lockPlates[i].setVisible(false); continue; }
 			const can = this.coins >= this.lockPrice(i);
-			this.lockTexts[i].setColor(can ? "#9dff6b" : "#c9b27a");
+			this.lockTexts[i].setColor(can ? "#9dff6b" : "#e6e9ec");
 			this.lockCoins[i].setAlpha(can ? 1 : 0.6);
 			this.lockImgs[i].setScale(can ? 1 + 0.08 * Math.sin(time / 160 + i) : 1).setAlpha(can ? 1 : 0.75);
 		}
@@ -1394,6 +1456,14 @@ export default class DigTest extends Phaser.Scene {
 			const lock = this.lockImgs[i];
 			this.lockTexts[i].setVisible(false);
 			this.lockCoins[i].setVisible(false);
+			const plate = this.lockPlates[i];
+			// la tapa se desprende: salta un poco, gira y cae desvaneciéndose, dejando el hueco oscuro
+			if (plate) {
+				plate.setDepth(35.5);
+				this.tweens.add({ targets: plate, y: plate.y - 14, scale: 1.06, duration: 120, ease: "Quad.easeOut",
+					onComplete: () => this.tweens.add({ targets: plate, y: plate.y + 90, angle: i % 2 ? -18 : 18, alpha: 0, scale: 0.9,
+						duration: 420, ease: "Quad.easeIn", onComplete: () => plate.setVisible(false) }) });
+			}
 			this.tweens.killTweensOf(lock);
 			this.tweens.add({
 				targets: lock, y: lock.y - 40, alpha: 0, angle: 30, scale: 1.5, duration: 450, ease: "Cubic.easeOut",
@@ -1480,36 +1550,95 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Panel estilo pizarra: sombra, contorno oscuro, borde claro, cuerpo oscuro con brillo arriba. */
-	private drawPanel(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number) {
+	private drawPanel(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number, rivets = true) {
+		r = Math.min(r, 9);   // placas de metal (maqueta): esquinas casi rectas
 		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(x + 2, y + 7, w, h, r);
 		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x - 3, y - 3, w + 6, h + 6, r + 3);
 		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(x, y, w, h, r);
-		g.fillStyle(0x6f8196, 1); g.fillRoundedRect(x + 2, y + 4, w - 4, h - 6, r - 1);   // sombra del borde
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(x + 2, y + 4, w - 4, h - 6, r - 1);   // sombra del borde
 		g.fillStyle(UI_HI, 1); g.fillRoundedRect(x + 5, y + 5, w - 10, h - 10, Math.max(2, r - 4));
 		g.fillStyle(PANEL, 1); g.fillRoundedRect(x + 5, y + 9, w - 10, h - 14, Math.max(2, r - 4));
+		// remaches en las esquinas del marco
+		if (rivets && w >= 60 && h >= 50) {
+			for (const [rx, ry] of [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + h - 4], [x + w - 4, y + h - 4]]) {
+				g.fillStyle(UI_EDGE_DARK, 0.8); g.fillRect(rx - 1, ry - 1, 3, 3);
+				g.fillStyle(0xd6dbe0, 1); g.fillRect(rx - 1, ry - 1, 2, 2);
+			}
+		}
+	}
+
+	/** Placa de metal en relieve sobre un casillero con candado (maqueta: cerrados en gris, abiertos hundidos). */
+	private drawLockPlate(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number) {
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, y, w, h, 7);
+		g.fillStyle(0x5a616a, 1); g.fillRoundedRect(x + 2, y + 2, w - 4, h - 4, 6);       // filo de luz
+		g.fillStyle(0x23272d, 1); g.fillRoundedRect(x + 4, y + 5, w - 6, h - 7, 5);       // sombra abajo/der.
+		g.fillStyle(0x3b4149, 1); g.fillRoundedRect(x + 4, y + 4, w - 8, h - 9, 5);       // cara de la placa
+		g.fillStyle(0xffffff, 0.05); g.fillRect(x + 8, y + 6, w - 16, 3);
+		for (const [rx, ry] of [[x + 8, y + 8], [x + w - 9, y + 8], [x + 8, y + h - 10], [x + w - 9, y + h - 10]]) {
+			g.fillStyle(0x15181c, 1); g.fillRect(rx, ry + 1, 3, 2);
+			g.fillStyle(0x8e969f, 1); g.fillRect(rx, ry, 2, 2);
+		}
 	}
 
 	/** Casillero hundido: borde oscuro, sombra interior arriba, filo de luz abajo. */
 	private drawWell(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, r: number) {
-		g.fillStyle(0x56687e, 1); g.fillRoundedRect(x - 1, y - 1, w + 2, h + 3, r + 1);   // filo de luz inferior
+		r = Math.min(r, 8);
+		g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(x - 1, y - 1, w + 2, h + 3, r + 1);   // filo de luz inferior
 		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, y, w, h, r);
 		g.fillStyle(SLOT, 1); g.fillRoundedRect(x + 2, y + 5, w - 4, h - 7, r - 2);
-		g.fillStyle(0xffffff, 0.035); g.fillRoundedRect(x + 6, y + h * 0.55, w - 12, h * 0.4 - 4, r - 6);
+		g.fillStyle(0xffffff, 0.035); g.fillRoundedRect(x + 6, y + h * 0.55, w - 12, h * 0.4 - 4, Math.max(1, r - 6));
+	}
+
+	/** Tubos metálicos (maqueta): cilindros sombreados, codos redondeados y bridas en las uniones. */
+	private drawPipes(g: Phaser.GameObjects.Graphics, pipeY: number, pw: number) {
+		const bands = [0x0b0d10, 0x5d646d, 0x9aa2ab, 0xd3d8dd, 0xa7aeb6, 0x6c737c, 0x0b0d10];
+		const fr = [1, 2, 2.5, 1.5, 3, 3, 1];   // grosor relativo de cada banda
+		const tot = fr.reduce((a, b) => a + b, 0);
+		const hRun = (x: number, y: number, w: number) => {   // tramo horizontal (bandas de arriba a abajo)
+			let o = 0;
+			bands.forEach((c, k) => { const t = pw * fr[k] / tot; g.fillStyle(c, 1); g.fillRect(x, y + o, w, t + 0.6); o += t; });
+		};
+		const vRun = (x: number, y: number, h: number, flip = false) => {   // tramo vertical (el borde exterior del codo, afuera)
+			let o = 0;
+			bands.forEach((c, k) => {
+				const t = pw * fr[k] / tot; g.fillStyle(c, 1);
+				g.fillRect(flip ? x + pw - o - t : x + o, y, t + 0.6, h); o += t;
+			});
+		};
+		const elbow = (cx: number, cy: number, sx: number) => {   // codo de 90°: anillos de afuera hacia adentro
+			let o = 0;
+			bands.forEach((c, k) => {
+				g.fillStyle(c, 1);
+				g.slice(cx, cy, pw - o + 0.5, sx > 0 ? Math.PI : -Math.PI / 2, sx > 0 ? Math.PI * 1.5 : 0, false); g.fillPath();
+				o += pw * fr[k] / tot;
+			});
+		};
+		const flange = (x: number, y: number, w: number, h: number) => {
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 1, y - 1, w + 2, h + 2);
+			g.fillStyle(0x7a828b, 1); g.fillRect(x, y, w, h);
+			g.fillStyle(0xd3d8dd, 1); g.fillRect(x, y, w, 2);
+			g.fillStyle(0x3b4149, 1); g.fillRect(x, y + h - 2, w, 2);
+		};
+		const L = CORE_BOX.x - 37, R = CORE_BOX.x + CORE_BOX.w + 37;
+		// izquierda: sale del núcleo, codo y baja al tablero
+		hRun(L + pw, pipeY, CORE_BOX.x - L - pw + 4);
+		elbow(L + pw, pipeY + pw, 1);
+		vRun(L, pipeY + pw, UI_Y - pipeY - pw + 10);
+		flange(L - 3, UI_Y - 14, pw + 6, 8);
+		flange(CORE_BOX.x - 10, pipeY - 3, 8, pw + 6);
+		// derecha (espejo)
+		hRun(CORE_BOX.x + CORE_BOX.w - 4, pipeY, R - pw - (CORE_BOX.x + CORE_BOX.w) + 4);
+		elbow(R - pw, pipeY + pw, -1);
+		vRun(R - pw, pipeY + pw, UI_Y - pipeY - pw + 10, true);
+		flange(R - pw - 3, UI_Y - 14, pw + 6, 8);
+		flange(CORE_BOX.x + CORE_BOX.w + 2, pipeY - 3, 8, pw + 6);
 	}
 
 	private buildMatchPanel() {
 		const g = this.add.graphics().setDepth(30);
 		// "tubería" que une el núcleo con el tablero (primero, para que los paneles tapen sus extremos)
-		const pipeY = CORE_BOX.y + 70, pw = 9;
-		const pipe = (x: number, y: number, w: number, h: number) => {
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 3, y - 3, w + 6, h + 6);
-			g.fillStyle(UI_EDGE, 1); g.fillRect(x, y, w, h);
-			g.fillStyle(0xffffff, 0.35); g.fillRect(x, y, Math.min(w, 3), Math.min(h, 3) === h ? h : 3);
-		};
-		pipe(CORE_BOX.x - 37, pipeY, 37, pw);
-		pipe(CORE_BOX.x - 37, pipeY, pw, UI_Y - pipeY + 10);
-		pipe(CORE_BOX.x + CORE_BOX.w, pipeY, 37, pw);
-		pipe(CORE_BOX.x + CORE_BOX.w + 37 - pw, pipeY, pw, UI_Y - pipeY + 10);
+		const pipeY = CORE_BOX.y + 66, pw = 14;
+		this.drawPipes(g, pipeY, pw);
 		this.drawPanel(g, MATCH_X, UI_Y, MATCH_W, UI_H, 22);
 		this.drawPanel(g, CORE_BOX.x, CORE_BOX.y, CORE_BOX.w, CORE_BOX.h, 18);
 		this.coreLabel = this.add.text(CORE_BOX.x + CORE_BOX.w / 2, CORE_BOX.y + CORE_BOX.h - 26, "", {
@@ -1531,16 +1660,21 @@ export default class DigTest extends Phaser.Scene {
 			}).setOrigin(0.5, 0).setDepth(33));
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
+				// centrada en el casillero para poder girarla al desprenderse
+				const plate = this.add.graphics({ x: r.cx, y: r.cy }).setDepth(30.2).setVisible(!open);
+				this.drawLockPlate(plate, -r.w / 2, -r.h / 2, r.w, r.h);
+				this.lockPlates.push(plate);
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
-				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, `${this.lockPrice(i)}`, {
-					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
+				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, fmtPrice(this.lockPrice(i)), {
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#e6e9ec", stroke: "#0a0e14", strokeThickness: 4
 				}).setOrigin(0, 0.5).setDepth(33).setVisible(!open));
 			}
 			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
 				.setInteractive({ useHandCursor: true })
 				.on("pointerdown", (p: Phaser.Input.Pointer) => {
 					if (i < SLOTS && this.boardBugs[i]) this.squashBug(i);
+					else if (i < SLOTS && this.boardRepairs[i]) this.popRepairGem(i);
 					else if (i < SLOTS && !this.slotOpen[i]) this.tryBuySlot(i);
 					else this.startDrag(i, p);
 				});
@@ -1623,10 +1757,20 @@ export default class DigTest extends Phaser.Scene {
 		this.sparkleTimer += delta;
 		const emit = this.sparkleTimer > 90;
 		if (emit) this.sparkleTimer = 0;
+		// ayuda: si hay un par fusionable y lleva un rato sin fusionarlo, esas dos gemas titilan
+		const pair = tut.done("merge") ? this.tutMergePair() : null;
+		const key = pair ? pair.join(",") : "";
+		if (key !== this.pairKey) { this.pairKey = key; this.pairSince = Math.max(this.pairSince, time - PAIR_HINT_MS / 2); }
+		const hintPair = pair && !this.drag && time - this.pairSince > PAIR_HINT_MS ? pair : null;
 		for (let i = 0; i <= CORE; i++) {
 			const t = this.tokens[i];
 			const glow = this.slotGlow[i];
 			if (!t || this.drag?.from === i) { glow.setAlpha(0); continue; }
+			if (hintPair && (hintPair[0] === i || hintPair[1] === i)) {
+				const blink = 0.5 + 0.5 * Math.sin(time / 160);
+				glow.setFillStyle(0xffffff, 1).setAlpha(0.1 + 0.55 * blink).setScale(1.1 + 0.15 * blink);
+				continue;
+			}
 			const lvl = tierOf(t.color);
 			const pulse = 0.6 + 0.4 * Math.sin(time / (420 - lvl * 40) + i);
 			glow.setFillStyle(TIER_COLORS[lvl], 1).setAlpha(lvl >= 1 ? (0.08 + 0.05 * lvl) * pulse : 0).setScale(0.9 + 0.08 * lvl);
@@ -1691,7 +1835,6 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherHover(false);
 		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.x, p.y) && this.feedLaser(from, img)) return;
-		if (this.inDrill(p.x, p.y) && this.repairBit(from, img)) return;
 		const to = this.slotAt(p.x, p.y);
 		const cr = this.slotRect(CORE);
 		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
@@ -1736,8 +1879,10 @@ export default class DigTest extends Phaser.Scene {
 			this.tokens[a] = null;
 			const discovering = !this.unlocked[next];
 			this.mergedNow = true;
+			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
 			tut.mark("merge");
-			sfx.play("merge", tierOf(next));
+			if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
+			else sfx.play("merge", tierOf(next));
 			this.mergeFx(b, next);
 			this.mergeBoost(next, b);
 			this.maybeDropMod(b, next);
@@ -1841,7 +1986,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Primera vez que se crea un tipo de gema: rayos de luz, estrella, confeti. */
 	private discoverFx(slot: number, type: number) {
-		sfx.play("discover");
+		if (type !== FINAL_GEM) sfx.play("discover");   // la gema final ya tiene su propio sonido
 		const r = this.slotRect(slot);
 		const tierCol = TIER_COLORS[tierOf(type)];
 		// rayos girando detrás de la gema
@@ -2166,10 +2311,11 @@ export default class DigTest extends Phaser.Scene {
 	private buildCrusher() {
 		const r = this.crushRect();
 		const g = this.add.graphics().setDepth(30);
-		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
-		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
-		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
-		g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 8);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 8);
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 7);
+		g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 6);
 		// franja de peligro abajo
 		const sx = r.x + 6, sw = r.w - 12, sy = r.y + r.h - 15, sh = 8;
 		g.fillStyle(0xf2c94c, 1); g.fillRect(sx, sy, sw, sh);
@@ -2293,7 +2439,7 @@ export default class DigTest extends Phaser.Scene {
 					const flies = Math.min(n, 8);
 					for (let k = 0; k < flies; k++) {
 						const amount = k === flies - 1 ? n - (flies - 1) : 1;
-						const coin = this.add.image(r.cx, r.cy, pileKey(amount)).setDepth(46);
+						const coin = this.add.image(r.cx, r.cy, pileKey(amount)).setDepth(46).setScale(coinScale(amount));
 						this.tweens.add({
 							targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 80 + k * 70, ease: "Cubic.easeIn",
 							onComplete: () => { coin.destroy(); this.coins += amount; this.bumpCoins(amount); }
@@ -2349,7 +2495,19 @@ export default class DigTest extends Phaser.Scene {
 		ic.fillStyle(LASER_COLOR, 1); ic.fillCircle(0, -11, 9);
 		ic.fillStyle(0xffffff, 0.85); ic.fillCircle(-3, -14, 3);
 		ic.fillStyle(0xff9bea, 1); ic.fillRect(-6, 27, 12, 5);
-		this.laserBox = this.add.container(b.x + hw, b.y + hh, [g, this.laserGlow, this.laserFillG, ic]).setDepth(31).setVisible(false);
+		// insignia con la gema final (Diamante del engarce de esta era): "con esta se recarga"
+		const bx = hw + 8, by = -hh + 4;
+		const badgeBg = this.add.graphics();
+		badgeBg.fillStyle(UI_EDGE_DARK, 1); badgeBg.fillCircle(0, 0, 31);
+		badgeBg.fillStyle(SLOT, 1); badgeBg.fillCircle(0, 0, 28);
+		badgeBg.lineStyle(3, LASER_COLOR, 1); badgeBg.strokeCircle(0, 0, 28);
+		// flechita que entra al casillero
+		badgeBg.fillStyle(LASER_COLOR, 1); badgeBg.fillTriangle(-36, 18, -25, 29, -38, 31);
+		const badgeGem = this.add.image(0, 0, gemKey(FINAL_GEM));
+		badgeGem.setScale(44 / Math.max(badgeGem.width, badgeGem.height));
+		this.laserBadge = this.add.container(bx, by, [badgeBg, badgeGem]);
+		this.laserBadgeGem = badgeGem;
+		this.laserBox = this.add.container(b.x + hw, b.y + hh, [g, this.laserGlow, this.laserFillG, ic, this.laserBadge]).setDepth(31).setVisible(false);
 		this.laserZone = this.add.zone(b.x, b.y, b.w, b.h).setOrigin(0, 0).setDepth(34);
 		this.laserZone.on("pointerdown", () => this.fireLaser());
 		if (this.laserOn) this.showLaser(false);
@@ -2361,16 +2519,16 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Aparece el casillero (primer Diamante del mundo). */
-	private showLaser(animate: boolean) {
+	private showLaser(animate: boolean, delay = 250) {
 		this.laserOn = true;
 		this.laserBox.setVisible(true);
 		this.laserZone.setInteractive({ useHandCursor: true });
 		if (!animate) return;
 		const cx = this.laserBox.x, cy = this.laserBox.y;
 		this.laserBox.setScale(0);
-		this.tweens.add({ targets: this.laserBox, scale: 1, duration: 450, delay: 250, ease: "Back.easeOut" });
-		this.time.delayedCall(250, () => {
-			sfx.play("discover");
+		this.tweens.add({ targets: this.laserBox, scale: 1, duration: 450, delay, ease: "Back.easeOut" });
+		this.time.delayedCall(delay, () => {
+			if (delay > 0) sfx.play("discover");
 			this.starFx.setParticleTint(LASER_COLOR); this.starFx.explode(12, cx, cy);
 			const ring = this.add.circle(cx, cy, 40).setStrokeStyle(6, LASER_COLOR, 1).setDepth(76);
 			this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 600, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
@@ -2382,15 +2540,75 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/**
+	 * Fusión de la gema final: sonido propio, la pantalla se oscurece, la gema sube al centro girando entre rayos
+	 * y, si el láser aún no apareció en este mundo, vuela hasta su casillero y el láser nace justo cuando llega.
+	 */
+	private finalFusionFx(slot: number) {
+		sfx.play("finalFusion");
+		const r = this.slotRect(slot);
+		const bringsLaser = !this.laserOn && !this.laserComing && !this.exiting;
+		if (bringsLaser) this.laserComing = true;
+		const mx = W / 2, my = 500 + DY / 2;
+		const tx = LASER_BOX.x + LASER_BOX.w / 2, ty = LASER_BOX.y + LASER_BOX.h / 2;
+		const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05030a, 0).setDepth(64);
+		this.tweens.add({ targets: dim, fillAlpha: 0.55, duration: 300 });
+		const rays = this.add.image(mx, my, "rays").setDepth(65).setTint(LASER_COLOR).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
+		const rays2 = this.add.image(mx, my, "rays").setDepth(65).setTint(0xffffff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.1).setAlpha(0);
+		this.tweens.add({ targets: rays, angle: 220, duration: 2200 });
+		this.tweens.add({ targets: rays2, angle: -260, duration: 2200 });
+		const ghost = this.add.image(r.cx, r.cy, gemKey(FINAL_GEM)).setDepth(67).setScale(1.25).setAlpha(0);
+		// 1) sube al centro girando (0,2–0,9 s)
+		this.tweens.add({ targets: ghost, alpha: 1, duration: 120, delay: 150 });
+		this.tweens.add({ targets: ghost, x: mx, y: my, scale: 3.2, angle: 360, duration: 700, delay: 200, ease: "Cubic.easeOut",
+			onUpdate: () => { if (Math.random() < 0.5) { this.sparkles.setParticleTint(LASER_COLOR); this.sparkles.explode(1, ghost.x, ghost.y); } } });
+		// 2) estallido de luz en el centro (0,9 s), al compás del acorde
+		this.time.delayedCall(900, () => {
+			this.tweens.add({ targets: rays, scale: 1.9, alpha: 0.95, duration: 300, ease: "Back.easeOut" });
+			this.tweens.add({ targets: rays2, scale: 1.2, alpha: 0.7, duration: 300, ease: "Back.easeOut" });
+			const flashC = this.add.circle(mx, my, 70, 0xffffff, 1).setDepth(66).setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: flashC, scale: 3, alpha: 0, duration: 380, ease: "Cubic.easeOut", onComplete: () => flashC.destroy() });
+			[0, 120, 240].forEach(dl => {
+				const ring = this.add.circle(mx, my, 50).setStrokeStyle(6, dl === 120 ? 0xffffff : LASER_COLOR, 1).setDepth(66);
+				this.tweens.add({ targets: ring, scale: 4, alpha: 0, delay: dl, duration: 600, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+			});
+			this.confettiFx.explode(50, mx, my);
+			this.starFx.setParticleTint(LASER_COLOR); this.starFx.explode(20, mx, my);
+			this.cameras.main.shake(350, 0.012);
+			this.tweens.add({ targets: ghost, scale: 3.6, duration: 140, yoyo: true });
+		});
+		const finish = (delay: number) => {
+			this.tweens.add({ targets: [rays, rays2], alpha: 0, delay, duration: 350, onComplete: () => { rays.destroy(); rays2.destroy(); } });
+			this.tweens.add({ targets: dim, fillAlpha: 0, delay, duration: 350, onComplete: () => dim.destroy() });
+		};
+		if (bringsLaser) {
+			// 3) vuela al casillero del láser (1,45–1,9 s) y el láser nace al llegar
+			this.tweens.add({ targets: ghost, x: tx, y: ty, scale: 1, angle: 720, delay: 1450, duration: 450, ease: "Cubic.easeIn",
+				onUpdate: () => { this.starFx.setParticleTint(LASER_COLOR); if (Math.random() < 0.7) this.starFx.explode(1, ghost.x, ghost.y); },
+				onComplete: () => {
+					ghost.destroy();
+					this.laserComing = false;
+					if (this.exiting) return;
+					this.showLaser(true, 0);
+					const flashB = this.add.circle(tx, ty, 50, 0xffffff, 1).setDepth(77).setBlendMode(Phaser.BlendModes.ADD);
+					this.tweens.add({ targets: flashB, scale: 2.4, alpha: 0, duration: 300, onComplete: () => flashB.destroy() });
+					this.burstFx.setParticleTint(LASER_COLOR); this.burstFx.explode(24, tx, ty);
+					this.cameras.main.shake(200, 0.008);
+				} });
+			finish(1500);
+		} else {
+			// el láser ya estaba: la gema vuelve a su casillero
+			this.tweens.add({ targets: ghost, x: r.cx, y: r.cy, scale: 1.25, alpha: 0, delay: 1350, duration: 400, ease: "Cubic.easeIn", onComplete: () => ghost.destroy() });
+			finish(1300);
+		}
+	}
+
 	/** Cada frame: aparece con el primer Diamante, se carga con el tiempo, dibuja el nivel. */
 	private updateLaser(time: number, dt: number) {
 		if (this.laserDive?.phase === "brake") this.updateLaserDive(dt);
-		// apoyado en el guardián: el láser aparece aunque no haya Diamante y se carga más rápido
+		// el láser solo aparece al FUSIONAR la gema final (finalFusionFx); apoyado en el guardián se carga más rápido
 		const onFinal = this.finalInContact();
-		if (!this.laserOn) {
-			if (!this.exiting && (onFinal || this.tokens.some(t => t?.color === FINAL_GEM))) this.showLaser(true);
-			return;
-		}
+		if (!this.laserOn) return;
 		if (!this.laserDive && !this.laserBurning && !this.exiting && this.laserCharge < 1) {
 			this.laserCharge = Math.min(1, this.laserCharge + dt / LASER_FILL_S * (onFinal ? LASER_FINAL_FILL : 1));
 			if (this.laserCharge >= 1) this.laserReady();
@@ -2399,6 +2617,14 @@ export default class DigTest extends Phaser.Scene {
 		if (onFinal && this.laserCharge >= 1 && !this.laserDive && time - this.laserNagAt > 4500) {
 			this.laserNagAt = time;
 			this.tapHint(this.laserBox.x, this.laserBox.y, LASER_COLOR);
+		}
+		// cargado y sin usar: la manito lo toca a los LASER_HAND_FIRST y luego cada LASER_HAND_EVERY
+		if (this.laserCharge < 1 || this.laserDive || this.laserBurning || this.exiting) this.laserHandAt = 0;
+		else if (this.laserHandAt === 0) this.laserHandAt = time + LASER_HAND_FIRST;
+		else if (time >= this.laserHandAt && !this.drag && time - this.lastInputAt > 1200) {
+			this.laserHandAt = time + LASER_HAND_EVERY;
+			this.tutHintAt = Math.max(this.tutHintAt, time + 1900);   // que no se junte con otra manito
+			this.tapHand(this.laserBox.x, this.laserBox.y);
 		}
 		this.laserShown += (this.laserCharge - this.laserShown) * Math.min(1, dt * 6);
 		if (Math.abs(this.laserCharge - this.laserShown) < 0.002) this.laserShown = this.laserCharge;
@@ -2419,6 +2645,11 @@ export default class DigTest extends Phaser.Scene {
 		const pulse = 0.5 + 0.5 * Math.sin(time / 160);
 		this.laserGlow.setAlpha(full ? 0.25 + 0.3 * pulse : carrying ? 0.15 + 0.2 * pulse : 0).setScale(full ? 1 + 0.12 * pulse : 1);
 		this.laserIcon.setScale(full ? 1 + 0.06 * pulse : 1);
+		// insignia del Diamante: se mece mientras falta carga y salta si llevas un Diamante encima
+		const bob = Math.sin(time / 380);
+		this.laserBadge.setY(-LASER_BOX.h / 2 + 4 + (full ? 0 : bob * 2));
+		this.laserBadgeGem.setAngle(full ? 0 : bob * 8).setAlpha(full ? 0.7 : 1);
+		this.laserBadge.setScale(carrying ? 1.15 + 0.1 * pulse : 1);
 		if (full && Math.random() < dt * 6) {
 			this.sparkles.setParticleTint(LASER_COLOR);
 			this.sparkles.explode(1, this.laserBox.x + Phaser.Math.Between(-40, 40), this.laserBox.y + Phaser.Math.Between(-40, 40));
@@ -2553,6 +2784,7 @@ export default class DigTest extends Phaser.Scene {
 	/** El rayo: de la punta del taladro hacia abajo. */
 	private shootBeam() {
 		sfx.play("laserFire");
+		this.zapAllDrones();
 		const beam = this.laserBeam = this.add.graphics().setPosition(W / 2, 0).setDepth(9.7).setBlendMode(Phaser.BlendModes.ADD);
 		const y0 = TIP_Y - 20, len = H - y0;
 		beam.fillStyle(LASER_COLOR, 0.3); beam.fillRect(-85, y0, 170, len);
@@ -2677,7 +2909,7 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- modificadores ----------
 
 	private slotBlocked(i: number) {
-		return !!this.boardBugs[i];
+		return !!this.boardBugs[i] || !!this.boardRepairs[i];
 	}
 
 	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
@@ -2690,10 +2922,11 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.add.graphics().setDepth(30);
 		for (let k = 0; k < MOD_SLOTS; k++) {
 			const r = this.modRect(k);
-			g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 12);
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14);
-			g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 12);
-			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9);
+			g.fillStyle(0x000000, 0.4); g.fillRoundedRect(r.x + 2, r.y + 6, r.w, r.h, 8);
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+			g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 8);
+			g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 7);
+			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 6);
 			this.add.zone(r.x, r.y, r.w, r.h).setOrigin(0, 0).setDepth(34)
 				.setInteractive({ useHandCursor: true })
 				.on("pointerdown", () => this.useMod(k));
@@ -2979,10 +3212,13 @@ export default class DigTest extends Phaser.Scene {
 		if (!hasRock) return;
 		for (let k = -1; k <= ROCK_ROWS + (red ? 2 : 0); k++) this.noGemRows.add(row + k);
 		const x = W / 2 + rng.between(-20, 20);
-		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca
-		const scale = boss ? this.bossFx.scale : red ? RED_SCALE : 1.45;
+		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
+		// los tipos de jefe se turnan (bicho, araña, tardígrado…) según el número aproximado de jefe en el mundo;
+		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
+		const kind = boss ? this.bossFx.pick(Math.round((row - RED_FROM) / BOSS_EVERY) + this.world - 1) : -1;
+		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
-		if (boss) { const n = this.bossFx.dress(img, T); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
+		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
@@ -3095,6 +3331,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.lastTapAt = this.time.now; this.tapsDone++;
 		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.red ? TAP_DMG_BOSS : TAP_DMG);
+		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
 			this.heat += TAP_HEAT * upg.heat();
 			if (this.heat >= 1) this.overheat();
@@ -3340,7 +3577,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Gasta la broca (cantidad base: se multiplica por la broca equipada y el Blindaje). */
 	private wearBit(base: number) {
 		if (this.bitHp <= 0 || base <= 0 || this.exiting) return;
-		this.bitHp = Math.max(0, this.bitHp - base * upg.bitWear() * upg.armor());
+		this.bitHp = Math.max(0, this.bitHp - base * BIT_WEAR_SCALE * upg.bitWear() * upg.armor());
 		if (this.bitHp <= 0) this.breakBit();
 	}
 
@@ -3348,18 +3585,18 @@ export default class DigTest extends Phaser.Scene {
 	private breakBit() {
 		sfx.play("coreShatter");
 		sfx.play("rockSmash");
+		this.bitAlarmAt = this.time.now + 600; this.bitHandAt = this.time.now + 900;   // alarma y manito enseguida
 		this.chunkFx.explode(18, W / 2, TIP_Y - 30);
 		this.sparkFx.explode(40, W / 2, TIP_Y - 20);
 		this.steamFx.explode(12, W / 2, TIP_Y - 120);
 		this.recoil = -5 * DP;
 		this.kickCabin(90);
 		this.shakeCam(380, 0.011);
-		this.bitHinted = false;   // vuelve a enseñar a repararla
 	}
 
 	/**
 	 * Cada frame: la broca se oscurece y pierde el brillo al gastarse, al final se ve oxidada y rota queda al rojo;
-	 * cada vez más chispas en la punta y humo cuando está muy gastada. Barra de vida y aro de "suelta una gema aquí".
+	 * cada vez más chispas en la punta y humo cuando está muy gastada. Barra de vida y avisos (rota: alarma, llave, gema de broca).
 	 */
 	private updateBit(time: number, dt: number, active: boolean) {
 		const wear = 1 - this.bitHp, broken = this.bitHp <= 0;
@@ -3397,20 +3634,29 @@ export default class DigTest extends Phaser.Scene {
 
 		const g = this.bitG;
 		g.clear();
-		// arrastrando una gema con la broca dañada: aro que late sobre la broca
-		if (this.drag && this.bitHp < 0.98) {
-			const over = this.inDrill(this.drag.img.x, this.drag.img.y);
-			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
-			g.strokeCircle(W / 2, TIP_Y - 110, over ? 104 : 96);
+		// pista: si hay una gema de broca en el tablero y la broca está baja (o rota), anillo de "tócala" cada ~4 s
+		const bitGem = this.boardRepairs.findIndex(x => x?.bit && x.ready);
+		if (bitGem >= 0 && (broken || this.bitHp < 0.35) && time >= this.bitHandAt && !this.tutObjs.length && !this.exiting) {
+			this.bitHandAt = time + 4000;
+			const r = this.slotRect(bitGem);
+			this.tapHint(r.cx, r.cy, BIT_GEM_COLOR);
 		}
-		// pista (una vez por mundo, y otra al romperse): manito que lleva una gema a la broca
-		if (this.bitHp < 0.35 && !this.bitHinted && !this.drag && !this.tutObjs.length && !this.exiting) {
-			const i = this.tokens.slice(0, SLOTS).findIndex((t, k) => t && this.canDrag(k));
-			if (i >= 0) {
-				this.bitHinted = true;
+		// rota: alarma cada ~4 s, llave que late sobre la broca y la gema de broca del tablero con borde naranja
+		const warn = broken && !this.exiting;
+		this.bitWarn.setVisible(warn);
+		this.bitSlotG.clear();
+		if (warn) {
+			if (time >= this.bitAlarmAt) { sfx.play("bitAlarm"); this.bitAlarmAt = time + 4000; }
+			const k = 0.5 + 0.5 * Math.sin(time / 140);
+			this.bitWarn.setScale(0.92 + 0.16 * k).setAngle(Math.sin(time / 260) * 10);
+			this.bitWarn.y = TIP_Y - 130 + this.drill.y;
+			const sg = this.bitSlotG;
+			sg.lineStyle(5, BIT_GEM_COLOR, 0.35 + 0.6 * k);
+			this.boardRepairs.forEach((x, i) => {
+				if (!x?.bit) return;
 				const r = this.slotRect(i);
-				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110, this.tokens[i]!.color);
-			}
+				sg.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12);
+			});
 		}
 		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
 		// barra vertical a la izquierda del taladro con una broquita encima
@@ -3420,13 +3666,84 @@ export default class DigTest extends Phaser.Scene {
 		const col = f > 0.5 ? 0x9fd8ff : f > 0.25 ? 0xffb347 : 0xff3b30;
 		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
 		if (broken || f < 0.25) {
-			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
+			const on = Math.floor(time / 150) % 2 === 1;
+			g.lineStyle(3, 0xff3b30, on ? 1 : 0.25);
 			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+			// el mismo rojo, titilando a la vez, en un círculo alrededor de la broca: se entiende que la barra es de ella
+			if (!this.exiting) {
+				const cy = TIP_Y - 110 + this.drill.y;
+				this.bitSlotG.lineStyle(on ? 6 : 4, 0xff3b30, on ? 0.95 : 0.3);
+				this.bitSlotG.strokeCircle(W / 2, cy, 100);
+			}
 		}
 		const ix = x + w / 2, iy = y0 - 30;
 		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
 		g.fillStyle(broken ? 0xff5a3a : 0xc9ced6, 1); g.fillTriangle(ix - 11, iy - 9, ix + 11, iy - 9, ix, iy + 13);
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 8, iy - 5, 16, 2); g.fillRect(ix - 5, iy + 1, 10, 2);
+	}
+
+	// =====================================================================
+	// Drones del guardián: se pegan al casco y lo carcomen (láser: todos fuera; fusión: uno o algunos)
+	// =====================================================================
+
+	private updateDrones(time: number, dt: number) {
+		const r = this.blockingRock();
+		const fighting = !!r && !!r.final && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive && !this.laserBurning;
+		const from = fighting ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
+		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
+		if (this.drones.update(dt, fighting, from, rig, time) && from) {
+			// aviso: la boca del guardián se abre un instante (anillo rojo) y sale el bicho
+			sfx.play("bossDrop");
+			const ring = this.add.circle(from.x, from.y, 16).setStrokeStyle(5, 0xff3b30, 1).setDepth(9.9);
+			this.tweens.add({ targets: ring, scale: 3, alpha: 0, duration: 380, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+			this.chunkFx.explode(4, from.x, from.y);
+		}
+		// atacándolo, el guardián suelta gemas de a poco (munición para fusionar y reventar drones)
+		if (fighting && this.drilling && this.tokens[CORE] && this.overheatMs <= 0) this.finalDropT += dt * Math.min(1, 0.4 + this.throttle);
+		if (fighting && this.finalDropT >= FINAL_DROP_S) {
+			const free = this.slotOpen.filter((o, i) => o && !this.tokens[i]).length;
+			if (free >= FINAL_DROP_FREE) { this.finalDropT = 0; this.bossDrop(r!); }
+			else this.finalDropT = FINAL_DROP_S;   // espera a que haya lugar
+		}
+		const n = this.drones.stuck;
+		if (n <= 0) return;
+		this.damageHull(DRONE_BITE * n * dt);
+		for (const d of this.drones.pick(n)) {
+			if (Math.random() < dt * 1.2) { this.sparkFx.explode(2, d.img.x, d.img.y + 6); if (Math.random() < 0.3) sfx.play("bugHit"); }
+		}
+	}
+
+	/** El mega láser fríe a todos los drones pegados. */
+	private zapAllDrones() {
+		if (this.drones.alive <= 0) return;
+		this.starFx.setParticleTint(LASER_COLOR);
+		for (const d of this.drones.pick(99)) this.starFx.explode(8, d.img.x, d.img.y);
+		this.drones.killAll(LASER_COLOR);
+		sfx.play("bugSquash");
+	}
+
+	/** Cada fusión manda una chispa del color de la gema que revienta 1 drone (2 desde Lv.4, 3 desde Lv.6). */
+	private mergeZapDrones(slot: number, type: number) {
+		if (this.drones.alive <= 0) return;
+		const tier = tierOf(type);
+		const targets = this.drones.pick(1 + (tier >= 3 ? 1 : 0) + (tier >= 5 ? 1 : 0), true);
+		const s = this.slotRect(slot), col = TIER_COLORS[tier];
+		targets.forEach((d, i) => {
+			const orb = this.add.image(s.cx, s.cy, "star").setTint(col).setDepth(48).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
+			const o = { t: 0 };
+			this.tweens.add({
+				targets: o, t: 1, duration: 300, delay: 60 + i * 90, ease: "Cubic.easeIn",
+				onUpdate: () => orb.setPosition(Phaser.Math.Linear(s.cx, d.img.x, o.t), Phaser.Math.Linear(s.cy, d.img.y, o.t)).setScale(2.2 + o.t),
+				onComplete: () => {
+					orb.destroy();
+					if (!d.img.active) return;
+					this.starFx.setParticleTint(col); this.starFx.explode(10, d.img.x, d.img.y);
+					this.sparkFx.explode(6, d.img.x, d.img.y);
+					sfx.play("bugSquash");
+					this.drones.kill(d, col);
+				}
+			});
+		});
 	}
 
 	// =====================================================================
@@ -3500,44 +3817,118 @@ export default class DigTest extends Phaser.Scene {
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
 	}
 
-	/** Gema de reparación: salta de la roca, flota brillando y vuela a la barra del casco (tocarla la adelanta). */
-	private dropRepairGem(x: number, y: number) {
-		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
-		const glow = this.add.image(x, y, "softGlow").setTint(0x5cff8a).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
-		const gem = this.add.image(x, y, "repairGem").setDepth(46).setScale(0.2);
-		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-90, 90), 90, W - 90), hy = Math.max(200, y - 130);
+	/**
+	 * Gema de reparación: salta de la roca y cae en un casillero libre del tablero (lo ocupa, como un bicho).
+	 * Al tocarla estalla y suelta una llave de tuerca que vuela a la barra del casco y lo repara.
+	 * Con el tablero lleno estalla en el aire y suelta la llave igual (no se pierde).
+	 */
+	private dropRepairGem(x: number, y: number, bit = false) {
+		const tint = bit ? BIT_GEM_COLOR : 0x4fe8d0;
+		const glow = this.add.image(x, y, "softGlow").setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
+		// arte de Pat (repairGemArt, 144 px) si está cargado; si no, la gema dibujada (48 px)
+		// gema de broca: arte de Pat (bitRepairGemArt, 144 px) si está cargado; si no, la dibujada
+		const artKey = bit ? "bitRepairGemArt" : "repairGemArt";
+		const art = this.textures.exists(artKey), k = art ? 48 / 144 : 1;
+		const gem = this.add.image(x, y, art ? artKey : bit ? "bitRepairGem" : "repairGem").setDepth(46).setScale(0.2 * k);
+		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-60, 60), 90, W - 90), hy = Math.max(200, y - 110);
 		sfx.play("discover");
-		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(14, x, y);
-		let gone = false;
-		const fly = () => {
-			if (gone) return;
-			gone = true;
-			this.tweens.killTweensOf([gem, glow]);
-			this.tweens.add({ targets: glow, x: tx, y: ty, scale: 0.4, alpha: 0, duration: 480, ease: "Cubic.easeIn" });
-			this.tweens.add({
-				targets: gem, x: tx, y: ty, scale: 0.5, angle: 360, duration: 480, ease: "Cubic.easeIn",
+		this.starFx.setParticleTint(tint); this.starFx.explode(14, x, y);
+		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
+		const rep = slot >= 0 ? { img: gem, glow, ready: false, bit } : null;
+		if (slot >= 0) { this.boardRepairs[slot] = rep; this.updateSlots(); }
+		// salta de la roca…
+		this.tweens.add({ targets: gem, scale: 1.2 * k, duration: 380, ease: "Back.easeOut" });
+		this.tweens.add({ targets: glow, scale: 1.2, duration: 380, ease: "Back.easeOut" });
+		this.tweens.add({ targets: [gem, glow], x: hx, y: hy, duration: 380, ease: "Back.easeOut",
+			onComplete: () => {
+				if (slot < 0) { this.burstRepair(gem, glow, bit); return; }
+				// …y cae a su casillero
+				const r = this.slotRect(slot);
+				this.tweens.add({ targets: gem, scale: 1.5 * k, delay: 250, duration: 420, ease: "Cubic.easeIn" });
+				this.tweens.add({ targets: [gem, glow], x: r.cx, y: r.cy, delay: 250, duration: 420, ease: "Cubic.easeIn",
+					onComplete: () => {
+						if (this.boardRepairs[slot] !== rep) return;
+						rep!.ready = true;
+						sfx.play("drop");
+						this.starFx.setParticleTint(tint); this.starFx.explode(8, r.cx, r.cy);
+						glow.setScale(1.1).setAlpha(0.55);
+						this.tweens.add({ targets: glow, scale: 1.5, alpha: 0.85, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+						this.tweens.add({ targets: gem, scale: 1.62 * k, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+						this.tapHint(r.cx, r.cy, tint);
+					} });
+			} });
+	}
+
+	/** Toque en el casillero con gema de reparación: estalla y suelta la llave. */
+	private popRepairGem(i: number) {
+		const rep = this.boardRepairs[i];
+		if (!rep || !rep.ready) return;
+		this.boardRepairs[i] = null;
+		this.updateSlots();
+		this.burstRepair(rep.img, rep.glow, rep.bit);
+	}
+
+	/** Estallido naranja de la gema de broca: una broquita nueva vuela a la barra de la broca y la repara. */
+	private burstBitRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image) {
+		const x = gem.x, y = gem.y;
+		this.tweens.killTweensOf([gem, glow]);
+		gem.destroy(); glow.destroy();
+		sfx.play("weakHit");
+		this.starFx.setParticleTint(BIT_GEM_COLOR); this.starFx.explode(18, x, y);
+		this.burstFx.setParticleTint(0xe0a020); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0xffeaa0, 1).setDepth(47);
+		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
+		const tx = BIT_BAR.x + BIT_BAR.w / 2, ty = BIT_BAR.y - 30;
+		const icon = this.add.image(x, y, "bitIcon").setDepth(48).setScale(0.4);
+		this.tweens.add({ targets: icon, y: y - 70, scale: 1.4, angle: 200, duration: 300, ease: "Back.easeOut",
+			onComplete: () => this.tweens.add({
+				targets: icon, x: tx, y: ty, scale: 0.8, angle: 720, duration: 520, delay: 80, ease: "Cubic.easeIn",
 				onComplete: () => {
-					gem.destroy(); glow.destroy();
+					icon.destroy();
+					if (this.towing || this.exiting) return;
+					this.bitHp = Math.min(1, this.bitHp + Phaser.Math.FloatBetween(BIT_GEM_HEAL[0], BIT_GEM_HEAL[1]));
+					sfx.play("merge", 3);
+					this.starFx.setParticleTint(BIT_GEM_COLOR); this.starFx.explode(16, tx, ty);
+					this.starFx.explode(12, W / 2, TIP_Y - 90);
+					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
+					this.kickCabin(30);
+				}
+			}) });
+	}
+
+	/** Estallido verde de la gema y la llave de tuerca que gira y vuela a la barra del casco; al llegar repara. */
+	private burstRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image, bit = false) {
+		if (bit) return this.burstBitRepair(gem, glow);
+		const x = gem.x, y = gem.y;
+		this.tweens.killTweensOf([gem, glow]);
+		gem.destroy(); glow.destroy();
+		sfx.play("weakHit");
+		this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(18, x, y);
+		this.burstFx.setParticleTint(0x2fc9b0); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0x9ff8ec, 1).setDepth(47);
+		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
+		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
+		const key = this.add.image(x, y, "wrenchIcon").setDepth(48).setScale(0.4);
+		this.tweens.add({ targets: key, y: y - 70, scale: 1.4, angle: 200, duration: 300, ease: "Back.easeOut",
+			onComplete: () => this.tweens.add({
+				targets: key, x: tx, y: ty, scale: 0.8, angle: 560, duration: 520, delay: 80, ease: "Cubic.easeIn",
+				onComplete: () => {
+					key.destroy();
 					if (this.towing || this.exiting) return;
 					this.hullHp = Math.min(1, this.hullHp + Phaser.Math.FloatBetween(REPAIR_GEM_HEAL[0], REPAIR_GEM_HEAL[1]));
 					save.setHull(this.hullHp);
 					sfx.play("merge", 3);
-					this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(16, tx, ty);
+					this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(16, tx, ty);
 					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
 				}
-			});
-		};
-		gem.setInteractive({ useHandCursor: true }).on("pointerdown", fly);
-		this.tweens.add({ targets: gem, x: hx, y: hy, scale: 1.25, duration: 420, ease: "Back.easeOut" });
-		this.tweens.add({ targets: glow, x: hx, y: hy, scale: 1.4, duration: 420, ease: "Back.easeOut",
-			onComplete: () => this.tweens.add({ targets: glow, scale: 1.8, alpha: 0.5, duration: 300, yoyo: true, repeat: -1 }) });
-		this.time.delayedCall(1300, fly);
+			}) });
 	}
 
 	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
 	private breakdown() {
 		if (this.towing) return;
 		this.towing = true;
+		this.drones.killAll(0xffffff);
 		this.grinding = false;
 		sfx.play("coreShatter"); sfx.play("rockSmash");
 		this.chunkFx.explode(26, W / 2, TIP_Y - 200);
@@ -3584,42 +3975,6 @@ export default class DigTest extends Phaser.Scene {
 				});
 			}
 		});
-	}
-
-	private inDrill(x: number, y: number) {
-		const r = DRILL_DROP;
-		return !this.exiting && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-	}
-
-	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema). */
-	private repairBit(from: number, img: Phaser.GameObjects.Image): boolean {
-		const tok = this.tokens[from];
-		if (!tok) return false;
-		if (this.bitHp >= 0.98) {
-			this.iconPop(W / 2, TIP_Y - 200, "✕", "#c9ced6", 30);
-			sfx.play("nope");
-			return false;
-		}
-		this.tokens[from] = null;
-		this.updateSlots();
-		const color = GEM_TYPES[tok.color].color;
-		const was = this.bitHp;
-		this.bitHp = Math.min(1, this.bitHp + bitRepair(tok.color));
-		if (was <= 0) this.bitHinted = false;
-		sfx.play("merge", tierOf(tok.color));
-		this.tweens.add({
-			targets: img, x: W / 2, y: TIP_Y - 90, scale: 0.5, alpha: 0.2, duration: 220, ease: "Cubic.easeIn",
-			onComplete: () => {
-				img.destroy();
-				const ring = this.add.circle(W / 2, TIP_Y - 90, 40).setStrokeStyle(6, color, 1).setDepth(12);
-				this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
-				this.starFx.setParticleTint(color);
-				this.starFx.explode(16, W / 2, TIP_Y - 90);
-				this.iconPop(BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 70, "▲", "#9dff6b", 34);
-				this.kickCabin(30);
-			}
-		});
-		return true;
 	}
 
 	private overheat() {
@@ -3787,13 +4142,19 @@ export default class DigTest extends Phaser.Scene {
 		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); }
 		// a veces, con el casco dañado: gema de reparación
 		if (!r.final && this.hullHp < 0.98 && !this.towing && Math.random() < (r.red ? REPAIR_GEM_BOSS : REPAIR_GEM_CHANCE)) this.dropRepairGem(cx, cy);
+		// con la broca dañada: gema de reparación de broca (rota y sin ninguna esperando en el tablero, sale seguro)
+		else if (!r.final && this.bitHp < 0.98 && !this.towing) {
+			const waiting = this.boardRepairs.some(x => x?.bit);
+			const p = this.bitHp <= 0 ? (waiting ? 0 : 1) : this.bitHp < 0.35 ? BIT_GEM_LOW : r.red ? BIT_GEM_BOSS : BIT_GEM_CHANCE;
+			if (Math.random() < p) this.dropRepairGem(cx, cy, true);
+		}
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
 		const pieces = r.final ? [] : coinPieces(n);
 		if (r.final) this.finalCoinBurst(cx, cy, n);
 		pieces.forEach((v, k) => {
-			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2);
+			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2 * coinScale(v));
 			const ang = Phaser.Math.FloatBetween(-Math.PI, 0), dist = Phaser.Math.Between(50, 130);
 			this.tweens.add({
 				targets: coin, x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist, duration: 260, ease: "Cubic.easeOut",
@@ -3802,8 +4163,7 @@ export default class DigTest extends Phaser.Scene {
 					onComplete: () => { coin.destroy(); if (!r.final) this.coins += v; this.bumpCoins(v); }
 				})
 			});
-			if (v === 1) this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
-			else this.tweens.add({ targets: coin, angle: { from: -12, to: 12 }, duration: 160, yoyo: true, repeat: 2 });
+			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
 		});
 		const label = this.add.text(cx, cy - 20, `+${n}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
@@ -3829,8 +4189,8 @@ export default class DigTest extends Phaser.Scene {
 		for (let left = n; left > 0; left -= unit) pieces.push(Math.min(unit, left));
 		const floor = UI_Y - 24, left = 24, right = W - 24;
 		for (let k = 0; k < pieces.length; k++) {
-			const v = pieces[k], stack = v > 1;
-			const coin = this.add.image(cx + rnd(-70, 70), cy + rnd(-50, 30), pileKey(v)).setDepth(46).setScale(1.2);
+			const v = pieces[k], big = coinScale(v);
+			const coin = this.add.image(cx + rnd(-70, 70), cy + rnd(-50, 30), pileKey(v)).setDepth(46).setScale(1.2 * big);
 			const toCam = Math.random() < FINAL_COINS_TO_CAM;
 			const peak = toCam ? rnd(2.5, 5.5) : rnd(-0.25, 0.6);    // cuánto crece (se acerca) en el punto más cercano
 			let vx = rnd(-560, 560), vy = rnd(-1250, -300);
@@ -3850,9 +4210,8 @@ export default class DigTest extends Phaser.Scene {
 					if (coin.x < left && vx < 0) { coin.x = left; vx *= -0.7; }
 					if (coin.x > right && vx > 0) { coin.x = right; vx *= -0.7; }
 					phase += spin * dt;
-					const sc = 1.2 * z;
-					if (stack) coin.setScale(sc).setAngle(tilt * Math.sin(phase * 0.3));   // un montón no se voltea: se bambolea
-					else coin.setScale(sc * Math.max(0.12, Math.abs(Math.cos(phase))), sc).setAngle(tilt * Math.sin(phase * 0.5));
+					const sc = 1.2 * big * z;
+					coin.setScale(sc * Math.max(0.12, Math.abs(Math.cos(phase))), sc).setAngle(tilt * Math.sin(phase * 0.5));
 					coin.setDepth(z > 1.8 ? 90 : 46).setAlpha(z > 3 ? 0.9 : 1);
 				},
 				onComplete: () => {
@@ -3879,6 +4238,7 @@ export default class DigTest extends Phaser.Scene {
 	private worldExit(bottomPx: number) {
 		if (this.exiting) return;
 		this.exiting = true;
+		this.drones.killAll(0xffffff);
 		this.heat = 0; this.overheatMs = 0;
 		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
 		this.cameras.main.flash(300, 255, 255, 255);
@@ -3987,6 +4347,7 @@ export default class DigTest extends Phaser.Scene {
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (this.grinding && rock && slot >= 0) this.mergeStrike(rock, slot, type);
+		if (slot >= 0) this.mergeZapDrones(slot, type);
 	}
 
 	/** Descarga de energía desde el casillero de la fusión hasta la roca: le quita vida de golpe. */
@@ -4291,19 +4652,34 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Botón de silencio arriba a la izquierda (también tecla M). */
 	private buildMuteButton() {
-		const bg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		// arte de Pat (static/assets/ui/btnSfx_on/off, btnMusic_on/off); si falta, el botón dibujado
+		const art = this.textures.exists("btnSfx_on") && this.textures.exists("btnMusic_on");
+		const bx = art ? 44 : 48;
+		const bg = art ? this.add.image(0, 0, "btnSfx_on") : this.metalButtonBg(58);
 		this.muteIcon = this.add.graphics();
-		this.muteBtn = this.add.container(48, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
+		this.muteBtn = this.add.container(bx, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.muteBtn.on("pointerdown", () => this.toggleMute());
 		this.drawMuteIcon();
 		// música: botón propio al lado (también tecla B)
-		const mbg = this.add.circle(0, 0, 30, 0x0a0e14, 0.55).setStrokeStyle(3, 0xffffff, 0.5);
+		const mbg = art ? this.add.image(0, 0, "btnMusic_on") : this.metalButtonBg(58);
 		this.musicIcon = this.add.graphics();
-		this.musicBtn = this.add.container(48 + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
+		this.musicBtn = this.add.container(bx + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.musicBtn.on("pointerdown", () => this.toggleMusic());
 		this.drawMusicIcon();
+	}
+
+	/** Fondo de botón cuadrado de metal (maqueta): marco gris, cara oscura y remaches. */
+	private metalButtonBg(size: number) {
+		const g = this.add.graphics(), h = size / 2;
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(-h + 2, -h + 5, size, size, 9);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(-h - 2, -h - 2, size + 4, size + 4, 10);
+		g.fillStyle(UI_EDGE, 1); g.fillRoundedRect(-h, -h, size, size, 8);
+		g.fillStyle(UI_EDGE_SH, 1); g.fillRoundedRect(-h + 2, -h + 3, size - 4, size - 5, 7);
+		g.fillStyle(PANEL, 1); g.fillRoundedRect(-h + 4, -h + 4, size - 8, size - 8, 6);
+		g.fillStyle(0xffffff, 0.06); g.fillRoundedRect(-h + 6, -h + 6, size - 12, (size - 12) / 2, 4);
+		return g;
 	}
 
 	private musicBtn!: Phaser.GameObjects.Container;
@@ -4320,6 +4696,8 @@ export default class DigTest extends Phaser.Scene {
 	private drawMusicIcon() {
 		const g = this.musicIcon;
 		g.clear();
+		const bgImg = this.musicBtn.list[0];
+		if (bgImg instanceof Phaser.GameObjects.Image) { bgImg.setTexture(sfx.musicOff ? "btnMusic_off" : "btnMusic_on"); return; }
 		g.fillStyle(0xffffff, sfx.musicOff ? 0.55 : 1);
 		g.fillEllipse(-7, 9, 13, 10);
 		g.fillEllipse(9, 5, 13, 10);
@@ -4343,6 +4721,8 @@ export default class DigTest extends Phaser.Scene {
 	private drawMuteIcon() {
 		const g = this.muteIcon;
 		g.clear();
+		const bgImg = this.muteBtn.list[0];
+		if (bgImg instanceof Phaser.GameObjects.Image) { bgImg.setTexture(sfx.muted ? "btnSfx_off" : "btnSfx_on"); return; }
 		g.fillStyle(0xffffff, 1);
 		g.fillRect(-14, -6, 8, 12);
 		g.fillTriangle(-7, -6, 4, -15, 4, 15);
@@ -4408,12 +4788,14 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.add.graphics().setDepth(30);
 		this.drawPanel(g, x, y, w, h, 18);
 		this.drawWell(g, x + 10, y + 12, w - 20, h - 22, 10);
+		// placa del mundo y la profundidad (maqueta): marco propio encima del minimapa
+		this.drawPanel(g, x + 6, y - 66, w - 12, 56, 8, false);
 		this.miniG = this.add.graphics().setDepth(31);
 		this.miniRockG = this.add.graphics().setDepth(32.5);
-		this.miniDepth = this.add.text(x + w / 2, y - 6, "0m", {
+		this.miniDepth = this.add.text(x + w / 2, y - 14, "0m", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5, 1).setDepth(31);
-		this.worldText = this.add.text(x + w / 2, y - 32, `MUNDO ${this.world}`, {
+		this.worldText = this.add.text(x + w / 2, y - 40, `MUNDO ${this.world}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 1).setDepth(31);
 		this.miniFinalLabel = this.add.text(0, 0, "", {
@@ -4541,9 +4923,9 @@ export default class DigTest extends Phaser.Scene {
 		// ranuras oscuras de las barras
 		for (let i = 0; i < 3; i++) {
 			const r = this.speedBarRect(i);
-			g.fillStyle(0x56687e, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, r.w / 2 + 1);
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, r.w / 2);
-			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, r.w / 2 - 2);
+			g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, 6);
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 5);
+			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 4);
 		}
 		this.speedNeedle = this.add.graphics().setDepth(31);
 		this.speedText = this.add.text(x + w / 2, y + 30, "", {
@@ -4567,13 +4949,13 @@ export default class DigTest extends Phaser.Scene {
 			const fh = Math.max(r.w - 4, (r.h - 5) * f);
 			const top = r.y + 3 + (r.h - 5) - fh;
 			g.fillStyle(SPEED_BARS[i].color, 1);
-			g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, (r.w - 4) / 2);
+			g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
 			g.fillStyle(0xffffff, 0.35);                       // brillo lateral
 			g.fillRoundedRect(r.x + 6, top + 4, 5, Math.max(2, fh - 10), 2);
 			// sobre velocidad / boost: la barra roja destella
 			if (i === 2 && (v > max || boosting) && Math.floor(time / 90) % 2 === 0) {
 				g.fillStyle(0xffffff, 0.35);
-				g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, (r.w - 4) / 2);
+				g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
 			}
 		}
 		// marca: la velocidad máxima posible con este núcleo (palanca al 100 %, sin boost)
@@ -4713,8 +5095,27 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (!tut.done("mod")) {
 			const k = this.boardMods.findIndex(m => m && m.ready && !m.active);
-			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); }
+			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); return; }
 		}
+		// candado: si alcanza para el más barato, la manito lo señala de vez en cuando (no siempre)
+		const lock = this.cheapestAffordableLock();
+		if (lock < 0) { this.lockHintAt = 0; return; }
+		if (this.lockHintAt === 0) { this.lockHintAt = now + LOCK_HINT_FIRST; return; }
+		if (now < this.lockHintAt || now - this.lastInputAt < 1500) return;
+		this.lockHintAt = now + LOCK_HINT_EVERY;
+		this.tutHintAt = now + 1900;
+		const r = this.slotRect(lock);
+		this.tapHand(r.cx, r.cy);
+	}
+
+	/** Casillero bloqueado más barato que ya se puede pagar (o -1). */
+	private cheapestAffordableLock() {
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			if (this.slotOpen[i] || this.coins < this.lockPrice(i)) continue;
+			if (best < 0 || this.lockPrice(i) < this.lockPrice(best)) best = i;
+		}
+		return best;
 	}
 
 	/** Dos casilleros con gemas iguales que se pueden fusionar (o null). */
@@ -5110,28 +5511,15 @@ export default class DigTest extends Phaser.Scene {
 			const col: Record<string, string> = { o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" };
 			rows.forEach((r, y) => [...r].forEach((ch, x) => { if (col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * P, y * P, P, P); } }));
 		});
-		// montones de monedas (niveles avanzados): pilas vistas de lado, mismo pixel art que "coin"
-		const pile = (key: string, stacks: [number, number, number][]) => {
-			const P = 2, CW = 10, w = 22, h = 22;
-			this.canvasTex(key, w * P, h * P, ctx => {
-				const px = (x: number, y: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(x * P, y * P, P, P); };
-				const row = (x: number, y: number, pat: string) => [...pat].forEach((ch, i) => {
-					const c = ({ o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" } as Record<string, string>)[ch];
-					if (c) px(x + i, y, c);
-				});
-				for (const [x0, base, n] of stacks) {      // [x, fila del suelo, monedas]
-					for (let i = 0; i < n; i++) {
-						const y = base - 2 * i;
-						row(x0, y - 1, "oyyyyyyyyo".slice(0, CW)); row(x0, y, "oddddddddo");
-					}
-					const top = base - 2 * n;
-					row(x0, top - 1, ".oooooooo."); row(x0, top, "oyhhyyyyyo"); row(x0, top + 1, "oyyyyyyyyo");
-				}
-			});
-		};
-		pile("coinPile1", [[6, 20, 4]]);
-		pile("coinPile2", [[1, 20, 4], [11, 20, 6]]);
-		pile("coinPile3", [[0, 20, 3], [12, 20, 4], [6, 21, 7]]);
+		// moneda que vale varias (niveles avanzados): la misma de frente, con halo dorado y un destello
+		this.canvasTex("coinBig", 36, 36, ctx => {
+			const g = ctx.createRadialGradient(18, 18, 6, 18, 18, 18);
+			g.addColorStop(0, "rgba(255,230,120,0.85)"); g.addColorStop(0.6, "rgba(255,200,60,0.35)"); g.addColorStop(1, "rgba(255,190,40,0)");
+			ctx.fillStyle = g; ctx.fillRect(0, 0, 36, 36);
+			ctx.drawImage(this.textures.get("coin").getSourceImage() as CanvasImageSource, 6, 6);
+			ctx.fillStyle = "#ffffff";       // destello en cruz arriba a la derecha
+			ctx.fillRect(27, 3, 2, 8); ctx.fillRect(24, 6, 8, 2);
+		});
 		this.canvasTex("powerIcon", 44, 44, ctx => {
 			ctx.lineCap = "round";
 			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
@@ -5178,6 +5566,40 @@ export default class DigTest extends Phaser.Scene {
 			wrench("#0b3a1a", 10, 10, 7); wrench("#ffffff", 6, 7, 4.5);
 			ctx.fillStyle = "#2fbf5a"; ctx.save(); ctx.translate(31, 17); ctx.rotate(-Math.PI / 4); ctx.fillRect(-3, -10, 6, 8); ctx.restore();   // boca de la llave
 			ctx.fillStyle = "#2fbf5a"; ctx.beginPath(); ctx.arc(14, 34, 2, 0, Math.PI * 2); ctx.fill();
+		}, false);
+		// gema de reparación de broca dibujada (respaldo si falta el arte de Pat bitRepairGemArt)
+		const drawBit = (ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
+			const tri = () => { ctx.beginPath(); ctx.moveTo(cx - 10 * s, cy - 11 * s); ctx.lineTo(cx + 10 * s, cy - 11 * s); ctx.lineTo(cx, cy + 13 * s); ctx.closePath(); };
+			ctx.lineJoin = "round"; ctx.lineWidth = 5 * s; ctx.strokeStyle = "#2a1404"; tri(); ctx.stroke();
+			ctx.fillStyle = "#e8edf3"; tri(); ctx.fill();
+			ctx.fillStyle = "#8a929c";
+			for (let k = 0; k < 3; k++) { const y = cy - 7 * s + k * 6 * s, w = (8 - k * 2.6) * s; ctx.fillRect(cx - w, y, w * 2, 2 * s); }
+			ctx.fillStyle = "#2a1404"; ctx.fillRect(cx - 12 * s, cy - 15 * s, 24 * s, 5 * s);
+			ctx.fillStyle = "#c9ced6"; ctx.fillRect(cx - 10.5 * s, cy - 14 * s, 21 * s, 3 * s);
+		};
+		this.canvasTex("bitRepairGem", 48, 48, ctx => {
+			const oct = (r: number) => { ctx.beginPath(); for (let k = 0; k < 8; k++) { const a = Math.PI / 8 + k * Math.PI / 4; ctx[k ? "lineTo" : "moveTo"](24 + Math.cos(a) * r, 24 + Math.sin(a) * r); } ctx.closePath(); };
+			oct(23); ctx.fillStyle = "#3a1a04"; ctx.fill();
+			oct(20); ctx.fillStyle = "#c8601a"; ctx.fill();
+			ctx.save(); oct(20); ctx.clip();
+			ctx.fillStyle = "#f28a2a"; ctx.fillRect(4, 4, 40, 34);
+			ctx.fillStyle = "#ffd29a"; ctx.beginPath(); ctx.moveTo(4, 4); ctx.lineTo(30, 4); ctx.lineTo(4, 30); ctx.closePath(); ctx.fill();
+			ctx.restore();
+			drawBit(ctx, 24, 25, 1);
+		}, false);
+		// broquita que sale al reventar la gema de broca y vuela a su barra
+		this.canvasTex("bitIcon", 40, 40, ctx => drawBit(ctx, 20, 21, 1.2), false);
+		// llave de tuerca (sale al reventar la gema de reparación)
+		this.canvasTex("wrenchIcon", 40, 40, ctx => {
+			const wrench = (c: string, w: number, head: number, tail: number) => {
+				ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = "round";
+				ctx.beginPath(); ctx.moveTo(9, 31); ctx.lineTo(25, 15); ctx.stroke();
+				ctx.fillStyle = c; ctx.beginPath(); ctx.arc(28, 12, head, 0, Math.PI * 2); ctx.fill();
+				ctx.beginPath(); ctx.arc(9, 31, tail, 0, Math.PI * 2); ctx.fill();
+			};
+			wrench("#0b3a1a", 11, 11, 8); wrench("#e8edf3", 7, 8, 5);
+			ctx.save(); ctx.translate(28, 12); ctx.rotate(-Math.PI / 4); ctx.clearRect(-3.5, -12, 7, 9); ctx.restore();   // boca de la llave
+			ctx.fillStyle = "#0b3a1a"; ctx.beginPath(); ctx.arc(9, 31, 2.2, 0, Math.PI * 2); ctx.fill();
 		}, false);
 		this.canvasTex("star", 16, 16, ctx => {
 			ctx.fillStyle = "#ffffff";
@@ -5231,19 +5653,15 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
-	/** Dibuja una gema (forma + degradado + contorno + brillo) centrada en un lienzo de 64×64. */
 	/**
-	 * Gema en pixel art tallado (estilo del mockup): la silueta sale de la forma vectorial
-	 * rasterizada a 33×33 y luego se pinta píxel a píxel: contorno oscuro, facetas de la
-	 * corona con luz desde arriba-izquierda, mesa central clara, líneas de faceta y destellos.
+	 * Silueta de una gema rasterizada en una rejilla S×S: distancia al borde de cada píxel (-1 = fuera),
+	 * centro de masa y distancia máxima. `inner` < 1 achica la piedra (engarzadas).
 	 */
-	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
-		const S = 33, P = 2;
+	private gemSilhouette(g: GemType, S: number, inner: number) {
 		const small = document.createElement("canvas");
 		small.width = S; small.height = S;
 		const ctx = small.getContext("2d")!;
 		ctx.translate(S / 2, S / 2);
-		const inner = setting ? 0.8 : 1;   // engarzada: la piedra es más chica y el engarce la rodea
 		ctx.scale(S / 64 * inner, S / 64 * inner);
 		const poly = (n: number, r: number, start: number) => {
 			ctx.beginPath();
@@ -5310,13 +5728,10 @@ export default class DigTest extends Phaser.Scene {
 			}
 		};
 
-		// 1) silueta
 		path();
 		ctx.fillStyle = "#000"; ctx.fill();
 		const data = ctx.getImageData(0, 0, S, S).data;
 		const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < S && y < S && data[(y * S + x) * 4 + 3] > 110;
-
-		// 2) distancia al borde (para separar contorno, corona y mesa)
 		const dist: number[][] = [];
 		const queue: [number, number][] = [];
 		for (let y = 0; y < S; y++) {
@@ -5333,65 +5748,109 @@ export default class DigTest extends Phaser.Scene {
 				if (inside(nx, ny) && dist[ny][nx] > dist[y][x] + 1) { dist[ny][nx] = dist[y][x] + 1; queue.push([nx, ny]); }
 			}
 		}
-		let maxD = 0;
-		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) maxD = Math.max(maxD, dist[y][x]);
-		const tableD = maxD >= 5 ? Math.max(3, Math.round(maxD * 0.62)) : 99;   // a partir de aquí es "mesa"
+		let maxD = 0, cx = 0, cy = 0, n = 0;
+		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+			if (dist[y][x] < 0) continue;
+			maxD = Math.max(maxD, dist[y][x]); cx += x; cy += y; n++;
+		}
+		return { dist, maxD, cx: cx / n, cy: cy / n };
+	}
 
-		// centro de masa (para orientar las facetas)
-		let cx = 0, cy = 0, n = 0;
-		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (dist[y][x] >= 0) { cx += x; cy += y; n++; }
-		cx /= n; cy /= n;
+	/**
+	 * Gema en pixel art tallado, al estilo del arte de Pat (gema turquesa): contorno muy oscuro, facetas planas
+	 * con luz desde arriba-izquierda, aristas como líneas CLARAS de 1 px, mesa central y destellos en cruz.
+	 * Se pinta a 66×66 (1 px = 1 px de textura). Las gemas con forma "diamond" usan el arte de Pat
+	 * (gemArtDiamond, recoloreado por tipo). El engarce se sigue dibujando sobre la rejilla de 33×33.
+	 */
+	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
+		const inner = setting ? 0.8 : 1;
+		if (g.shape === "diamond" && this.textures.exists("gemArtDiamond")) this.paintGemArt(out, g, inner);
+		else this.paintStone(out, g, inner);
+		if (setting) {
+			const lo = this.gemSilhouette(g, 33, inner);
+			this.paintSetting(out, lo.dist, lo.cx, lo.cy, 33, 2, setting);
+		}
+	}
 
-		const col = (f: number) => css(shade(g.color, f));
-		const outline = css(shade(g.color, 0.32));
-		const px = (x: number, y: number, c: string) => { out.fillStyle = c; out.fillRect(x * P, y * P, P, P); };
+	/** Arte de Pat recoloreado: cada píxel conserva su luz relativa al tono medio de la gema original. */
+	private paintGemArt(out: CanvasRenderingContext2D, g: GemType, inner: number) {
+		const src = this.textures.get("gemArtDiamond").getSourceImage() as HTMLImageElement | HTMLCanvasElement;
+		const w = src.width, h = src.height;
+		const c = document.createElement("canvas"); c.width = w; c.height = h;
+		const cx = c.getContext("2d")!;
+		cx.drawImage(src, 0, 0);
+		const img = cx.getImageData(0, 0, w, h), d = img.data;
+		const BASE = 0x3cc8c8;   // turquesa medio del arte original
+		const lum = (r: number, gg: number, b: number) => r * 0.3 + gg * 0.59 + b * 0.11;
+		const baseL = lum((BASE >> 16) & 255, (BASE >> 8) & 255, BASE & 255);
+		const keep = g.name === "Cuarzo";   // la de Pat tal cual
+		if (!keep) for (let i = 0; i < d.length; i += 4) {
+			if (d[i + 3] === 0) continue;
+			const f = lum(d[i], d[i + 1], d[i + 2]) / baseL;
+			const col = f > 1.35 ? shade(0xffffff, 0.75 + f * 0.17) : shade(g.color, f);
+			// las luces muy claras se mezclan hacia blanco (brillos), el resto toma el color del tipo
+			const mix = Math.max(0, Math.min(1, (f - 1.2) / 0.6));
+			const tc = shade(g.color, f);
+			d[i] = Math.round(((tc >> 16) & 255) * (1 - mix) + ((col >> 16) & 255) * mix);
+			d[i + 1] = Math.round(((tc >> 8) & 255) * (1 - mix) + ((col >> 8) & 255) * mix);
+			d[i + 2] = Math.round((tc & 255) * (1 - mix) + (col & 255) * mix);
+		}
+		cx.putImageData(img, 0, 0);
+		out.imageSmoothingEnabled = false;
+		const k = inner === 1 ? 1 : Math.round(Math.max(w, h) * inner) / Math.max(w, h);   // 1:1 para que el pixel art quede nítido
+		const dw = Math.round(w * k), dh = Math.round(h * k);
+		out.drawImage(c, Math.round((66 - dw) / 2), Math.round((66 - dh) / 2), dw, dh);
+	}
 
-		// 3) pintar
+	private paintStone(out: CanvasRenderingContext2D, g: GemType, inner: number) {
+		const S = 66;
+		const { dist, maxD, cx, cy } = this.gemSilhouette(g, S, inner);
+		const tableD = maxD >= 9 ? Math.max(5, Math.round(maxD * 0.58)) : 99;   // a partir de aquí es "mesa"
+		// las gemas muy claras (Perla, Ópalo, Diamante) bajan un poco el tono base para que las facetas se lean
+		const L = ((g.color >> 16) & 255) * 0.3 + ((g.color >> 8) & 255) * 0.59 + (g.color & 255) * 0.11;
+		const base = L > 190 ? shade(g.color, 0.74) : g.color;
+		const col = (f: number) => css(shade(base, f));
+		const outline = css(shade(base, 0.22));
+		const px = (x: number, y: number, c: string) => { out.fillStyle = c; out.fillRect(x, y, 1, 1); };
+		const sector = (x: number, y: number) => Math.round(Math.atan2(y - cy, x - cx) / (Math.PI / 4));
+		const lightOf = (sec: number) => { const sa = sec * (Math.PI / 4); return -(Math.cos(sa) * 0.62 + Math.sin(sa) * 0.78); };
+		const faceF = (l: number) => l > 0.6 ? 1.42 : l > 0.2 ? 1.2 : l > -0.2 ? 1.0 : l > -0.6 ? 0.8 : 0.64;
 		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
 			const d = dist[y][x];
 			if (d < 0) continue;
 			if (d === 0) { px(x, y, outline); continue; }
+			const rim = ((x - cx) * 0.62 + (y - cy) * 0.78) / Math.max(1, maxD);   // -1 arriba-izq … 1 abajo-der
 			if (d >= tableD) {
-				// mesa tallada en 4 facetas (diagonales), luz desde arriba-izquierda
-				const dx = x - cx, dy = y - cy;
-				const tf = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 1.4 : 1.0) : (dy < 0 ? 1.55 : 0.88);
-				px(x, y, col(Math.abs(Math.abs(dx) - Math.abs(dy)) < 0.6 ? tf * 0.92 : tf));
+				// mesa: casi plana, un poco más clara arriba-izquierda (como la de Pat)
+				px(x, y, col(rim < -0.25 ? 1.3 : rim < 0.15 ? 1.17 : 1.06));
 				continue;
 			}
-			if (d === tableD - 1 && tableD < 99) { px(x, y, col(0.78)); continue; }   // línea de faceta alrededor de la mesa
-			// corona: 8 facetas según la dirección desde el centro; luz desde arriba-izquierda
-			const ang = Math.atan2(y - cy, x - cx);
-			const sector = Math.round(ang / (Math.PI / 4));
-			const sa = sector * (Math.PI / 4);
-			const light = -(Math.cos(sa) * 0.62 + Math.sin(sa) * 0.78);   // -1..1
-			const f = light > 0.6 ? 1.7 : light > 0.2 ? 1.35 : light > -0.2 ? 1.05 : light > -0.6 ? 0.8 : 0.58;
-			px(x, y, col(f));
-			// bisel: borde interior claro arriba-izquierda, oscuro abajo-derecha
-			if (d <= 2) {
-				const rim = (x - cx) * 0.62 + (y - cy) * 0.78;
-				if (rim < -1.5) px(x, y, col(1.85));
-				else if (rim > 1.5) px(x, y, col(0.48));
-			}
+			if (d === tableD - 1) { px(x, y, col(1.75)); continue; }   // arista clara alrededor de la mesa
+			px(x, y, col(faceF(lightOf(sector(x, y)))));
+			// filo interior: claro arriba-izquierda, oscuro abajo-derecha
+			if (d === 1) px(x, y, col(rim < -0.1 ? 1.65 : rim > 0.25 ? 0.5 : faceF(lightOf(sector(x, y)))));
 		}
-		// aristas entre facetas de la corona: un píxel más oscuro donde cambia el sector
+		// aristas entre facetas de la corona: líneas claras de 1 px (en el arte de Pat las aristas brillan)
 		for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) {
 			const d = dist[y][x];
-			if (d <= 0 || d >= tableD - 1) continue;
-			const sec = (xx: number, yy: number) => Math.round(Math.atan2(yy - cy, xx - cx) / (Math.PI / 4));
-			if (sec(x, y) !== sec(x + 1, y + 1)) px(x, y, col(0.9));
+			if (d <= 1 || d >= tableD - 1) continue;
+			if (sector(x, y) !== sector(x + 1, y + 1)) px(x, y, col(lightOf(sector(x, y)) > -0.2 ? 1.6 : 1.3));
 		}
-		// 4) destellos
-		let hx = -1, hy = -1;
-		for (let y = 0; y < S && hx < 0; y++) for (let x = 0; x < S; x++) {
-			if (dist[y][x] >= Math.min(tableD, 2) && x < cx) { hx = x; hy = y; break; }
-		}
-		if (hx >= 0) {
-			px(hx, hy, "#ffffff"); px(hx + 1, hy, "#ffffff"); px(hx, hy + 1, "rgba(255,255,255,0.8)");
-			px(hx + 2, hy, "rgba(255,255,255,0.6)"); px(hx, hy + 2, "rgba(255,255,255,0.5)");
-		}
-		const sx = Math.round(cx - S * 0.14), sy = Math.round(cy - S * 0.18);
-		if (dist[sy]?.[sx] >= 2) { px(sx, sy, "#ffffff"); px(sx - 1, sy, "rgba(255,255,255,0.5)"); px(sx + 1, sy, "rgba(255,255,255,0.5)"); px(sx, sy - 1, "rgba(255,255,255,0.5)"); px(sx, sy + 1, "rgba(255,255,255,0.5)"); }
-		if (setting) this.paintSetting(out, dist, cx, cy, S, P, setting);
+		// destellos en cruz sobre la mesa (o sobre la piedra si es chica)
+		const R = Math.max(3, maxD);
+		const star = (sx: number, sy: number, arm: number) => {
+			sx = Math.round(sx); sy = Math.round(sy);
+			if (!(dist[sy]?.[sx] >= 2)) return;
+			px(sx, sy, "#ffffff");
+			for (let k = 1; k <= arm; k++) {
+				const a = k === arm ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.85)";
+				for (const [ox, oy] of [[k, 0], [-k, 0], [0, k], [0, -k]]) if (dist[sy + oy]?.[sx + ox] >= 1) px(sx + ox, sy + oy, a);
+			}
+		};
+		star(cx - R * 0.45, cy - R * 0.4, 3);
+		star(cx + R * 0.4, cy + R * 0.3, 2);
+		const dot = (x: number, y: number) => { x = Math.round(x); y = Math.round(y); if (dist[y]?.[x] >= 2) px(x, y, "rgba(255,255,255,0.7)"); };
+		dot(cx + R * 0.15, cy - R * 0.55); dot(cx - R * 0.6, cy + R * 0.2); dot(cx + R * 0.05, cy + R * 0.1);
 	}
 
 	/** Engarce en pixel art alrededor de una gema ya pintada (rejilla S×S de P px): aro de metal, garras y adornos. */

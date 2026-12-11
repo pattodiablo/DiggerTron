@@ -22,10 +22,10 @@ export type SfxName =
 	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
 	| "bugLand" | "bugHit" | "bugSquash"
 	| "modSpawn" | "rayo" | "bomba" | "broca"
-	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
+	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
-	| "laserFeed" | "laserReady" | "laserCount" | "laserFire";
+	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -35,7 +35,7 @@ const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
-	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500
 };
 
 class Sfx {
@@ -492,7 +492,26 @@ class Sfx {
 			}
 			this.tone("square", 587, 587, 0.2, 0.06, 0.36, 0.01);
 		},
+		// broca rota: tres pitidos metálicos que bajan + golpe seco (se repite mientras siga rota)
+		bitAlarm: () => {
+			for (let i = 0; i < 3; i++) {
+				this.tone("square", 1180 - i * 220, 1100 - i * 220, 0.11, 0.08, i * 0.15, 0.005);
+				this.tone("triangle", 2360 - i * 440, 2200 - i * 440, 0.08, 0.035, i * 0.15, 0.005);
+			}
+			this.noise(0.12, 0.18, "bandpass", 2600, 900, 3, 0.48);
+		},
 		// mega láser
+		// fusión de la gema final: sube (0–0,9 s), acorde con estallido (0,9 s) y silbido hacia el láser (1,45 s)
+		finalFusion: () => {
+			this.tone("sawtooth", 110, 880, 0.9, 0.06);
+			this.tone("triangle", 220, 1760, 0.9, 0.05);
+			this.noise(0.9, 0.1, "highpass", 2000, 9000, 1, 0, 0.5);
+			this.arp("square", 523, [0, 4, 7, 12, 16, 19, 24, 28, 31], 0.06, 0.07, 0.9);
+			this.arp("triangle", 262, [0, 7, 12, 19, 24], 0.12, 0.1, 0.9);
+			this.tone("sine", 70, 40, 1.2, 0.3, 0.9);
+			this.noise(0.5, 0.2, "bandpass", 1200, 5000, 1.5, 1.45, 0.3);
+			this.tone("square", 1568, 2093, 0.35, 0.05, 1.85);
+		},
 		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },
 		laserReady: () => { this.arp("square", 784, [0, 4, 7, 12, 16, 19], 0.05, 0.07); this.tone("sine", 1568, 1568, 0.4, 0.05, 0.3); },
 		laserCount: v => { const f = v <= 1 ? 1320 : 880; this.tone("square", f, f, 0.12, 0.09); this.tone("sine", f / 2, f / 2, 0.2, 0.08); },
