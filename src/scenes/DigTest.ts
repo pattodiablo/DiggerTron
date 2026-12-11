@@ -3491,8 +3491,16 @@ export default class DigTest extends Phaser.Scene {
 		const col = f > 0.5 ? 0x9fd8ff : f > 0.25 ? 0xffb347 : 0xff3b30;
 		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
 		if (broken || f < 0.25) {
-			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
+			const on = Math.floor(time / 150) % 2 === 1;
+			g.lineStyle(3, 0xff3b30, on ? 1 : 0.25);
 			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
+			// el mismo rojo, titilando a la vez, en un círculo alrededor de la broca: se entiende que la barra es de ella
+			// (mientras se arrastra una gema manda el aro verde de "suelta aquí")
+			if (!this.drag && !this.exiting) {
+				const cy = TIP_Y - 110 + this.drill.y;
+				this.bitSlotG.lineStyle(on ? 6 : 4, 0xff3b30, on ? 0.95 : 0.3);
+				this.bitSlotG.strokeCircle(W / 2, cy, 100);
+			}
 		}
 		const ix = x + w / 2, iy = y0 - 30;
 		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
