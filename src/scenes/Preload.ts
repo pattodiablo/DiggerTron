@@ -131,7 +131,7 @@ export default class Preload extends Phaser.Scene {
 		const snap = progress.load(PROGRESS_LIMITS);
 		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins });
 		else if (snap?.stage === "dig") this.scene.start("DigTest", { resume: snap.dig });
-		else this.scene.start("DigTest");
+		else this.scene.start("DigTest", {});
 	}
 
 	// Pantalla "by Weveana": breve (≈1,8 s), se salta con un toque o una tecla.

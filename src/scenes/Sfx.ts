@@ -9,6 +9,10 @@
 // · MÚSICA DE FONDO: static/assets/audio/Neon Pursuit.mp3, en loop. Se descarga DESPUÉS de arrancar el
 //   juego (no pesa en la pantalla de carga) y suena en cuanto el audio está desbloqueado.
 //   Tiene su propio silencio: sfx.toggleMusic() — también se guarda con Store.ts.
+// · iOS / iPadOS (Safari): ver installIosUnlock() más abajo. Tres trampas de Apple:
+//   1) el desbloqueo de Phaser se rinde tras el primer touchstart y en iOS solo vale touchend/click;
+//   2) Web Audio sigue el interruptor de silencio / "silenciar" del Centro de control (sonaba mudo);
+//   3) al volver de segundo plano el contexto queda "interrupted" y solo revive con un gesto.
 
 import { store } from "./Store";
 
@@ -18,7 +22,7 @@ export type SfxName =
 	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
 	| "bugLand" | "bugHit" | "bugSquash"
 	| "modSpawn" | "rayo" | "bomba" | "broca"
-	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
+	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
 	| "laserFeed" | "laserReady" | "laserCount" | "laserFire";
@@ -31,7 +35,7 @@ const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
-	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500
 };
 
 class Sfx {
@@ -55,6 +59,84 @@ class Sfx {
 	constructor() {
 		try { this.muted = store.get(MUTE_KEY) === "1"; } catch { /* sin localStorage */ }
 		try { this.musicOff = store.get(MUSIC_KEY) === "1"; } catch { /* */ }
+		this.installIosUnlock();
+	}
+
+	// ------------------------------------------------------------------ desbloqueo robusto (iOS)
+
+	private adPaused = false;
+	private silentEl?: HTMLAudioElement;
+
+	/**
+	 * Escucha TODOS los gestos (no solo el primero) y, mientras el contexto no esté "running",
+	 * lo reanuda dentro del gesto. Además pone la sesión de audio en modo "playback" para que el
+	 * juego suene aunque el iPhone/iPad esté en silencio (como un vídeo o un juego nativo).
+	 */
+	private installIosUnlock() {
+		if (typeof window === "undefined") return;
+		this.setPlaybackSession();
+		const onGesture = () => this.wake(true);
+		for (const ev of ["touchend", "pointerup", "click", "keydown", "touchstart", "pointerdown"])
+			window.addEventListener(ev, onGesture, { capture: true, passive: true });
+		// al volver de segundo plano / bloqueo de pantalla: intenta sin gesto (a veces basta);
+		// si no, el siguiente toque lo arregla.
+		const onShow = () => { if (!document.hidden) setTimeout(() => this.wake(false), 150); };
+		document.addEventListener("visibilitychange", onShow);
+		window.addEventListener("pageshow", onShow);
+		window.addEventListener("focus", onShow);
+	}
+
+	/** Safari 16.4+: categoría "playback" (ignora el interruptor de silencio). */
+	private setPlaybackSession() {
+		try {
+			const as = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+			if (as && as.type !== "playback") as.type = "playback";
+		} catch { /* */ }
+	}
+
+	/** iOS antiguo sin audioSession: un <audio> mudo en bucle pasa la página a categoría "playback". */
+	private playSilentElement() {
+		if ((navigator as unknown as { audioSession?: unknown }).audioSession) return;
+		try {
+			if (!this.silentEl) {
+				// WAV 8 kHz, 8 bits, mono, 0,5 s de silencio generado aquí (sin archivo)
+				const n = 4000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+				const w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+				w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt ");
+				v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+				v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+				w(36, "data"); v.setUint32(40, n, true);
+				for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+				const el = document.createElement("audio");
+				el.src = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+				el.loop = true;
+				el.setAttribute("playsinline", "");
+				el.setAttribute("x-webkit-airplay", "deny");
+				el.preload = "auto";
+				this.silentEl = el;
+			}
+			if (this.silentEl.paused) this.silentEl.play().catch(() => { /* */ });
+		} catch { /* */ }
+	}
+
+	/** Reanuda el contexto si hace falta. `gesture`: estamos dentro de un toque/tecla del usuario. */
+	private wake(gesture: boolean) {
+		const ctx = this.ctx;
+		if (!ctx || this.adPaused || document.hidden) return;
+		if (gesture) { this.setPlaybackSession(); this.playSilentElement(); }
+		if (ctx.state === "running") { this.startMusic(); return; }
+		const st = ctx.state as string;
+		// "interrupted" (iOS) a veces necesita un suspend antes del resume
+		const go = st === "interrupted" && !gesture ? ctx.suspend().then(() => ctx.resume()) : ctx.resume();
+		go.then(() => this.startMusic()).catch(() => { /* lo reintenta el siguiente gesto */ });
+		if (gesture) {
+			// "calentar" el contexto dentro del gesto con un buffer vacío (truco clásico de iOS)
+			try {
+				const b = ctx.createBufferSource();
+				b.buffer = ctx.createBuffer(1, 1, 22050);
+				b.connect(ctx.destination); b.start(0);
+			} catch { /* */ }
+		}
 	}
 
 	/** Llamar en create() de la escena (también tras scene.restart). */
@@ -100,6 +182,7 @@ class Sfx {
 
 	/** Silencio total mientras se ve un anuncio (Poki): suspende el contexto de audio y lo reanuda al terminar. */
 	pauseForAd(on: boolean) {
+		this.adPaused = on;
 		if (this.scene) this.scene.sound.mute = on || this.muted;
 		if (!this.ctx) return;
 		(on ? this.ctx.suspend() : this.ctx.resume()).catch(() => { /* */ });
@@ -120,7 +203,11 @@ class Sfx {
 		const ctx = this.ctx;
 		fetch(MUSIC_URL)
 			.then(r => { if (!r.ok) throw new Error(`música: HTTP ${r.status}`); return r.arrayBuffer(); })
-			.then(data => ctx.decodeAudioData(data))
+			.then(data => new Promise<AudioBuffer>((ok, ko) => {
+				// forma con callbacks: Safari < 14.1 no devuelve promesa
+				const p = ctx.decodeAudioData(data, ok, ko);
+				if (p && typeof p.then === "function") p.then(ok, ko);
+			}))
 			.then(buf => { this.musicBuf = buf; this.startMusic(); })
 			.catch(err => console.warn("[sfx]", err))
 			.finally(() => { this.musicLoading = false; });
@@ -404,6 +491,14 @@ class Sfx {
 				this.tone("sawtooth", 392, 392, 0.16, 0.04, i * 0.18, 0.01);
 			}
 			this.tone("square", 587, 587, 0.2, 0.06, 0.36, 0.01);
+		},
+		// broca rota: tres pitidos metálicos que bajan + golpe seco (se repite mientras siga rota)
+		bitAlarm: () => {
+			for (let i = 0; i < 3; i++) {
+				this.tone("square", 1180 - i * 220, 1100 - i * 220, 0.11, 0.08, i * 0.15, 0.005);
+				this.tone("triangle", 2360 - i * 440, 2200 - i * 440, 0.08, 0.035, i * 0.15, 0.005);
+			}
+			this.noise(0.12, 0.18, "bandpass", 2600, 900, 3, 0.48);
 		},
 		// mega láser
 		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },
