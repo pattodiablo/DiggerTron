@@ -55,10 +55,9 @@ export default class Preload extends Phaser.Scene {
 
 	/* START-USER-CODE */
 
-	// Loader de DiggerTron: fondo de tiles de roca que sube (como si excaváramos) y barra al centro.
+	// Loader de DiggerTron: fondo negro, título y barra al centro, "by Weveana" chico abajo.
 	// Nota: no usa editorCreate() (ese diseño era para 1280×720); todo se arma aquí en código.
 
-	private bg!: Phaser.GameObjects.TileSprite;
 	private barFill!: Phaser.GameObjects.Graphics;
 	private pctText!: Phaser.GameObjects.Text;
 	private title!: Phaser.GameObjects.Text;
@@ -66,7 +65,6 @@ export default class Preload extends Phaser.Scene {
 	private shown = 0;
 	private finishing = false;
 	private finishT = 0;
-	private inSplash = false;
 
 	private readonly BAR_W = 460;
 	private readonly BAR_H = 34;
@@ -107,9 +105,8 @@ export default class Preload extends Phaser.Scene {
 
 	update(_time: number, delta: number) {
 
-		if (this.inSplash) return;
+		if (!this.title) return;
 
-		this.bg.tilePositionY += delta * 0.09;
 		this.title.setY(470 + Math.sin(this.time.now / 300) * 4);
 
 		this.shown += (this.target - this.shown) * Math.min(1, delta / 140);
@@ -120,7 +117,7 @@ export default class Preload extends Phaser.Scene {
 			if (this.finishT > 900 && this.shown > 0.995) {
 				this.finishing = false;
 				this.cameras.main.fadeOut(300, 0, 0, 0);
-				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.showSplash());
+				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.startGame());
 			}
 		}
 	}
@@ -134,75 +131,19 @@ export default class Preload extends Phaser.Scene {
 		else this.scene.start("DigTest", {});
 	}
 
-	// Pantalla "by Weveana": breve (≈1,8 s), se salta con un toque o una tecla.
-	private showSplash() {
-
-		const W = this.scale.width, H = this.scale.height;
-		const cam = this.cameras.main;
-
-		if (!this.textures.exists("weveanaLogo")) { this.startGame(); return; }
-
-		this.inSplash = true;
-		this.children.removeAll(true);
-		cam.setBackgroundColor(0x141216);
-
-		this.add.text(W / 2, H / 2 - 150, "by", {
-			fontFamily: FONT, fontSize: fs(44), color: "#d8d2cc"
-		}).setOrigin(0.5);
-
-		const logo = this.add.image(W / 2, H / 2, "weveanaLogo").setOrigin(0.5);
-		logo.setScale(Math.min(1, (W * 0.72) / logo.width));
-
-		let done = false;
-		const go = () => {
-			if (done) return;
-			done = true;
-			cam.fadeOut(250, 0, 0, 0);
-			cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.startGame());
-		};
-
-		cam.fadeIn(350, 0, 0, 0);
-		this.time.delayedCall(1800, go);
-		this.input.once("pointerdown", go);
-		this.input.keyboard?.once("keydown", go);
-	}
-
 	private buildLoader() {
 
 		const W = this.scale.width, H = this.scale.height;
-		this.cameras.main.setBackgroundColor(0x1d1a1f);
+		this.cameras.main.setBackgroundColor(0x000000);
 
-		// tile de roca en pixel art (80×80, "pixeles" de 4 px)
-		if (!this.textures.exists("loaderTile")) {
-			const tex = this.textures.createCanvas("loaderTile", 80, 80)!;
-			const ctx = tex.getContext();
-			const rng = new Phaser.Math.RandomDataGenerator(["loader"]);
-			const P = 4, N = 20;
-			const base = ["#3a343c", "#332e35", "#433c46"];
-			for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-				ctx.fillStyle = base[rng.between(0, 2)];
-				ctx.fillRect(x * P, y * P, P, P);
-			}
-			// piedras: forma redondeada, luz arriba-izquierda y contorno oscuro
-			const stones = [[3, 3, 5, 4], [12, 2, 4, 3], [9, 10, 6, 5], [1, 13, 4, 4], [15, 14, 3, 3]];
-			for (const [cx, cy, rx, ry] of stones) {
-				for (let y = -ry; y <= ry; y++) for (let x = -rx; x <= rx; x++) {
-					const d = (x * x) / (rx * rx) + (y * y) / (ry * ry);
-					if (d > 1) continue;
-					const edge = d > 0.7;
-					const light = -x / rx * 0.6 - y / ry * 0.9;
-					ctx.fillStyle = edge ? "#26222a" : light > 0.5 ? "#c4c6d0" : light > 0 ? "#9a9daa" : "#6b6e7a";
-					ctx.fillRect(((cx + x + N) % N) * P, ((cy + y + N) % N) * P, P, P);
-				}
-			}
-			tex.refresh();
-			tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+		// "by Weveana" chico, centrado abajo (el logo viene en el pack del Boot)
+		if (this.textures.exists("weveanaLogo")) {
+			const logo = this.add.image(W / 2, H - 90, "weveanaLogo").setOrigin(0.5);
+			logo.setScale(170 / logo.width);
+			this.add.text(W / 2, logo.y - logo.displayHeight / 2 - 8, "by", {
+				fontFamily: FONT, fontSize: fs(22), color: "#a8a2a0"
+			}).setOrigin(0.5, 1);
 		}
-		this.bg = this.add.tileSprite(0, 0, W, H, "loaderTile").setOrigin(0, 0);
-
-		// oscurecer el centro un poco para que se lea
-		this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.35);
-		this.add.rectangle(W / 2, 600, 560, 300, 0x000000, 0.45).setRounded(28);
 
 		this.title = this.add.text(W / 2, 470, "DIGGERTRON", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 10
@@ -221,7 +162,7 @@ export default class Preload extends Phaser.Scene {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#ffffff"
 		}).setOrigin(0.5);
 
-		this.shown = 0; this.target = 0; this.finishing = false; this.inSplash = false;
+		this.shown = 0; this.target = 0; this.finishing = false;
 		this.drawBar();
 	}
 

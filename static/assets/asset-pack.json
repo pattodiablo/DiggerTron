@@ -17,11 +17,6 @@
                 "key": "bug"
             },
             {
-                "url": "assets/weveana.png",
-                "type": "image",
-                "key": "weveanaLogo"
-            },
-            {
                 "url": "assets/coin.png",
                 "type": "image",
                 "key": "coinHud"
