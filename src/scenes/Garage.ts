@@ -31,7 +31,7 @@ const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 });
 
 interface UpgCard { id: UpgId; box: Phaser.GameObjects.Container; pips: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; eff: Phaser.GameObjects.Text; }
-interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Text; lock: Phaser.GameObjects.Graphics; w: number; h: number; }
+interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Image; lock: Phaser.GameObjects.Graphics; w: number; h: number; }
 
 export default class Garage extends Phaser.Scene {
 
@@ -141,6 +141,7 @@ export default class Garage extends Phaser.Scene {
 
 	private buildCoins() {
 		this.textures.get("coinHud").setFilter(Phaser.Textures.FilterMode.NEAREST);
+		if (this.textures.exists("checkIcon")) this.textures.get("checkIcon").setFilter(Phaser.Textures.FilterMode.NEAREST);
 		this.coinIcon = this.add.image(0, COIN_Y - 2, "coinHud").setDepth(20).setScale(0.7);
 		this.coinPill = this.add.graphics().setDepth(19);
 		this.coinText = this.add.text(0, COIN_Y, fmt(this.coinShown), txt(40)).setOrigin(0, 0.5).setDepth(20);
@@ -225,10 +226,7 @@ export default class Garage extends Phaser.Scene {
 				g.fillStyle(0xcfd9e6, 0.95); g.fillRoundedRect(-8, -3, 16, 12, 3);
 				g.fillStyle(0x0b0e14, 1); g.fillRect(-1, 1, 2, 5);
 			} else if (state === "done") {
-				const ck = this.add.graphics().setPosition(x + 14, y + 13).setDepth(21);
-				ck.fillStyle(0x0f3a1a, 1); ck.fillCircle(0, 0, 10);
-				ck.fillStyle(0x4cc864, 1); ck.fillCircle(0, 0, 8);
-				ck.lineStyle(3, 0xffffff, 1); ck.beginPath(); ck.moveTo(-4, 0); ck.lineTo(-1, 3); ck.lineTo(4, -3); ck.strokePath();
+				const ck = this.add.image(x + 13, y + 12, "checkIcon").setDepth(21).setScale(0.75);
 				if (this.carry?.newEra && i === cur - 1) {   // era recién terminada: el ✔ aparece de golpe
 					ck.setScale(0);
 					this.tweens.add({ targets: ck, scale: 1, delay: 450, duration: 380, ease: "Back.easeOut" });
@@ -583,7 +581,7 @@ export default class Garage extends Phaser.Scene {
 			const tx = right ? -PW / 2 + CAP + 12 : -PW / 2 + 16;   // zona del precio
 			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
 			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
-			const check = this.add.text(tx + 46, 0, "✔", txt(26, "#7cf07c")).setOrigin(0.5);
+			const check = this.add.image(tx + 46, 0, "checkIcon").setScale(1.35);
 			const lock = this.add.graphics();   // las pinturas no se bloquean: queda vacío
 			const ring = this.add.graphics();
 			const box = this.add.container(x, y, [bg, coin, price, check, lock, ring]).setSize(PW, PH).setInteractive({ useHandCursor: true });
@@ -610,7 +608,7 @@ export default class Garage extends Phaser.Scene {
 			img.setCrop(8, 124, 64, 78);
 			const coin = this.add.image(-28, 4, "coinHud").setScale(0.34);
 			const price = this.add.text(-15, 5, fmtPrice(it.price), txt(20, "#ffffff")).setOrigin(0, 0.5);
-			const check = this.add.text(0, SH / 2 - 18, "✔", txt(26, "#7cf07c")).setOrigin(0.5);
+			const check = this.add.image(0, SH / 2 - 22, "checkIcon").setScale(1.5);
 			// bloqueada (broca cuya anterior aún no compraste): velo oscuro y candado, como los planetas
 			const lock = this.add.graphics();
 			lock.fillStyle(0x0b0e14, 0.62); lock.fillRoundedRect(-S / 2, -SH / 2, S, SH, 22);
