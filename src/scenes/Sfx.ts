@@ -25,7 +25,7 @@ export type SfxName =
 	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
-	| "laserFeed" | "laserReady" | "laserCount" | "laserFire";
+	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -501,6 +501,17 @@ class Sfx {
 			this.noise(0.12, 0.18, "bandpass", 2600, 900, 3, 0.48);
 		},
 		// mega láser
+		// fusión de la gema final: sube (0–0,9 s), acorde con estallido (0,9 s) y silbido hacia el láser (1,45 s)
+		finalFusion: () => {
+			this.tone("sawtooth", 110, 880, 0.9, 0.06);
+			this.tone("triangle", 220, 1760, 0.9, 0.05);
+			this.noise(0.9, 0.1, "highpass", 2000, 9000, 1, 0, 0.5);
+			this.arp("square", 523, [0, 4, 7, 12, 16, 19, 24, 28, 31], 0.06, 0.07, 0.9);
+			this.arp("triangle", 262, [0, 7, 12, 19, 24], 0.12, 0.1, 0.9);
+			this.tone("sine", 70, 40, 1.2, 0.3, 0.9);
+			this.noise(0.5, 0.2, "bandpass", 1200, 5000, 1.5, 1.45, 0.3);
+			this.tone("square", 1568, 2093, 0.35, 0.05, 1.85);
+		},
 		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },
 		laserReady: () => { this.arp("square", 784, [0, 4, 7, 12, 16, 19], 0.05, 0.07); this.tone("sine", 1568, 1568, 0.4, 0.05, 0.3); },
 		laserCount: v => { const f = v <= 1 ? 1320 : 880; this.tone("square", f, f, 0.12, 0.09); this.tone("sine", f / 2, f / 2, 0.2, 0.08); },
