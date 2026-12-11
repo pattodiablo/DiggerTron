@@ -694,6 +694,8 @@ export default class DigTest extends Phaser.Scene {
 	private laserFillG!: Phaser.GameObjects.Graphics;
 	private laserGlow!: Phaser.GameObjects.Arc;
 	private laserIcon!: Phaser.GameObjects.Graphics;
+	private laserBadge!: Phaser.GameObjects.Container;     // insignia con el Diamante: con esa gema se recarga
+	private laserBadgeGem!: Phaser.GameObjects.Image;
 	private laserZone!: Phaser.GameObjects.Zone;
 	private laserBeam: Phaser.GameObjects.Graphics | null = null;
 	private laserHinted = false;
@@ -2388,7 +2390,19 @@ export default class DigTest extends Phaser.Scene {
 		ic.fillStyle(LASER_COLOR, 1); ic.fillCircle(0, -11, 9);
 		ic.fillStyle(0xffffff, 0.85); ic.fillCircle(-3, -14, 3);
 		ic.fillStyle(0xff9bea, 1); ic.fillRect(-6, 27, 12, 5);
-		this.laserBox = this.add.container(b.x + hw, b.y + hh, [g, this.laserGlow, this.laserFillG, ic]).setDepth(31).setVisible(false);
+		// insignia con la gema final (Diamante del engarce de esta era): "con esta se recarga"
+		const bx = hw + 8, by = -hh + 4;
+		const badgeBg = this.add.graphics();
+		badgeBg.fillStyle(UI_EDGE_DARK, 1); badgeBg.fillCircle(0, 0, 31);
+		badgeBg.fillStyle(SLOT, 1); badgeBg.fillCircle(0, 0, 28);
+		badgeBg.lineStyle(3, LASER_COLOR, 1); badgeBg.strokeCircle(0, 0, 28);
+		// flechita que entra al casillero
+		badgeBg.fillStyle(LASER_COLOR, 1); badgeBg.fillTriangle(-36, 18, -25, 29, -38, 31);
+		const badgeGem = this.add.image(0, 0, gemKey(FINAL_GEM));
+		badgeGem.setScale(44 / Math.max(badgeGem.width, badgeGem.height));
+		this.laserBadge = this.add.container(bx, by, [badgeBg, badgeGem]);
+		this.laserBadgeGem = badgeGem;
+		this.laserBox = this.add.container(b.x + hw, b.y + hh, [g, this.laserGlow, this.laserFillG, ic, this.laserBadge]).setDepth(31).setVisible(false);
 		this.laserZone = this.add.zone(b.x, b.y, b.w, b.h).setOrigin(0, 0).setDepth(34);
 		this.laserZone.on("pointerdown", () => this.fireLaser());
 		if (this.laserOn) this.showLaser(false);
@@ -2466,6 +2480,11 @@ export default class DigTest extends Phaser.Scene {
 		const pulse = 0.5 + 0.5 * Math.sin(time / 160);
 		this.laserGlow.setAlpha(full ? 0.25 + 0.3 * pulse : carrying ? 0.15 + 0.2 * pulse : 0).setScale(full ? 1 + 0.12 * pulse : 1);
 		this.laserIcon.setScale(full ? 1 + 0.06 * pulse : 1);
+		// insignia del Diamante: se mece mientras falta carga y salta si llevas un Diamante encima
+		const bob = Math.sin(time / 380);
+		this.laserBadge.setY(-LASER_BOX.h / 2 + 4 + (full ? 0 : bob * 2));
+		this.laserBadgeGem.setAngle(full ? 0 : bob * 8).setAlpha(full ? 0.7 : 1);
+		this.laserBadge.setScale(carrying ? 1.15 + 0.1 * pulse : 1);
 		if (full && Math.random() < dt * 6) {
 			this.sparkles.setParticleTint(LASER_COLOR);
 			this.sparkles.explode(1, this.laserBox.x + Phaser.Math.Between(-40, 40), this.laserBox.y + Phaser.Math.Between(-40, 40));
