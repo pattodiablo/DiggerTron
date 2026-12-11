@@ -249,6 +249,11 @@ const HULL_RED_MUL = 1.5;
 const HULL_OVERHEAT_HIT = 0.04;     // al sobrecalentarse (estallido)
 const HULL_OVERHEAT = 0.01;         // /s sobrecalentado contra la roca
 const HULL_GRIND_HOT = 0.005;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor × palanca)
+// Gema de reparación (11 dic, Pat: "un poco de suerte", la reparación de verdad es en el taller):
+// a veces sale al romper una roca (solo con el casco dañado), salta, flota un momento y vuela a la barra del casco.
+const REPAIR_GEM_CHANCE = 0.03;     // roca normal
+const REPAIR_GEM_BOSS = 0.12;       // jefe rocoso
+const REPAIR_GEM_HEAL = [0.05, 0.1];   // repara entre 5 y 10 % (no depende del Blindaje)
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
 const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
@@ -3493,6 +3498,40 @@ export default class DigTest extends Phaser.Scene {
 		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
 	}
 
+	/** Gema de reparación: salta de la roca, flota brillando y vuela a la barra del casco (tocarla la adelanta). */
+	private dropRepairGem(x: number, y: number) {
+		const tx = HULL_BAR.x + HULL_BAR.w / 2, ty = HULL_BAR.y - 30;
+		const glow = this.add.image(x, y, "softGlow").setTint(0x5cff8a).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
+		const gem = this.add.image(x, y, "repairGem").setDepth(46).setScale(0.2);
+		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-90, 90), 90, W - 90), hy = Math.max(200, y - 130);
+		sfx.play("discover");
+		this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(14, x, y);
+		let gone = false;
+		const fly = () => {
+			if (gone) return;
+			gone = true;
+			this.tweens.killTweensOf([gem, glow]);
+			this.tweens.add({ targets: glow, x: tx, y: ty, scale: 0.4, alpha: 0, duration: 480, ease: "Cubic.easeIn" });
+			this.tweens.add({
+				targets: gem, x: tx, y: ty, scale: 0.5, angle: 360, duration: 480, ease: "Cubic.easeIn",
+				onComplete: () => {
+					gem.destroy(); glow.destroy();
+					if (this.towing || this.exiting) return;
+					this.hullHp = Math.min(1, this.hullHp + Phaser.Math.FloatBetween(REPAIR_GEM_HEAL[0], REPAIR_GEM_HEAL[1]));
+					save.setHull(this.hullHp);
+					sfx.play("merge", 3);
+					this.starFx.setParticleTint(0x5cff8a); this.starFx.explode(16, tx, ty);
+					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
+				}
+			});
+		};
+		gem.setInteractive({ useHandCursor: true }).on("pointerdown", fly);
+		this.tweens.add({ targets: gem, x: hx, y: hy, scale: 1.25, duration: 420, ease: "Back.easeOut" });
+		this.tweens.add({ targets: glow, x: hx, y: hy, scale: 1.4, duration: 420, ease: "Back.easeOut",
+			onComplete: () => this.tweens.add({ targets: glow, scale: 1.8, alpha: 0.5, duration: 300, yoyo: true, repeat: -1 }) });
+		this.time.delayedCall(1300, fly);
+	}
+
 	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
 	private breakdown() {
 		if (this.towing) return;
@@ -3744,6 +3783,8 @@ export default class DigTest extends Phaser.Scene {
 		// boost
 		this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); }
+		// a veces, con el casco dañado: gema de reparación
+		if (!r.final && this.hullHp < 0.98 && !this.towing && Math.random() < (r.red ? REPAIR_GEM_BOSS : REPAIR_GEM_CHANCE)) this.dropRepairGem(cx, cy);
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
@@ -5117,6 +5158,25 @@ export default class DigTest extends Phaser.Scene {
 				ctx.fillStyle = ch === "o" ? "#1a1a1a" : "#ffffff"; ctx.fillRect(x * 4, y * 4, 4, 4);
 			}));
 		});
+		// gema de reparación: esmeralda octogonal con una llave blanca
+		this.canvasTex("repairGem", 48, 48, ctx => {
+			const oct = (r: number) => { ctx.beginPath(); for (let k = 0; k < 8; k++) { const a = Math.PI / 8 + k * Math.PI / 4; ctx[k ? "lineTo" : "moveTo"](24 + Math.cos(a) * r, 24 + Math.sin(a) * r); } ctx.closePath(); };
+			oct(23); ctx.fillStyle = "#0b3a1a"; ctx.fill();
+			oct(20); ctx.fillStyle = "#1d8a3e"; ctx.fill();
+			ctx.save(); oct(20); ctx.clip();
+			ctx.fillStyle = "#2fbf5a"; ctx.fillRect(4, 4, 40, 34);
+			ctx.fillStyle = "#8ff0a0"; ctx.beginPath(); ctx.moveTo(4, 4); ctx.lineTo(30, 4); ctx.lineTo(4, 30); ctx.closePath(); ctx.fill();
+			ctx.restore();
+			const wrench = (c: string, w: number, head: number, tail: number) => {
+				ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = "round";
+				ctx.beginPath(); ctx.moveTo(14, 34); ctx.lineTo(29, 19); ctx.stroke();
+				ctx.fillStyle = c; ctx.beginPath(); ctx.arc(31, 17, head, 0, Math.PI * 2); ctx.fill();
+				ctx.beginPath(); ctx.arc(14, 34, tail, 0, Math.PI * 2); ctx.fill();
+			};
+			wrench("#0b3a1a", 10, 10, 7); wrench("#ffffff", 6, 7, 4.5);
+			ctx.fillStyle = "#2fbf5a"; ctx.save(); ctx.translate(31, 17); ctx.rotate(-Math.PI / 4); ctx.fillRect(-3, -10, 6, 8); ctx.restore();   // boca de la llave
+			ctx.fillStyle = "#2fbf5a"; ctx.beginPath(); ctx.arc(14, 34, 2, 0, Math.PI * 2); ctx.fill();
+		}, false);
 		this.canvasTex("star", 16, 16, ctx => {
 			ctx.fillStyle = "#ffffff";
 			ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(10, 6); ctx.lineTo(16, 8); ctx.lineTo(10, 10);
