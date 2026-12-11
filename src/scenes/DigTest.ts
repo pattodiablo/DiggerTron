@@ -233,7 +233,9 @@ const BIT_OVERHEAT = 0.05;          // /s sobrecalentado contra la roca
 const BIT_RED_MUL = 1.5;            // los choques contra jefes gastan más
 const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
 const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
-const BIT_BAR = { x: W / 2 - 150 - 18, y: TIP_Y - 170, w: 18, h: 160 };   // barra a la izquierda del taladro (el calor va a la derecha)
+// barras de broca (derecha) y casco (izquierda): centradas sobre la gema del núcleo y por encima del casillero del láser
+const BARS_CX = CORE_BOX.x + CORE_BOX.w / 2;
+const BIT_BAR = { x: BARS_CX + 12, y: 430, w: 16, h: 150 };
 // Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
 // Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
 // Calibrado (11 dic, Pat: "que dure hasta el guardián"): un mundo normal (~40 rocas y ~10 jefes chocados a 8–12 m/s,
@@ -248,7 +250,7 @@ const HULL_OVERHEAT = 0.01;         // /s sobrecalentado contra la roca
 const HULL_GRIND_HOT = 0.005;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor × palanca)
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
-const HULL_BAR = { x: BIT_BAR.x - 34, y: BIT_BAR.y, w: 14, h: BIT_BAR.h };   // a la izquierda de la de la broca
+const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
 const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
 /** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
 const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
