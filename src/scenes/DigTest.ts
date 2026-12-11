@@ -1,5 +1,6 @@
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
+import { ArmorShine } from "./ArmorShine";
 import { BITS, fmtPrice, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
@@ -640,6 +641,7 @@ export default class DigTest extends Phaser.Scene {
 	private bitShown = 1;              // lo que muestra la barra (baja/sube suave)
 	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
 	private bitSmokeT = 0;
+	private armorShine!: ArmorShine;   // brillitos arcoíris en la broca según el nivel de Blindaje
 	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
 	private bitAlarmAt = 0;
 	private bitSlotG!: Phaser.GameObjects.Graphics;   // rota: casilleros con gema titilan
@@ -883,6 +885,7 @@ export default class DigTest extends Phaser.Scene {
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
 		this.bitG = this.add.graphics().setDepth(9);
+		this.armorShine = new ArmorShine(this, 10.4);
 		this.bitSlotG = this.add.graphics().setDepth(34.3);
 		// aviso de broca rota: círculo rojo con una llave, sobre la broca
 		this.bitWarn = this.add.container(W / 2, TIP_Y - 130, [
@@ -1230,6 +1233,7 @@ export default class DigTest extends Phaser.Scene {
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
 		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
+		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
 		this.drawHeat(time);

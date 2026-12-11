@@ -16,6 +16,7 @@ import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
 import { tut } from "./Tutorial";
 import { EXTRA, GAME_H, GAME_W } from "./Screen";
+import { ArmorShine } from "./ArmorShine";
 
 const W = GAME_W, H = GAME_H;
 const DY = EXTRA;   // alto extra de esta pantalla (Screen.ts): el hangar queda arriba, lo de abajo baja
@@ -57,6 +58,7 @@ export default class Garage extends Phaser.Scene {
 	private skins: SkinBtn[] = [];
 	private rig: Phaser.GameObjects.Image[] = [];
 	private rigBox!: Phaser.GameObjects.Container;
+	private armorShine!: ArmorShine;
 	private bitPhase = 0;
 	private sparkle!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private landed = false;              // el taladro ya aterrizó (antes de eso cae desde arriba)
@@ -117,6 +119,7 @@ export default class Garage extends Phaser.Scene {
 	}
 
 	update(_t: number, delta: number) {
+		this.armorShine.update(delta / 1000, save.level("tank"), { x: this.rigBox.x, y: this.rigBox.y + 202 * RIG_S * this.rigBox.scaleY, s: RIG_S * this.rigBox.scaleX }, this.landed);
 		// capa de daño del taladro de muestra: se va limpiando al reparar
 		const hull = save.hull();
 		if (this.hullShown !== hull) {
@@ -167,6 +170,7 @@ export default class Garage extends Phaser.Scene {
 
 	private buildPreview() {
 		this.rigBox = this.add.container(W / 2, RIG_Y).setDepth(-1.6);
+		this.armorShine = new ArmorShine(this, -1.55);   // brillitos del Blindaje sobre la broca de muestra
 		this.buildRig();
 		// borde delantero del agujero del hangar: tapa la punta de la broca, como al empezar a excavar
 		if (this.textures.exists("launchBaseFront")) {
@@ -521,13 +525,23 @@ export default class Garage extends Phaser.Scene {
 			for (let k = 0; k < 4; k++) { const y = -14 + k * 11, w = 20 - k * 5; g.fillTriangle(-w, y, w, y - 4, w, y + 1); }
 			g.fillStyle(c, 1); g.fillRoundedRect(-26, -32, 52, 13, 4);
 		} else if (id === "tank") {
-			// blindaje: escudo de acero con remaches sobre la punta de una broca
-			g.fillStyle(0x5b6068, 1); g.fillTriangle(-10, 14, 10, 14, 0, 34);
-			g.fillStyle(c, 1);
-			g.fillRoundedRect(-24, -30, 48, 30, 6); g.fillTriangle(-24, -2, 24, -2, 0, 28);
-			g.fillStyle(0x2a3a4a, 0.55); g.fillRoundedRect(-3, -26, 6, 44, 3);
-			g.fillStyle(0xffffff, 0.8);
-			for (const [x, y] of [[-15, -21], [15, -21], [-12, 2], [12, 2]]) g.fillCircle(x, y, 3);
+			// blindaje: broca (como Potencia) con un escudo delante y destellos (los brillitos que se ven en la broca)
+			g.fillStyle(0xc9ced6, 1); g.fillTriangle(-26, -26, 10, -26, -8, 28);
+			g.fillStyle(0x5b6068, 1);
+			for (let k = 0; k < 4; k++) { const y = -20 + k * 10, w = 16 - k * 4; g.fillTriangle(-8 - w, y, -8 + w, y - 4, -8 + w, y + 1); }
+			g.fillStyle(0x5b6068, 1); g.fillRoundedRect(-30, -36, 44, 11, 4);
+			// escudo
+			const sx = 12, sy = 4;
+			g.fillStyle(0x0b0e14, 1); g.fillRoundedRect(sx - 17, sy - 19, 34, 20, 5); g.fillTriangle(sx - 17, sy - 1, sx + 17, sy - 1, sx, sy + 24);
+			g.fillStyle(c, 1); g.fillRoundedRect(sx - 14, sy - 16, 28, 17, 4); g.fillTriangle(sx - 14, sy, sx + 14, sy, sx, sy + 19);
+			g.fillStyle(0xffffff, 0.55); g.fillRoundedRect(sx - 11, sy - 13, 9, 12, 3);
+			// destellos
+			const star = (x: number, y: number, r: number, col: number) => {
+				g.fillStyle(col, 1);
+				g.fillTriangle(x - r, y, x + r, y, x, y - r * 2.2); g.fillTriangle(x - r, y, x + r, y, x, y + r * 2.2);
+				g.fillTriangle(x, y - r, x, y + r, x - r * 2.2, y); g.fillTriangle(x, y - r, x, y + r, x + r * 2.2, y);
+			};
+			star(-20, 8, 3, 0xff9ad5); star(28, -24, 3.5, 0x9fe8ff); star(-2, -10, 2.5, 0xfff3a0);
 		} else if (id === "heat") {
 			// termómetro + copo (enfría)
 			g.fillStyle(0xeef1f5, 1); g.fillRoundedRect(-18, -30, 16, 44, 8); g.fillCircle(-10, 18, 13);
