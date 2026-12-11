@@ -265,6 +265,9 @@ const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
 // (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
+const FINAL_DROP_S = 4.5;           // el guardián, además, suelta una gema cada tantos s de ataque (taladrándolo; menos con la palanca baja, nada sobrecalentado)…
+const FINAL_DROP_TAP = 0.35;        // …cada toque adelanta tantos s…
+const FINAL_DROP_FREE = 3;          // …y solo si quedan al menos tantos casilleros libres (para no llenar el tablero)
 const MERGE_STRIKE = 0.07;          // daño de una fusión a la roca (fracción de vida) + 0.02 por nivel
 const rockDps = (throttle: number, coreType: number, boost: number) => throttle * corePower(coreType) * boost * upg.power() * upg.bitPower() * eraPower();   // tienda: "Potencia" y broca   // moler: según la gema
 const ROCK_ROWS = 4;                // filas que ocupa (no salen gemas ahí)
@@ -684,6 +687,7 @@ export default class DigTest extends Phaser.Scene {
 	private laserHinted = false;
 	private laserBurning = false;      // el rayo está quemando al guardián
 	private drones!: BossDrones;       // bichitos que el guardián pega al casco
+	private finalDropT = 0;            // s de ataque al guardián acumulados para su próxima gema
 	private laserNagAt = 0;
 
 	// partida guardada (Progress.ts)
@@ -726,6 +730,7 @@ export default class DigTest extends Phaser.Scene {
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
+		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
@@ -3100,6 +3105,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.lastTapAt = this.time.now; this.tapsDone++;
 		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.red ? TAP_DMG_BOSS : TAP_DMG);
+		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
 			this.heat += TAP_HEAT * upg.heat();
 			if (this.heat >= 1) this.overheat();
@@ -3449,6 +3455,13 @@ export default class DigTest extends Phaser.Scene {
 			const ring = this.add.circle(from.x, from.y, 16).setStrokeStyle(5, 0xff3b30, 1).setDepth(9.9);
 			this.tweens.add({ targets: ring, scale: 3, alpha: 0, duration: 380, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
 			this.chunkFx.explode(4, from.x, from.y);
+		}
+		// atacándolo, el guardián suelta gemas de a poco (munición para fusionar y reventar drones)
+		if (fighting && this.drilling && this.tokens[CORE] && this.overheatMs <= 0) this.finalDropT += dt * Math.min(1, 0.4 + this.throttle);
+		if (fighting && this.finalDropT >= FINAL_DROP_S) {
+			const free = this.slotOpen.filter((o, i) => o && !this.tokens[i]).length;
+			if (free >= FINAL_DROP_FREE) { this.finalDropT = 0; this.bossDrop(r!); }
+			else this.finalDropT = FINAL_DROP_S;   // espera a que haya lugar
 		}
 		const n = this.drones.stuck;
 		if (n <= 0) return;
