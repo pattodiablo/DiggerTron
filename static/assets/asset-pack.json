@@ -43,6 +43,11 @@
                 "key": "repairGemArt"
             },
             {
+                "url": "assets/bit_repair_gem.png",
+                "type": "image",
+                "key": "bitRepairGemArt"
+            },
+            {
                 "url": "assets/jefes/jefeRocoso.png",
                 "type": "image",
                 "key": "rockBoss"

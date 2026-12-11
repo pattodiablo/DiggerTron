@@ -274,7 +274,7 @@ const BIT_GEM_CHANCE = 0.09;        // roca normal, broca dañada
 const BIT_GEM_BOSS = 0.3;           // jefe rocoso
 const BIT_GEM_LOW = 0.45;           // broca bajo el 35 %
 const BIT_GEM_HEAL = [0.25, 0.4];   // repara entre 25 y 40 %
-const BIT_GEM_COLOR = 0xffa63a;
+const BIT_GEM_COLOR = 0xffc83a;   // dorado, como el arte de Pat
 // sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
 // (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
@@ -3816,8 +3816,10 @@ export default class DigTest extends Phaser.Scene {
 		const tint = bit ? BIT_GEM_COLOR : 0x4fe8d0;
 		const glow = this.add.image(x, y, "softGlow").setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
 		// arte de Pat (repairGemArt, 144 px) si está cargado; si no, la gema dibujada (48 px)
-		const art = !bit && this.textures.exists("repairGemArt"), k = art ? 48 / 144 : 1;
-		const gem = this.add.image(x, y, bit ? "bitRepairGem" : art ? "repairGemArt" : "repairGem").setDepth(46).setScale(0.2 * k);
+		// gema de broca: arte de Pat (bitRepairGemArt, 144 px) si está cargado; si no, la dibujada
+		const artKey = bit ? "bitRepairGemArt" : "repairGemArt";
+		const art = this.textures.exists(artKey), k = art ? 48 / 144 : 1;
+		const gem = this.add.image(x, y, art ? artKey : bit ? "bitRepairGem" : "repairGem").setDepth(46).setScale(0.2 * k);
 		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-60, 60), 90, W - 90), hy = Math.max(200, y - 110);
 		sfx.play("discover");
 		this.starFx.setParticleTint(tint); this.starFx.explode(14, x, y);
@@ -3863,8 +3865,8 @@ export default class DigTest extends Phaser.Scene {
 		gem.destroy(); glow.destroy();
 		sfx.play("weakHit");
 		this.starFx.setParticleTint(BIT_GEM_COLOR); this.starFx.explode(18, x, y);
-		this.burstFx.setParticleTint(0xd2701a); this.burstFx.explode(12, x, y);
-		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0xffd29a, 1).setDepth(47);
+		this.burstFx.setParticleTint(0xe0a020); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0xffeaa0, 1).setDepth(47);
 		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
 		const tx = BIT_BAR.x + BIT_BAR.w / 2, ty = BIT_BAR.y - 30;
 		const icon = this.add.image(x, y, "bitIcon").setDepth(48).setScale(0.4);
@@ -5555,7 +5557,7 @@ export default class DigTest extends Phaser.Scene {
 			ctx.fillStyle = "#2fbf5a"; ctx.save(); ctx.translate(31, 17); ctx.rotate(-Math.PI / 4); ctx.fillRect(-3, -10, 6, 8); ctx.restore();   // boca de la llave
 			ctx.fillStyle = "#2fbf5a"; ctx.beginPath(); ctx.arc(14, 34, 2, 0, Math.PI * 2); ctx.fill();
 		}, false);
-		// gema de reparación de broca: octógono naranja con una broca de acero (distinta de la del casco)
+		// gema de reparación de broca dibujada (respaldo si falta el arte de Pat bitRepairGemArt)
 		const drawBit = (ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
 			const tri = () => { ctx.beginPath(); ctx.moveTo(cx - 10 * s, cy - 11 * s); ctx.lineTo(cx + 10 * s, cy - 11 * s); ctx.lineTo(cx, cy + 13 * s); ctx.closePath(); };
 			ctx.lineJoin = "round"; ctx.lineWidth = 5 * s; ctx.strokeStyle = "#2a1404"; tri(); ctx.stroke();
