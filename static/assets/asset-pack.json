@@ -43,6 +43,26 @@
                 "key": "rockBoss"
             },
             {
+                "url": "assets/jefes/aranaRoca.png",
+                "type": "image",
+                "key": "rockSpider"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_cuerpo.png",
+                "type": "image",
+                "key": "rockSpiderBody"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_patas.png",
+                "type": "image",
+                "key": "rockSpiderLegs"
+            },
+            {
+                "url": "assets/jefes/aranaRoca_patas.json",
+                "type": "json",
+                "key": "rockSpiderLegs"
+            },
+            {
                 "url": "assets/base_fondo.jpg",
                 "type": "image",
                 "key": "launchBase"
