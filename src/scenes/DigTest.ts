@@ -236,13 +236,16 @@ const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 
 const BIT_BAR = { x: W / 2 - 150 - 18, y: TIP_Y - 170, w: 18, h: 160 };   // barra a la izquierda del taladro (el calor va a la derecha)
 // Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
 // Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
-const HULL_IMPACT_MIN = 3;          // m/s: los choques más lentos no dañan el casco
-const HULL_IMPACT = 0.0035;         // choque: HULL_IMPACT × (m/s − MIN)^EXP (a 15 m/s ≈ 9 %, contra jefes ×1,5)
-const HULL_IMPACT_EXP = 1.25;
+// Calibrado (11 dic, Pat: "que dure hasta el guardián"): un mundo normal (~40 rocas y ~10 jefes chocados a 8–12 m/s,
+// 1–2 sobrecalentones) gasta ~35–45 %, así que se llega al guardián con más de la mitad. Los choques lentos no cuentan.
+const HULL_IMPACT_MIN = 5;          // m/s: los choques más lentos no dañan el casco
+const HULL_IMPACT = 0.0012;         // choque: HULL_IMPACT × (m/s − MIN) → a 10 m/s 0,6 %, a 15 m/s 1,2 %, a 25 m/s 2,4 %
+const HULL_IMPACT_EXP = 1;
+const HULL_IMPACT_CAP = 0.03;       // ningún choque quita más de 3 % (antes del ×1,5 de jefes)
 const HULL_RED_MUL = 1.5;
-const HULL_OVERHEAT_HIT = 0.08;     // al sobrecalentarse (estallido)
-const HULL_OVERHEAT = 0.025;        // /s sobrecalentado contra la roca
-const HULL_GRIND_HOT = 0.012;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor)
+const HULL_OVERHEAT_HIT = 0.04;     // al sobrecalentarse (estallido)
+const HULL_OVERHEAT = 0.01;         // /s sobrecalentado contra la roca
+const HULL_GRIND_HOT = 0.005;       // /s moliendo jefe en fase roja por encima de la zona segura (× calor × palanca)
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
 const HULL_BAR = { x: BIT_BAR.x - 34, y: BIT_BAR.y, w: 14, h: BIT_BAR.h };   // a la izquierda de la de la broca
@@ -3433,7 +3436,7 @@ export default class DigTest extends Phaser.Scene {
 		this.hullHp = Math.max(0, this.hullHp - base * upg.armor());
 		save.setHull(this.hullHp);
 		// golpe que se nota: esquirlas de chapa del casco
-		if (hit && was - this.hullHp > 0.02) this.chunkFx.explode(3 + Math.round((was - this.hullHp) * 60), W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - Phaser.Math.Between(120, 260));
+		if (hit && was - this.hullHp > 0.008) this.chunkFx.explode(3 + Math.round((was - this.hullHp) * 150), W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - Phaser.Math.Between(120, 260));
 		if (this.hullHp <= 0) this.breakdown();
 	}
 
@@ -3634,7 +3637,7 @@ export default class DigTest extends Phaser.Scene {
 		// choque contra roca dura: la broca se gasta según la velocidad (más contra jefes)
 		if (this.drillBuffMs <= 0) this.wearBit(BIT_IMPACT * Math.pow(Math.max(0, speed), BIT_IMPACT_EXP) * (r.red ? BIT_RED_MUL : 1));
 		// choque fuerte: el casco se abolla (aunque la broca diamante proteja la punta)
-		if (speed > HULL_IMPACT_MIN) this.damageHull(HULL_IMPACT * Math.pow(speed - HULL_IMPACT_MIN, HULL_IMPACT_EXP) * (r.red ? HULL_RED_MUL : 1), true);
+		if (speed > HULL_IMPACT_MIN) this.damageHull(Math.min(HULL_IMPACT_CAP, HULL_IMPACT * Math.pow(speed - HULL_IMPACT_MIN, HULL_IMPACT_EXP)) * (r.red ? HULL_RED_MUL : 1), true);
 		this.kickCabin(40 + Math.min(speed, 5) * 14);
 		sfx.play("rockHit", speed);
 		if (dmg < 0.05) return;
