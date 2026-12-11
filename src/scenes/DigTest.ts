@@ -205,6 +205,8 @@ const TAP_HEAT = 0.13;              // calor por toque a un jefe en fase roja: s
 const TAP_HINT_IDLE = 1400;         // ms en contacto con una roca sin tocarla → aparece la mano que enseña a tocar
 const TAP_HINT_IDLE_LEARNED = 4500; // …cuando ya tocó TAP_LEARNED veces, solo con jefes y tras más espera
 const TAP_LEARNED = 10;
+const LASER_HAND_FIRST = 5000;     // láser cargado sin usar: primera manito…
+const LASER_HAND_EVERY = 25000;    // …y luego cada tanto
 const PAIR_HINT_MS = 9000;        // un par fusionable sin fusionar durante este tiempo → las dos gemas titilan
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
@@ -699,6 +701,7 @@ export default class DigTest extends Phaser.Scene {
 	private drones!: BossDrones;       // bichitos que el guardián pega al casco
 	private finalDropT = 0;            // s de ataque al guardián acumulados para su próxima gema
 	private laserNagAt = 0;
+	private laserHandAt = 0;          // próxima manito sobre el láser cargado sin usar (0 = no programada)
 
 	// partida guardada (Progress.ts)
 	private resumeFrom = -1;           // al retomar: filas por encima ya se excavaron (no se crean rocas/gemas ahí)
@@ -739,7 +742,7 @@ export default class DigTest extends Phaser.Scene {
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
-		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
+		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -2435,6 +2438,14 @@ export default class DigTest extends Phaser.Scene {
 		if (onFinal && this.laserCharge >= 1 && !this.laserDive && time - this.laserNagAt > 4500) {
 			this.laserNagAt = time;
 			this.tapHint(this.laserBox.x, this.laserBox.y, LASER_COLOR);
+		}
+		// cargado y sin usar: la manito lo toca a los LASER_HAND_FIRST y luego cada LASER_HAND_EVERY
+		if (this.laserCharge < 1 || this.laserDive || this.laserBurning || this.exiting) this.laserHandAt = 0;
+		else if (this.laserHandAt === 0) this.laserHandAt = time + LASER_HAND_FIRST;
+		else if (time >= this.laserHandAt && !this.drag && time - this.lastInputAt > 1200) {
+			this.laserHandAt = time + LASER_HAND_EVERY;
+			this.tutHintAt = Math.max(this.tutHintAt, time + 1900);   // que no se junte con otra manito
+			this.tapHand(this.laserBox.x, this.laserBox.y);
 		}
 		this.laserShown += (this.laserCharge - this.laserShown) * Math.min(1, dt * 6);
 		if (Math.abs(this.laserCharge - this.laserShown) < 0.002) this.laserShown = this.laserCharge;
