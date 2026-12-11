@@ -270,9 +270,9 @@ const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_W
 const HULL_WEAK_LOSS = 0.3;
 const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
 // gema de reparación de broca (naranja, con una broca): cae al tablero como la del casco; al tocarla repara la broca
-const BIT_GEM_CHANCE = 0.05;        // roca normal, broca dañada
-const BIT_GEM_BOSS = 0.18;          // jefe rocoso
-const BIT_GEM_LOW = 0.3;            // broca bajo el 35 %
+const BIT_GEM_CHANCE = 0.09;        // roca normal, broca dañada
+const BIT_GEM_BOSS = 0.3;           // jefe rocoso
+const BIT_GEM_LOW = 0.45;           // broca bajo el 35 %
 const BIT_GEM_HEAL = [0.25, 0.4];   // repara entre 25 y 40 %
 const BIT_GEM_COLOR = 0xffa63a;
 // sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
