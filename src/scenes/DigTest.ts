@@ -114,26 +114,26 @@ interface GemType { name: string; shape: GemShape; color: number; minDepth: numb
 // Escalera de fusión: 2× gema t = 1 gema t+1 (Cuarzo → Ámbar → Jade → Zafiro → … → Diamante).
 // Progresión: al inicio solo cae Cuarzo; cada gema que creas por primera vez pasa a caer también.
 const GEM_TYPES: GemType[] = [
-	{ name: "Cuarzo",      shape: "diamond",   color: 0x96e6d8, minDepth: 0 },
-	{ name: "Ámbar",       shape: "diamond",   color: 0xd4842a, minDepth: 0 },
-	{ name: "Jade",        shape: "diamond",   color: 0x98e640, minDepth: 0 },
-	{ name: "Zafiro",      shape: "circle",    color: 0x4f7bff, minDepth: 30 },
-	{ name: "Rubí",        shape: "triangle",  color: 0xe0344f, minDepth: 30 },
-	{ name: "Topacio",     shape: "hexagon",   color: 0xf2c230, minDepth: 30 },
-	{ name: "Amatista",    shape: "pentagon",  color: 0xa05be0, minDepth: 65 },
-	{ name: "Esmeralda",   shape: "emerald",   color: 0x1fbf6a, minDepth: 65 },
-	{ name: "Ópalo",       shape: "oval",      color: 0xd9d2ff, minDepth: 65 },
-	{ name: "Granate",     shape: "square",    color: 0x9b1b30, minDepth: 100 },
-	{ name: "Turquesa",    shape: "star5",     color: 0x2ad4d4, minDepth: 100 },
-	{ name: "Ónix",        shape: "octagon",   color: 0x4a4a5a, minDepth: 100 },
-	{ name: "Perla",       shape: "drop",      color: 0xf5efe6, minDepth: 140 },
-	{ name: "Citrino",     shape: "kite",      color: 0xffe066, minDepth: 140 },
-	{ name: "Aguamarina",  shape: "marquise",  color: 0x7fd6ff, minDepth: 140 },
-	{ name: "Coral",       shape: "plus",      color: 0xff7f6b, minDepth: 180 },
-	{ name: "Peridoto",    shape: "trillion",  color: 0xc7e84a, minDepth: 180 },
-	{ name: "Tanzanita",   shape: "star6",     color: 0x5a3fd1, minDepth: 180 },
-	{ name: "Alejandrita", shape: "shield",    color: 0x2fa38f, minDepth: 220 },
-	{ name: "Diamante",    shape: "brilliant", color: 0xdff6ff, minDepth: 220 },
+	{ name: "Cuarzo",      shape: "diamond",   color: 0x9a7a5a, minDepth: 0 },
+	{ name: "Ámbar",       shape: "diamond",   color: 0x9aa3b0, minDepth: 0 },
+	{ name: "Jade",        shape: "diamond",   color: 0xc06a3c, minDepth: 0 },
+	{ name: "Zafiro",      shape: "circle",    color: 0x2fa866, minDepth: 30 },
+	{ name: "Rubí",        shape: "triangle",  color: 0x4273e0, minDepth: 30 },
+	{ name: "Topacio",     shape: "hexagon",   color: 0x8a55c8, minDepth: 30 },
+	{ name: "Amatista",    shape: "pentagon",  color: 0xd83344, minDepth: 65 },
+	{ name: "Esmeralda",   shape: "emerald",   color: 0xf0b830, minDepth: 65 },
+	{ name: "Ópalo",       shape: "oval",      color: 0x43d7c9, minDepth: 65 },
+	{ name: "Granate",     shape: "square",    color: 0xf5a7c0, minDepth: 100 },
+	{ name: "Turquesa",    shape: "star5",     color: 0x5a3d8a, minDepth: 100 },
+	{ name: "Ónix",        shape: "octagon",   color: 0x6bcde0, minDepth: 100 },
+	{ name: "Perla",       shape: "drop",      color: 0x3fbf6a, minDepth: 140 },
+	{ name: "Citrino",     shape: "kite",      color: 0xf07a2a, minDepth: 140 },
+	{ name: "Aguamarina",  shape: "marquise",  color: 0x8a3cd8, minDepth: 140 },
+	{ name: "Coral",       shape: "plus",      color: 0xe6d8ff, minDepth: 180 },
+	{ name: "Peridoto",    shape: "trillion",  color: 0x6a72e0, minDepth: 180 },
+	{ name: "Tanzanita",   shape: "star6",     color: 0xd8452a, minDepth: 180 },
+	{ name: "Alejandrita", shape: "shield",    color: 0xbff6ff, minDepth: 220 },
+	{ name: "Diamante",    shape: "brilliant", color: 0xfff2b0, minDepth: 220 },
 ];
 const START_UNLOCKED = 1;           // solo Cuarzo al empezar
 
@@ -5639,7 +5639,7 @@ export default class DigTest extends Phaser.Scene {
 			for (const [a, b, c, d] of [[18, 26, 36, 22], [21, 33, 35, 30], [24, 40, 32, 38]]) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); }
 			poly(ctx, [24, 22, 28, 22, 26, 30], "#ffffff", "#ffffff");
 		}, false);
-		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, settingOf(gemEra)), true));
+		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, settingOf(gemEra)), !this.gemArtKey(g)));
 		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
@@ -5651,6 +5651,13 @@ export default class DigTest extends Phaser.Scene {
 		const small = document.createElement("canvas");
 		small.width = S; small.height = S;
 		const ctx = small.getContext("2d")!;
+		const art = this.gemArtKey(g);
+		if (art) {
+			// silueta = alfa del arte de Pat, dibujado igual que en paintGemArt
+			const src = this.textures.get(art).getSourceImage() as HTMLImageElement;
+			const k = S / 66 * inner, dw = src.width * k, dh = src.height * k;
+			ctx.drawImage(src, (S - dw) / 2, (S - dh) / 2, dw, dh);
+		}
 		ctx.translate(S / 2, S / 2);
 		ctx.scale(S / 64 * inner, S / 64 * inner);
 		const poly = (n: number, r: number, start: number) => {
@@ -5718,8 +5725,7 @@ export default class DigTest extends Phaser.Scene {
 			}
 		};
 
-		path();
-		ctx.fillStyle = "#000"; ctx.fill();
+		if (!art) { path(); ctx.fillStyle = "#000"; ctx.fill(); }
 		const data = ctx.getImageData(0, 0, S, S).data;
 		const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < S && y < S && data[(y * S + x) * 4 + 3] > 110;
 		const dist: number[][] = [];
@@ -5749,12 +5755,12 @@ export default class DigTest extends Phaser.Scene {
 	/**
 	 * Gema en pixel art tallado, al estilo del arte de Pat (gema turquesa): contorno muy oscuro, facetas planas
 	 * con luz desde arriba-izquierda, aristas como líneas CLARAS de 1 px, mesa central y destellos en cruz.
-	 * Se pinta a 66×66 (1 px = 1 px de textura). Las gemas con forma "diamond" usan el arte de Pat
-	 * (gemArtDiamond, recoloreado por tipo). El engarce se sigue dibujando sobre la rejilla de 33×33.
+	 * Se pinta a 66×66 (1 px = 1 px de textura).
+	 * Si existe el arte de Pat del tipo (gemArt{i}, T1…T20) se usa ese. El engarce se dibuja sobre la rejilla de 33×33.
 	 */
 	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
 		const inner = setting ? 0.8 : 1;
-		if (g.shape === "diamond" && this.textures.exists("gemArtDiamond")) this.paintGemArt(out, g, inner);
+		if (this.gemArtKey(g)) this.paintGemArt(out, g, inner);
 		else this.paintStone(out, g, inner);
 		if (setting) {
 			const lo = this.gemSilhouette(g, 33, inner);
@@ -5762,34 +5768,19 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
-	/** Arte de Pat recoloreado: cada píxel conserva su luz relativa al tono medio de la gema original. */
+	/** Clave del arte de Pat para este tipo (static/assets/gems/gemArt{i}.png, T1…T20), si está cargado. */
+	private gemArtKey(g: GemType) {
+		const k = `gemArt${GEM_TYPES.indexOf(g)}`;
+		return this.textures.exists(k) ? k : null;
+	}
+
+	/** Gema con el arte de Pat (T1…T20), centrada en el lienzo de 66×66; engarzada se achica. */
 	private paintGemArt(out: CanvasRenderingContext2D, g: GemType, inner: number) {
-		const src = this.textures.get("gemArtDiamond").getSourceImage() as HTMLImageElement | HTMLCanvasElement;
-		const w = src.width, h = src.height;
-		const c = document.createElement("canvas"); c.width = w; c.height = h;
-		const cx = c.getContext("2d")!;
-		cx.drawImage(src, 0, 0);
-		const img = cx.getImageData(0, 0, w, h), d = img.data;
-		const BASE = 0x3cc8c8;   // turquesa medio del arte original
-		const lum = (r: number, gg: number, b: number) => r * 0.3 + gg * 0.59 + b * 0.11;
-		const baseL = lum((BASE >> 16) & 255, (BASE >> 8) & 255, BASE & 255);
-		const keep = g.name === "Cuarzo";   // la de Pat tal cual
-		if (!keep) for (let i = 0; i < d.length; i += 4) {
-			if (d[i + 3] === 0) continue;
-			const f = lum(d[i], d[i + 1], d[i + 2]) / baseL;
-			const col = f > 1.35 ? shade(0xffffff, 0.75 + f * 0.17) : shade(g.color, f);
-			// las luces muy claras se mezclan hacia blanco (brillos), el resto toma el color del tipo
-			const mix = Math.max(0, Math.min(1, (f - 1.2) / 0.6));
-			const tc = shade(g.color, f);
-			d[i] = Math.round(((tc >> 16) & 255) * (1 - mix) + ((col >> 16) & 255) * mix);
-			d[i + 1] = Math.round(((tc >> 8) & 255) * (1 - mix) + ((col >> 8) & 255) * mix);
-			d[i + 2] = Math.round((tc & 255) * (1 - mix) + (col & 255) * mix);
-		}
-		cx.putImageData(img, 0, 0);
-		out.imageSmoothingEnabled = false;
-		const k = inner === 1 ? 1 : Math.round(Math.max(w, h) * inner) / Math.max(w, h);   // 1:1 para que el pixel art quede nítido
-		const dw = Math.round(w * k), dh = Math.round(h * k);
-		out.drawImage(c, Math.round((66 - dw) / 2), Math.round((66 - dh) / 2), dw, dh);
+		const src = this.textures.get(this.gemArtKey(g)!).getSourceImage() as HTMLImageElement;
+		out.imageSmoothingEnabled = true;
+		out.imageSmoothingQuality = "high";
+		const dw = src.width * inner, dh = src.height * inner;
+		out.drawImage(src, (66 - dw) / 2, (66 - dh) / 2, dw, dh);
 	}
 
 	private paintStone(out: CanvasRenderingContext2D, g: GemType, inner: number) {
