@@ -1,6 +1,6 @@
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
-import { BITS, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, fmtPrice, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -284,7 +284,7 @@ const FINAL_HP_MUL = 6;             // × vida de un jefe rojo en ese metro
 // Su punto débil es el mega láser (LASER_FINAL): cada disparo lo quema un buen rato.
 const FINAL_ARMOR = 0.3;
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
-const WORLD_PRICE_GROWTH = 2;       // × precio de los candados por cada mundo
+const WORLD_PRICE_GROWTH = 1.6;     // × precio de los candados por cada mundo (igual que las monedas; con ×2 los candados terminaban costando más que todo un mundo)
 const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
 interface WorldTheme {
 	name: string; sky: number;
@@ -424,7 +424,7 @@ const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // 
 const MINI = { x: LEVER_X, y: 384, w: LEVER_W, h: SPEEDO.y - 384 - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
-const fmtCoins = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const fmtCoins = (n: number) => n >= 1e8 ? fmtPrice(n) : String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 /**
  * Monedas en montones: hasta COIN_FLY_MAX salen de una en una; si son más (niveles avanzados)
  * se agrupan en montones de 5, 10, 25, 50, 100… para que nunca vuelen más de COIN_FLY_MAX piezas.
@@ -1531,7 +1531,7 @@ export default class DigTest extends Phaser.Scene {
 				const open = this.slotOpen[i];
 				this.lockImgs.push(this.add.image(r.cx, r.cy - 10, "lock").setDepth(33).setVisible(!open));
 				this.lockCoins.push(this.add.image(r.cx - 14, r.cy + 28, "coin").setScale(0.75).setDepth(33).setVisible(!open));
-				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, `${this.lockPrice(i)}`, {
+				this.lockTexts.push(this.add.text(r.cx - 3, r.cy + 28, fmtPrice(this.lockPrice(i)), {
 					fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 				}).setOrigin(0, 0.5).setDepth(33).setVisible(!open));
 			}

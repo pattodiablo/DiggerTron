@@ -8,7 +8,7 @@
 
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
-import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey } from "./Upgrades";
+import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice } from "./Upgrades";
 import { HullSkin } from "./HullDamage";
 import { progress } from "./Progress";
 import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
@@ -18,7 +18,6 @@ import { tut } from "./Tutorial";
 
 const W = 720, H = 1280;
 const GOLD = 0xf2c94c, CARD = 0x1a2230, EDGE = 0xa9bccf, COPPER = 0xa8692e, PIP = 0xf08a3c;
-const AD_REWARD = 200;                 // monedas por ver un anuncio (una vez por visita al taller)
 const RIG_S = 1.6, RIG_Y = 162;      // taladro de muestra: escala y arriba (80×202 → 128×323, entre las dos columnas de pinturas)
 const HOLE_Y = 478;                  // y en pantalla del piso del hangar (fila HOLE_ROW del arte base_fondo)
 const HOLE_ROW = 1400, BASE_ROWS = 1494;
@@ -26,7 +25,7 @@ const PLANET_Y = 50, COIN_Y = 134;
 const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
-const fmt = (n: number) => String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const fmt = (n: number) => n >= 1e8 ? fmtPrice(n) : String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });
@@ -448,7 +447,7 @@ export default class Garage extends Phaser.Scene {
 			g.arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, hp)); g.strokePath();
 		}
 		this.repairPct.setText(`${Math.round(hp * 100)}%`);
-		this.repairPrice.setText(fmt(price)).setColor(coins >= price ? "#f2c94c" : "#8a6f3a");
+		this.repairPrice.setText(fmtPrice(price)).setColor(coins >= price ? "#f2c94c" : "#8a6f3a");
 		const iw = this.repairCoin.displayWidth + 4, tw = iw + this.repairPrice.width, x0 = -tw / 2, py = r + 42;
 		this.repairCoin.setX(x0 + this.repairCoin.displayWidth / 2);
 		this.repairPrice.setX(x0 + iw);
@@ -478,7 +477,7 @@ export default class Garage extends Phaser.Scene {
 		const flash = this.add.circle(sx, sy, 16, 0xfff3c0, 0.9).setDepth(49).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: flash, scale: 2.2, alpha: 0, duration: 200, onComplete: () => flash.destroy() });
 		// costo flotando
-		const cost = this.add.text(sx, sy - 10, `-${fmt(price)}`, txt(26, "#f2c94c", "#3a2a05")).setOrigin(0.5).setDepth(50);
+		const cost = this.add.text(sx, sy - 10, `-${fmtPrice(price)}`, txt(26, "#f2c94c", "#3a2a05")).setOrigin(0.5).setDepth(50);
 		this.tweens.add({ targets: cost, y: sy - 70, alpha: 0, duration: 800, ease: "Cubic.easeOut", onComplete: () => cost.destroy() });
 		if (this.landed) this.tweens.add({ targets: this.rigBox, scaleX: { from: 1.04, to: 1 }, scaleY: { from: 0.97, to: 1 }, duration: 200, ease: "Back.easeOut" });
 		this.refresh();
@@ -583,7 +582,7 @@ export default class Garage extends Phaser.Scene {
 			bg.fillStyle(it.swatch, 1); bg.fillRect(cx - 4, 4, 2, 7); bg.fillRect(cx + 2, 4, 2, 7);
 			const tx = right ? -PW / 2 + CAP + 12 : -PW / 2 + 16;   // zona del precio
 			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
-			const price = this.add.text(tx + 28, 1, fmt(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
+			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
 			const check = this.add.text(tx + 46, 0, "✔", txt(26, "#7cf07c")).setOrigin(0.5);
 			const lock = this.add.graphics();   // las pinturas no se bloquean: queda vacío
 			const ring = this.add.graphics();
@@ -610,7 +609,7 @@ export default class Garage extends Phaser.Scene {
 			const img = this.add.image(0, -4, vehicleKey(this, it.id, "amarillo"), "broca_0").setOrigin(0.5, 0.82).setScale(1.22);
 			img.setCrop(8, 124, 64, 78);
 			const coin = this.add.image(-28, 4, "coinHud").setScale(0.34);
-			const price = this.add.text(-15, 5, fmt(it.price), txt(20, "#ffffff")).setOrigin(0, 0.5);
+			const price = this.add.text(-15, 5, fmtPrice(it.price), txt(20, "#ffffff")).setOrigin(0, 0.5);
 			const check = this.add.text(0, SH / 2 - 18, "✔", txt(26, "#7cf07c")).setOrigin(0.5);
 			// bloqueada (broca cuya anterior aún no compraste): velo oscuro y candado, como los planetas
 			const lock = this.add.graphics();
@@ -674,7 +673,7 @@ export default class Garage extends Phaser.Scene {
 
 	// ------------------------------------------------------------------ anuncio con recompensa
 
-	/** Botón ▶ + monedas: ver un anuncio da AD_REWARD monedas. Una vez por visita al taller. */
+	/** Botón ▶ + monedas: ver un anuncio da adReward(mundo) monedas. Una vez por visita al taller. */
 	private buildAdButton(left: number, y: number, BH: number) {
 		const BW = 138, x = left + BW / 2;
 		const bg = this.greenButton(BW, BH, 26);
@@ -684,7 +683,7 @@ export default class Garage extends Phaser.Scene {
 		ic.fillStyle(0xeaf6e4, 1); ic.fillRoundedRect(-42, -40, 56, 36, 3);
 		ic.fillStyle(0x163a0e, 1); ic.fillTriangle(-22, -32, -22, -12, -4, -22);
 		const coins = [this.add.image(22, -6, "coinHud").setScale(0.5), this.add.image(10, 4, "coinHud").setScale(0.62)];
-		const t = this.add.text(0, 32, `+${AD_REWARD}`, txt(28, "#ffe066", "#163a0e")).setOrigin(0.5);
+		const t = this.add.text(0, 32, `+${fmtPrice(adReward(this.world))}`, txt(28, "#ffe066", "#163a0e")).setOrigin(0.5);
 		const box = this.add.container(x, y, [bg, ic, ...coins, t]).setSize(BW, BH).setInteractive({ useHandCursor: true }).setDepth(10);
 		this.adBtn = box;
 		this.tweens.add({ targets: coins[1], angle: { from: -8, to: 8 }, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -704,7 +703,7 @@ export default class Garage extends Phaser.Scene {
 		if (!this.scene.isActive()) return;
 		if (!ok) { this.deny(this.adBtn, null); return; }
 		this.adUsed = true;
-		save.flush(save.get().coins + AD_REWARD);
+		save.flush(save.get().coins + adReward(this.world));
 		sfx.play("pay");
 		this.bumpCoins();
 		this.sparkle.setParticleTint(GOLD);
@@ -861,7 +860,7 @@ export default class Garage extends Phaser.Scene {
 			}
 			const max = p < 0;
 			c.coin.setVisible(!max);
-			c.price.setText(max ? "MAX" : fmt(p)).setX(max ? -155 + 98 : -155 + 132)
+			c.price.setText(max ? "MAX" : fmtPrice(p)).setX(max ? -155 + 98 : -155 + 132)
 				.setColor(max ? "#7cf07c" : coins >= p ? "#f2c94c" : "#8a6f3a");
 			c.box.setAlpha(max ? 0.85 : 1);
 		}
@@ -871,7 +870,7 @@ export default class Garage extends Phaser.Scene {
 			const locked = !owned && !save.unlocked(b.kind, b.id);
 			b.lock.setVisible(locked);
 			b.coin.setVisible(!owned && !locked); b.price.setVisible(!owned && !locked);
-			b.price.setText(fmt(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
+			b.price.setText(fmtPrice(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
 			// pintura ya comprada pero no puesta: su nombre en gris, en lugar del precio
 			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(item.name).setColor("#9aa7b8").setX(b.coin.x - 12);
 			else if (b.kind === "paint") b.price.setX(b.coin.x + 16);
