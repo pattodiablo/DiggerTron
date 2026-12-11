@@ -128,6 +128,11 @@
                 "url": "assets/ui/btnSfx_off.png",
                 "type": "image",
                 "key": "btnSfx_off"
+            },
+            {
+                "url": "assets/gems/gemArtDiamond.png",
+                "type": "image",
+                "key": "gemArtDiamond"
             }
         ]
     },

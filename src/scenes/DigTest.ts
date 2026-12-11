@@ -5643,19 +5643,15 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
-	/** Dibuja una gema (forma + degradado + contorno + brillo) centrada en un lienzo de 64×64. */
 	/**
-	 * Gema en pixel art tallado (estilo del mockup): la silueta sale de la forma vectorial
-	 * rasterizada a 33×33 y luego se pinta píxel a píxel: contorno oscuro, facetas de la
-	 * corona con luz desde arriba-izquierda, mesa central clara, líneas de faceta y destellos.
+	 * Silueta de una gema rasterizada en una rejilla S×S: distancia al borde de cada píxel (-1 = fuera),
+	 * centro de masa y distancia máxima. `inner` < 1 achica la piedra (engarzadas).
 	 */
-	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
-		const S = 33, P = 2;
+	private gemSilhouette(g: GemType, S: number, inner: number) {
 		const small = document.createElement("canvas");
 		small.width = S; small.height = S;
 		const ctx = small.getContext("2d")!;
 		ctx.translate(S / 2, S / 2);
-		const inner = setting ? 0.8 : 1;   // engarzada: la piedra es más chica y el engarce la rodea
 		ctx.scale(S / 64 * inner, S / 64 * inner);
 		const poly = (n: number, r: number, start: number) => {
 			ctx.beginPath();
@@ -5722,13 +5718,10 @@ export default class DigTest extends Phaser.Scene {
 			}
 		};
 
-		// 1) silueta
 		path();
 		ctx.fillStyle = "#000"; ctx.fill();
 		const data = ctx.getImageData(0, 0, S, S).data;
 		const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < S && y < S && data[(y * S + x) * 4 + 3] > 110;
-
-		// 2) distancia al borde (para separar contorno, corona y mesa)
 		const dist: number[][] = [];
 		const queue: [number, number][] = [];
 		for (let y = 0; y < S; y++) {
@@ -5745,65 +5738,109 @@ export default class DigTest extends Phaser.Scene {
 				if (inside(nx, ny) && dist[ny][nx] > dist[y][x] + 1) { dist[ny][nx] = dist[y][x] + 1; queue.push([nx, ny]); }
 			}
 		}
-		let maxD = 0;
-		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) maxD = Math.max(maxD, dist[y][x]);
-		const tableD = maxD >= 5 ? Math.max(3, Math.round(maxD * 0.62)) : 99;   // a partir de aquí es "mesa"
+		let maxD = 0, cx = 0, cy = 0, n = 0;
+		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+			if (dist[y][x] < 0) continue;
+			maxD = Math.max(maxD, dist[y][x]); cx += x; cy += y; n++;
+		}
+		return { dist, maxD, cx: cx / n, cy: cy / n };
+	}
 
-		// centro de masa (para orientar las facetas)
-		let cx = 0, cy = 0, n = 0;
-		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (dist[y][x] >= 0) { cx += x; cy += y; n++; }
-		cx /= n; cy /= n;
+	/**
+	 * Gema en pixel art tallado, al estilo del arte de Pat (gema turquesa): contorno muy oscuro, facetas planas
+	 * con luz desde arriba-izquierda, aristas como líneas CLARAS de 1 px, mesa central y destellos en cruz.
+	 * Se pinta a 66×66 (1 px = 1 px de textura). Las gemas con forma "diamond" usan el arte de Pat
+	 * (gemArtDiamond, recoloreado por tipo). El engarce se sigue dibujando sobre la rejilla de 33×33.
+	 */
+	private paintGem(out: CanvasRenderingContext2D, g: GemType, setting = 0) {
+		const inner = setting ? 0.8 : 1;
+		if (g.shape === "diamond" && this.textures.exists("gemArtDiamond")) this.paintGemArt(out, g, inner);
+		else this.paintStone(out, g, inner);
+		if (setting) {
+			const lo = this.gemSilhouette(g, 33, inner);
+			this.paintSetting(out, lo.dist, lo.cx, lo.cy, 33, 2, setting);
+		}
+	}
 
-		const col = (f: number) => css(shade(g.color, f));
-		const outline = css(shade(g.color, 0.32));
-		const px = (x: number, y: number, c: string) => { out.fillStyle = c; out.fillRect(x * P, y * P, P, P); };
+	/** Arte de Pat recoloreado: cada píxel conserva su luz relativa al tono medio de la gema original. */
+	private paintGemArt(out: CanvasRenderingContext2D, g: GemType, inner: number) {
+		const src = this.textures.get("gemArtDiamond").getSourceImage() as HTMLImageElement | HTMLCanvasElement;
+		const w = src.width, h = src.height;
+		const c = document.createElement("canvas"); c.width = w; c.height = h;
+		const cx = c.getContext("2d")!;
+		cx.drawImage(src, 0, 0);
+		const img = cx.getImageData(0, 0, w, h), d = img.data;
+		const BASE = 0x3cc8c8;   // turquesa medio del arte original
+		const lum = (r: number, gg: number, b: number) => r * 0.3 + gg * 0.59 + b * 0.11;
+		const baseL = lum((BASE >> 16) & 255, (BASE >> 8) & 255, BASE & 255);
+		const keep = g.name === "Cuarzo";   // la de Pat tal cual
+		if (!keep) for (let i = 0; i < d.length; i += 4) {
+			if (d[i + 3] === 0) continue;
+			const f = lum(d[i], d[i + 1], d[i + 2]) / baseL;
+			const col = f > 1.35 ? shade(0xffffff, 0.75 + f * 0.17) : shade(g.color, f);
+			// las luces muy claras se mezclan hacia blanco (brillos), el resto toma el color del tipo
+			const mix = Math.max(0, Math.min(1, (f - 1.2) / 0.6));
+			const tc = shade(g.color, f);
+			d[i] = Math.round(((tc >> 16) & 255) * (1 - mix) + ((col >> 16) & 255) * mix);
+			d[i + 1] = Math.round(((tc >> 8) & 255) * (1 - mix) + ((col >> 8) & 255) * mix);
+			d[i + 2] = Math.round((tc & 255) * (1 - mix) + (col & 255) * mix);
+		}
+		cx.putImageData(img, 0, 0);
+		out.imageSmoothingEnabled = false;
+		const k = inner === 1 ? 1 : Math.round(Math.max(w, h) * inner) / Math.max(w, h);   // 1:1 para que el pixel art quede nítido
+		const dw = Math.round(w * k), dh = Math.round(h * k);
+		out.drawImage(c, Math.round((66 - dw) / 2), Math.round((66 - dh) / 2), dw, dh);
+	}
 
-		// 3) pintar
+	private paintStone(out: CanvasRenderingContext2D, g: GemType, inner: number) {
+		const S = 66;
+		const { dist, maxD, cx, cy } = this.gemSilhouette(g, S, inner);
+		const tableD = maxD >= 9 ? Math.max(5, Math.round(maxD * 0.58)) : 99;   // a partir de aquí es "mesa"
+		// las gemas muy claras (Perla, Ópalo, Diamante) bajan un poco el tono base para que las facetas se lean
+		const L = ((g.color >> 16) & 255) * 0.3 + ((g.color >> 8) & 255) * 0.59 + (g.color & 255) * 0.11;
+		const base = L > 190 ? shade(g.color, 0.74) : g.color;
+		const col = (f: number) => css(shade(base, f));
+		const outline = css(shade(base, 0.22));
+		const px = (x: number, y: number, c: string) => { out.fillStyle = c; out.fillRect(x, y, 1, 1); };
+		const sector = (x: number, y: number) => Math.round(Math.atan2(y - cy, x - cx) / (Math.PI / 4));
+		const lightOf = (sec: number) => { const sa = sec * (Math.PI / 4); return -(Math.cos(sa) * 0.62 + Math.sin(sa) * 0.78); };
+		const faceF = (l: number) => l > 0.6 ? 1.42 : l > 0.2 ? 1.2 : l > -0.2 ? 1.0 : l > -0.6 ? 0.8 : 0.64;
 		for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
 			const d = dist[y][x];
 			if (d < 0) continue;
 			if (d === 0) { px(x, y, outline); continue; }
+			const rim = ((x - cx) * 0.62 + (y - cy) * 0.78) / Math.max(1, maxD);   // -1 arriba-izq … 1 abajo-der
 			if (d >= tableD) {
-				// mesa tallada en 4 facetas (diagonales), luz desde arriba-izquierda
-				const dx = x - cx, dy = y - cy;
-				const tf = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 1.4 : 1.0) : (dy < 0 ? 1.55 : 0.88);
-				px(x, y, col(Math.abs(Math.abs(dx) - Math.abs(dy)) < 0.6 ? tf * 0.92 : tf));
+				// mesa: casi plana, un poco más clara arriba-izquierda (como la de Pat)
+				px(x, y, col(rim < -0.25 ? 1.3 : rim < 0.15 ? 1.17 : 1.06));
 				continue;
 			}
-			if (d === tableD - 1 && tableD < 99) { px(x, y, col(0.78)); continue; }   // línea de faceta alrededor de la mesa
-			// corona: 8 facetas según la dirección desde el centro; luz desde arriba-izquierda
-			const ang = Math.atan2(y - cy, x - cx);
-			const sector = Math.round(ang / (Math.PI / 4));
-			const sa = sector * (Math.PI / 4);
-			const light = -(Math.cos(sa) * 0.62 + Math.sin(sa) * 0.78);   // -1..1
-			const f = light > 0.6 ? 1.7 : light > 0.2 ? 1.35 : light > -0.2 ? 1.05 : light > -0.6 ? 0.8 : 0.58;
-			px(x, y, col(f));
-			// bisel: borde interior claro arriba-izquierda, oscuro abajo-derecha
-			if (d <= 2) {
-				const rim = (x - cx) * 0.62 + (y - cy) * 0.78;
-				if (rim < -1.5) px(x, y, col(1.85));
-				else if (rim > 1.5) px(x, y, col(0.48));
-			}
+			if (d === tableD - 1) { px(x, y, col(1.75)); continue; }   // arista clara alrededor de la mesa
+			px(x, y, col(faceF(lightOf(sector(x, y)))));
+			// filo interior: claro arriba-izquierda, oscuro abajo-derecha
+			if (d === 1) px(x, y, col(rim < -0.1 ? 1.65 : rim > 0.25 ? 0.5 : faceF(lightOf(sector(x, y)))));
 		}
-		// aristas entre facetas de la corona: un píxel más oscuro donde cambia el sector
+		// aristas entre facetas de la corona: líneas claras de 1 px (en el arte de Pat las aristas brillan)
 		for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) {
 			const d = dist[y][x];
-			if (d <= 0 || d >= tableD - 1) continue;
-			const sec = (xx: number, yy: number) => Math.round(Math.atan2(yy - cy, xx - cx) / (Math.PI / 4));
-			if (sec(x, y) !== sec(x + 1, y + 1)) px(x, y, col(0.9));
+			if (d <= 1 || d >= tableD - 1) continue;
+			if (sector(x, y) !== sector(x + 1, y + 1)) px(x, y, col(lightOf(sector(x, y)) > -0.2 ? 1.6 : 1.3));
 		}
-		// 4) destellos
-		let hx = -1, hy = -1;
-		for (let y = 0; y < S && hx < 0; y++) for (let x = 0; x < S; x++) {
-			if (dist[y][x] >= Math.min(tableD, 2) && x < cx) { hx = x; hy = y; break; }
-		}
-		if (hx >= 0) {
-			px(hx, hy, "#ffffff"); px(hx + 1, hy, "#ffffff"); px(hx, hy + 1, "rgba(255,255,255,0.8)");
-			px(hx + 2, hy, "rgba(255,255,255,0.6)"); px(hx, hy + 2, "rgba(255,255,255,0.5)");
-		}
-		const sx = Math.round(cx - S * 0.14), sy = Math.round(cy - S * 0.18);
-		if (dist[sy]?.[sx] >= 2) { px(sx, sy, "#ffffff"); px(sx - 1, sy, "rgba(255,255,255,0.5)"); px(sx + 1, sy, "rgba(255,255,255,0.5)"); px(sx, sy - 1, "rgba(255,255,255,0.5)"); px(sx, sy + 1, "rgba(255,255,255,0.5)"); }
-		if (setting) this.paintSetting(out, dist, cx, cy, S, P, setting);
+		// destellos en cruz sobre la mesa (o sobre la piedra si es chica)
+		const R = Math.max(3, maxD);
+		const star = (sx: number, sy: number, arm: number) => {
+			sx = Math.round(sx); sy = Math.round(sy);
+			if (!(dist[sy]?.[sx] >= 2)) return;
+			px(sx, sy, "#ffffff");
+			for (let k = 1; k <= arm; k++) {
+				const a = k === arm ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.85)";
+				for (const [ox, oy] of [[k, 0], [-k, 0], [0, k], [0, -k]]) if (dist[sy + oy]?.[sx + ox] >= 1) px(sx + ox, sy + oy, a);
+			}
+		};
+		star(cx - R * 0.45, cy - R * 0.4, 3);
+		star(cx + R * 0.4, cy + R * 0.3, 2);
+		const dot = (x: number, y: number) => { x = Math.round(x); y = Math.round(y); if (dist[y]?.[x] >= 2) px(x, y, "rgba(255,255,255,0.7)"); };
+		dot(cx + R * 0.15, cy - R * 0.55); dot(cx - R * 0.6, cy + R * 0.2); dot(cx + R * 0.05, cy + R * 0.1);
 	}
 
 	/** Engarce en pixel art alrededor de una gema ya pintada (rejilla S×S de P px): aro de metal, garras y adornos. */
