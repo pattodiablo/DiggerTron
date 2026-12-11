@@ -648,7 +648,7 @@ export default class Garage extends Phaser.Scene {
 			if (this.tow && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : undefined;
 			this.cameras.main.fadeOut(260, 0, 0, 0);
-			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", next));
+			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", next ?? {}));
 		});
 		this.buildAdButton(x + BW / 2 + 16, y, BH);
 		this.buildSettings();
@@ -820,7 +820,8 @@ export default class Garage extends Phaser.Scene {
 			save.reset(); progress.reset(); tut.reset();
 			this.input.enabled = false;
 			this.cameras.main.fadeOut(300, 0, 0, 0);
-			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest"));
+			// ojo: hay que pasar un objeto nuevo; con undefined Phaser reusa los datos del arranque anterior (el mundo viejo)
+			this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", {}));
 		});
 		box.setScale(0.85).setAlpha(0);
 		this.tweens.add({ targets: box, scale: 1, alpha: 1, duration: 160, ease: "Back.easeOut" });
