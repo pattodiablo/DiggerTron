@@ -162,6 +162,7 @@ class RockBossKind {
 		const oy = this.headTop / this.h;
 		const K = this.kind, mainTex = K.bodyTex && this.legs.length ? K.bodyTex : K.tex;
 		img.setTexture(mainTex).setOrigin(0.5, oy).setScale(this.scale).clearTint();
+		if (this.legs.length) img.setFlipX(false);   // la araña es simétrica; volteada, las patas quedaban mal puestas
 		const legs = this.legs.map((L, i) => {
 			const li = this.scene.add.image(img.x, img.y, K.legsTex!, `leg${i}`)
 				.setOrigin((L.px - L.x) / L.w, (L.py - L.y) / L.h).setDepth(img.depth - 0.02);
@@ -211,7 +212,7 @@ class RockBossKind {
 
 	/** Patas de la araña: caminan en el sitio, se agitan al molerla, patalean con los golpes. */
 	private updateLegs(p: Parts, img: Phaser.GameObjects.Image, time: number, grinding: boolean, lost: number) {
-		const sx = img.scaleX * (img.flipX ? -1 : 1), sy = img.scaleY;
+		const sx = img.scaleX, sy = img.scaleY;
 		const hurt = Math.max(0, 1 - (time - p.flashAt) / 260) * p.flash;      // 0..0.9 justo tras un golpe
 		const speed = grinding ? 75 : 210 - 60 * lost;                         // ms por radián
 		const amp = (grinding ? 9 : 4 + 3 * lost) + 14 * hurt;                 // grados
@@ -224,7 +225,7 @@ class RockBossKind {
 			// un leve "paso": la pata gira y se encoge un poco al levantarse
 			const lift = Math.max(0, wave);
 			l.img.setPosition(x, y).setScale(img.scaleX * (1 - 0.04 * lift), img.scaleY * (1 - 0.06 * lift))
-				.setFlipX(img.flipX).setAngle(wave * amp * L.side * (img.flipX ? -1 : 1)).setVisible(img.visible);
+				.setAngle(wave * amp * L.side).setVisible(img.visible);
 			if (hurt > 0.35) l.img.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
 			else l.img.setTint(tint).setTintMode(Phaser.TintModes.MULTIPLY);
 		}
