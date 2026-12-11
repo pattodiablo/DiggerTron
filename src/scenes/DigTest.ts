@@ -457,8 +457,10 @@ const coinPieces = (n: number): number[] => {
 	for (let left = n; left > 0; left -= unit) out.push(Math.min(unit, left));
 	return out;
 };
-/** Textura según el valor de la pieza: moneda suelta, pila chica, doble pila o montón. */
-const pileKey = (v: number) => v <= 1 ? "coin" : v < 10 ? "coinPile1" : v < 100 ? "coinPile2" : "coinPile3";
+/** Todas son monedas de frente: la que vale más de 1 lleva halo dorado y destello ("coinBig"). */
+const pileKey = (v: number) => v <= 1 ? "coin" : "coinBig";
+/** El tamaño dice cuánto vale (pedido de Pat): 1 → ×1, 5 → ×1,2, 10 → ×1,3, 50 → ×1,5, 100 → ×1,6, 1000+ → ×1,9. */
+const coinScale = (v: number) => v <= 1 ? 1 : Math.min(1.9, 1 + 0.3 * Math.log10(v));
 const SPEED_BARS = [
 	{ color: 0x8bd35f, h: 54 }, { color: 0xe6bb35, h: 76 }, { color: 0xd23b22, h: 100 },
 ];
@@ -2427,7 +2429,7 @@ export default class DigTest extends Phaser.Scene {
 					const flies = Math.min(n, 8);
 					for (let k = 0; k < flies; k++) {
 						const amount = k === flies - 1 ? n - (flies - 1) : 1;
-						const coin = this.add.image(r.cx, r.cy, pileKey(amount)).setDepth(46);
+						const coin = this.add.image(r.cx, r.cy, pileKey(amount)).setDepth(46).setScale(coinScale(amount));
 						this.tweens.add({
 							targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 80 + k * 70, ease: "Cubic.easeIn",
 							onComplete: () => { coin.destroy(); this.coins += amount; this.bumpCoins(amount); }
@@ -4140,7 +4142,7 @@ export default class DigTest extends Phaser.Scene {
 		const pieces = r.final ? [] : coinPieces(n);
 		if (r.final) this.finalCoinBurst(cx, cy, n);
 		pieces.forEach((v, k) => {
-			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2);
+			const coin = this.add.image(cx, cy, pileKey(v)).setDepth(46).setScale(1.2 * coinScale(v));
 			const ang = Phaser.Math.FloatBetween(-Math.PI, 0), dist = Phaser.Math.Between(50, 130);
 			this.tweens.add({
 				targets: coin, x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist, duration: 260, ease: "Cubic.easeOut",
@@ -4149,8 +4151,7 @@ export default class DigTest extends Phaser.Scene {
 					onComplete: () => { coin.destroy(); if (!r.final) this.coins += v; this.bumpCoins(v); }
 				})
 			});
-			if (v === 1) this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
-			else this.tweens.add({ targets: coin, angle: { from: -12, to: 12 }, duration: 160, yoyo: true, repeat: 2 });
+			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
 		});
 		const label = this.add.text(cx, cy - 20, `+${n}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
@@ -4176,8 +4177,8 @@ export default class DigTest extends Phaser.Scene {
 		for (let left = n; left > 0; left -= unit) pieces.push(Math.min(unit, left));
 		const floor = UI_Y - 24, left = 24, right = W - 24;
 		for (let k = 0; k < pieces.length; k++) {
-			const v = pieces[k], stack = v > 1;
-			const coin = this.add.image(cx + rnd(-70, 70), cy + rnd(-50, 30), pileKey(v)).setDepth(46).setScale(1.2);
+			const v = pieces[k], big = coinScale(v);
+			const coin = this.add.image(cx + rnd(-70, 70), cy + rnd(-50, 30), pileKey(v)).setDepth(46).setScale(1.2 * big);
 			const toCam = Math.random() < FINAL_COINS_TO_CAM;
 			const peak = toCam ? rnd(2.5, 5.5) : rnd(-0.25, 0.6);    // cuánto crece (se acerca) en el punto más cercano
 			let vx = rnd(-560, 560), vy = rnd(-1250, -300);
@@ -4197,9 +4198,8 @@ export default class DigTest extends Phaser.Scene {
 					if (coin.x < left && vx < 0) { coin.x = left; vx *= -0.7; }
 					if (coin.x > right && vx > 0) { coin.x = right; vx *= -0.7; }
 					phase += spin * dt;
-					const sc = 1.2 * z;
-					if (stack) coin.setScale(sc).setAngle(tilt * Math.sin(phase * 0.3));   // un montón no se voltea: se bambolea
-					else coin.setScale(sc * Math.max(0.12, Math.abs(Math.cos(phase))), sc).setAngle(tilt * Math.sin(phase * 0.5));
+					const sc = 1.2 * big * z;
+					coin.setScale(sc * Math.max(0.12, Math.abs(Math.cos(phase))), sc).setAngle(tilt * Math.sin(phase * 0.5));
 					coin.setDepth(z > 1.8 ? 90 : 46).setAlpha(z > 3 ? 0.9 : 1);
 				},
 				onComplete: () => {
@@ -5499,28 +5499,15 @@ export default class DigTest extends Phaser.Scene {
 			const col: Record<string, string> = { o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" };
 			rows.forEach((r, y) => [...r].forEach((ch, x) => { if (col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * P, y * P, P, P); } }));
 		});
-		// montones de monedas (niveles avanzados): pilas vistas de lado, mismo pixel art que "coin"
-		const pile = (key: string, stacks: [number, number, number][]) => {
-			const P = 2, CW = 10, w = 22, h = 22;
-			this.canvasTex(key, w * P, h * P, ctx => {
-				const px = (x: number, y: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(x * P, y * P, P, P); };
-				const row = (x: number, y: number, pat: string) => [...pat].forEach((ch, i) => {
-					const c = ({ o: "#8a5a12", y: "#f2c94c", h: "#fff1a8", d: "#c99a2e" } as Record<string, string>)[ch];
-					if (c) px(x + i, y, c);
-				});
-				for (const [x0, base, n] of stacks) {      // [x, fila del suelo, monedas]
-					for (let i = 0; i < n; i++) {
-						const y = base - 2 * i;
-						row(x0, y - 1, "oyyyyyyyyo".slice(0, CW)); row(x0, y, "oddddddddo");
-					}
-					const top = base - 2 * n;
-					row(x0, top - 1, ".oooooooo."); row(x0, top, "oyhhyyyyyo"); row(x0, top + 1, "oyyyyyyyyo");
-				}
-			});
-		};
-		pile("coinPile1", [[6, 20, 4]]);
-		pile("coinPile2", [[1, 20, 4], [11, 20, 6]]);
-		pile("coinPile3", [[0, 20, 3], [12, 20, 4], [6, 21, 7]]);
+		// moneda que vale varias (niveles avanzados): la misma de frente, con halo dorado y un destello
+		this.canvasTex("coinBig", 36, 36, ctx => {
+			const g = ctx.createRadialGradient(18, 18, 6, 18, 18, 18);
+			g.addColorStop(0, "rgba(255,230,120,0.85)"); g.addColorStop(0.6, "rgba(255,200,60,0.35)"); g.addColorStop(1, "rgba(255,190,40,0)");
+			ctx.fillStyle = g; ctx.fillRect(0, 0, 36, 36);
+			ctx.drawImage(this.textures.get("coin").getSourceImage() as CanvasImageSource, 6, 6);
+			ctx.fillStyle = "#ffffff";       // destello en cruz arriba a la derecha
+			ctx.fillRect(27, 3, 2, 8); ctx.fillRect(24, 6, 8, 2);
+		});
 		this.canvasTex("powerIcon", 44, 44, ctx => {
 			ctx.lineCap = "round";
 			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
