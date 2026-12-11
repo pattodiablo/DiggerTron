@@ -134,7 +134,8 @@ const START_UNLOCKED = 1;           // solo Cuarzo al empezar
 const TIER_COLORS = [0xb4b2a9, 0x97c459, 0x378add, 0x7f77dd, 0xef9f27, 0xe24b4a, 0xed93b1];
 const TIER_NAMES = ["Común", "Poco común", "Rara", "Épica", "Legendaria", "Mítica", "Divina"];
 const tierOf = (t: number) => Math.floor(t / 3);
-const pips = (t: number) => "●".repeat(tierOf(t) + 1);
+const pips = (t: number) => `Lv.${tierOf(t) + 1}`;
+const LV_FONT = '"Arial Black", Arial, sans-serif';   // en Geo el "1" parece "7": los Lv.N van en Arial   // nivel de la gema (Pat: "Lv.N" en vez de puntitos)
 const gemKey = (t: number) => gemEra > 0 ? `gem${t}_e${settingOf(gemEra)}` : `gem${t}`;   // engarzadas: otra textura
 const CHARGE_PER_GEM = 0.1;          // cada gema recolectada suma 10 % de carga
 const PITY_GEMS = 6;                 // gemas seguidas sin pareja antes de forzar una
@@ -952,8 +953,8 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.modRect(k), info = MOD_INFO[kind];
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5);
 		const img = this.add.image(r.cx, r.cy, info.tex).setDepth(35).setScale(MOD_SCALE);
-		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
-			fontFamily: FONT, fontSize: fs(10), color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+		const label = this.add.text(r.cx, r.y + 3, `Lv.${tier + 1}`, {
+			fontFamily: LV_FONT, fontStyle: "bold", fontSize: 11, color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36);
 		this.boardMods[k] = { kind, tier, img, ring, label, ready: true, active: false, total: 0 };
 		this.modTipShown = true;
@@ -1518,8 +1519,8 @@ export default class DigTest extends Phaser.Scene {
 			this.slotText.push(this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
 				fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 			}).setOrigin(1, 1).setDepth(33));
-			this.slotMult.push(this.add.text(r.cx, r.y + 3, "", {
-				fontFamily: FONT, fontSize: fs(12), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 3
+			this.slotMult.push(this.add.text(r.cx, r.y + 2, "", {
+				fontFamily: LV_FONT, fontStyle: "bold", fontSize: 15, color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 			}).setOrigin(0.5, 0).setDepth(33));
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
@@ -1643,7 +1644,7 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(to);
 		const charge = Math.min(1, a!.charge + b!.charge);
 		this.preview.setTexture(gemKey(next)).setPosition(r.cx, r.cy).setVisible(true);   // fantasma del resultado sobre el destino
-		this.previewText.setText(`→ ${this.unlocked[next] ? GEM_TYPES[next].name : "¿?"} ${pips(next)}  ${Math.round(charge * fuelSeconds(next))}s`)
+		this.previewText.setText(`→ ${this.unlocked[next] ? GEM_TYPES[next].name : "¿?"} ${pips(next)}`)
 			.setColor(css(TIER_COLORS[tierOf(next)])).setPosition(r.cx, r.y - 6).setVisible(true);
 		// que no se salga de la pantalla
 		const half = this.previewText.width / 2;
@@ -2713,8 +2714,8 @@ export default class DigTest extends Phaser.Scene {
 		const info = MOD_INFO[kind];
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5).setAlpha(0);
 		const img = this.add.image(f.cx, f.cy, info.tex).setDepth(35).setScale(0);
-		const label = this.add.text(r.cx, r.y + 3, "●".repeat(tier + 1), {
-			fontFamily: FONT, fontSize: fs(10), color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
+		const label = this.add.text(r.cx, r.y + 3, `Lv.${tier + 1}`, {
+			fontFamily: LV_FONT, fontStyle: "bold", fontSize: 11, color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36).setAlpha(0);
 		const mod: BoardMod = { kind, tier, img, ring, label, ready: false, active: false, total: 0 };
 		this.boardMods[k] = mod;
@@ -4199,8 +4200,8 @@ export default class DigTest extends Phaser.Scene {
 
 		// leyenda de rarezas
 		TIER_NAMES.forEach((n, lvl) => {
-			children.push(this.add.text(-270 + lvl * 90, -338, `${"●".repeat(lvl + 1)}\n${n}`, {
-				fontFamily: FONT, fontStyle: "bold", fontSize: fs(11), color: css(TIER_COLORS[lvl]), align: "center"
+			children.push(this.add.text(-270 + lvl * 90, -338, `Lv.${lvl + 1}\n${n}`, {
+				fontFamily: LV_FONT, fontStyle: "bold", fontSize: fs(11), color: css(TIER_COLORS[lvl]), align: "center"
 			}).setOrigin(0.5));
 		});
 
