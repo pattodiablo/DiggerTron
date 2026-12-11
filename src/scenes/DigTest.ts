@@ -4651,16 +4651,19 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Botón de silencio arriba a la izquierda (también tecla M). */
 	private buildMuteButton() {
-		const bg = this.metalButtonBg(58);
+		// arte de Pat (static/assets/ui/btnSfx_on/off, btnMusic_on/off); si falta, el botón dibujado
+		const art = this.textures.exists("btnSfx_on") && this.textures.exists("btnMusic_on");
+		const bx = art ? 44 : 48;
+		const bg = art ? this.add.image(0, 0, "btnSfx_on") : this.metalButtonBg(58);
 		this.muteIcon = this.add.graphics();
-		this.muteBtn = this.add.container(48, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
+		this.muteBtn = this.add.container(bx, COIN_Y, [bg, this.muteIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.muteBtn.on("pointerdown", () => this.toggleMute());
 		this.drawMuteIcon();
 		// música: botón propio al lado (también tecla B)
-		const mbg = this.metalButtonBg(58);
+		const mbg = art ? this.add.image(0, 0, "btnMusic_on") : this.metalButtonBg(58);
 		this.musicIcon = this.add.graphics();
-		this.musicBtn = this.add.container(48 + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
+		this.musicBtn = this.add.container(bx + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 		this.musicBtn.on("pointerdown", () => this.toggleMusic());
 		this.drawMusicIcon();
@@ -4692,6 +4695,8 @@ export default class DigTest extends Phaser.Scene {
 	private drawMusicIcon() {
 		const g = this.musicIcon;
 		g.clear();
+		const bgImg = this.musicBtn.list[0];
+		if (bgImg instanceof Phaser.GameObjects.Image) { bgImg.setTexture(sfx.musicOff ? "btnMusic_off" : "btnMusic_on"); return; }
 		g.fillStyle(0xffffff, sfx.musicOff ? 0.55 : 1);
 		g.fillEllipse(-7, 9, 13, 10);
 		g.fillEllipse(9, 5, 13, 10);
@@ -4715,6 +4720,8 @@ export default class DigTest extends Phaser.Scene {
 	private drawMuteIcon() {
 		const g = this.muteIcon;
 		g.clear();
+		const bgImg = this.muteBtn.list[0];
+		if (bgImg instanceof Phaser.GameObjects.Image) { bgImg.setTexture(sfx.muted ? "btnSfx_off" : "btnSfx_on"); return; }
 		g.fillStyle(0xffffff, 1);
 		g.fillRect(-14, -6, 8, 12);
 		g.fillTriangle(-7, -6, 4, -15, 4, 15);

@@ -108,6 +108,26 @@
                 "url": [
                     "assets/audio/FinalLaser.mp3"
                 ]
+            },
+            {
+                "url": "assets/ui/btnMusic_on.png",
+                "type": "image",
+                "key": "btnMusic_on"
+            },
+            {
+                "url": "assets/ui/btnMusic_off.png",
+                "type": "image",
+                "key": "btnMusic_off"
+            },
+            {
+                "url": "assets/ui/btnSfx_on.png",
+                "type": "image",
+                "key": "btnSfx_on"
+            },
+            {
+                "url": "assets/ui/btnSfx_off.png",
+                "type": "image",
+                "key": "btnSfx_off"
             }
         ]
     },
