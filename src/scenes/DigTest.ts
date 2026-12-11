@@ -269,9 +269,12 @@ const REPAIR_GEM_HEAL = [0.05, 0.1];   // repara entre 5 y 10 % (no depende del 
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
 const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
-const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí repara la broca
-/** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
-const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
+// gema de reparación de broca (naranja, con una broca): cae al tablero como la del casco; al tocarla repara la broca
+const BIT_GEM_CHANCE = 0.05;        // roca normal, broca dañada
+const BIT_GEM_BOSS = 0.18;          // jefe rocoso
+const BIT_GEM_LOW = 0.3;            // broca bajo el 35 %
+const BIT_GEM_HEAL = [0.25, 0.4];   // repara entre 25 y 40 %
+const BIT_GEM_COLOR = 0xffa63a;
 // sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
 // (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
 const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
@@ -584,7 +587,7 @@ export default class DigTest extends Phaser.Scene {
 
 	// bichos
 	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
-	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean } | null)[] = [];   // gemas de reparación en el tablero
+	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Text } | null)[] = [];
 	private bugTipShown = false;
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
@@ -632,7 +635,6 @@ export default class DigTest extends Phaser.Scene {
 	private bitShown = 1;              // lo que muestra la barra (baja/sube suave)
 	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
 	private bitSmokeT = 0;
-	private bitHinted = false;
 	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
 	private bitAlarmAt = 0;
 	private bitSlotG!: Phaser.GameObjects.Graphics;   // rota: casilleros con gema titilan
@@ -752,7 +754,7 @@ export default class DigTest extends Phaser.Scene {
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
-		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitHinted = false; this.bitSparkT = 0;
+		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
@@ -1821,7 +1823,6 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherHover(false);
 		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.x, p.y) && this.feedLaser(from, img)) return;
-		if (this.inDrill(p.x, p.y) && this.repairBit(from, img)) return;
 		const to = this.slotAt(p.x, p.y);
 		const cr = this.slotRect(CORE);
 		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
@@ -3579,12 +3580,11 @@ export default class DigTest extends Phaser.Scene {
 		this.recoil = -5 * DP;
 		this.kickCabin(90);
 		this.shakeCam(380, 0.011);
-		this.bitHinted = false;   // vuelve a enseñar a repararla
 	}
 
 	/**
 	 * Cada frame: la broca se oscurece y pierde el brillo al gastarse, al final se ve oxidada y rota queda al rojo;
-	 * cada vez más chispas en la punta y humo cuando está muy gastada. Barra de vida y aro de "suelta una gema aquí".
+	 * cada vez más chispas en la punta y humo cuando está muy gastada. Barra de vida y avisos (rota: alarma, llave, gema de broca).
 	 */
 	private updateBit(time: number, dt: number, active: boolean) {
 		const wear = 1 - this.bitHp, broken = this.bitHp <= 0;
@@ -3622,24 +3622,14 @@ export default class DigTest extends Phaser.Scene {
 
 		const g = this.bitG;
 		g.clear();
-		// arrastrando una gema con la broca dañada: aro que late sobre la broca
-		if (this.drag && this.bitHp < 0.98) {
-			const over = this.inDrill(this.drag.img.x, this.drag.img.y);
-			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
-			g.strokeCircle(W / 2, TIP_Y - 110, over ? 104 : 96);
+		// pista: si hay una gema de broca en el tablero y la broca está baja (o rota), anillo de "tócala" cada ~4 s
+		const bitGem = this.boardRepairs.findIndex(x => x?.bit && x.ready);
+		if (bitGem >= 0 && (broken || this.bitHp < 0.35) && time >= this.bitHandAt && !this.tutObjs.length && !this.exiting) {
+			this.bitHandAt = time + 4000;
+			const r = this.slotRect(bitGem);
+			this.tapHint(r.cx, r.cy, BIT_GEM_COLOR);
 		}
-		// pista: manito que lleva una gema a la broca (una vez al bajar del 35 %; rota, se repite cada ~5 s)
-		const handDue = broken ? time >= this.bitHandAt : this.bitHp < 0.35 && !this.bitHinted;
-		if (handDue && !this.drag && !this.tutObjs.length && !this.exiting) {
-			const i = this.tokens.slice(0, SLOTS).findIndex((t, k) => t && this.canDrag(k));
-			if (i >= 0) {
-				this.bitHinted = true;
-				this.bitHandAt = time + 5000;
-				const r = this.slotRect(i);
-				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110, this.tokens[i]!.color);
-			}
-		}
-		// rota: alarma cada ~4 s, llave que late sobre la broca y casilleros con gema que titilan en verde
+		// rota: alarma cada ~4 s, llave que late sobre la broca y la gema de broca del tablero con borde naranja
 		const warn = broken && !this.exiting;
 		this.bitWarn.setVisible(warn);
 		this.bitSlotG.clear();
@@ -3649,12 +3639,12 @@ export default class DigTest extends Phaser.Scene {
 			this.bitWarn.setScale(0.92 + 0.16 * k).setAngle(Math.sin(time / 260) * 10);
 			this.bitWarn.y = TIP_Y - 130 + this.drill.y;
 			const sg = this.bitSlotG;
-			sg.lineStyle(4, 0x9dff6b, 0.35 + 0.5 * k);
-			for (let i = 0; i < SLOTS; i++) {
-				if (!this.tokens[i] || !this.canDrag(i)) continue;
+			sg.lineStyle(5, BIT_GEM_COLOR, 0.35 + 0.6 * k);
+			this.boardRepairs.forEach((x, i) => {
+				if (!x?.bit) return;
 				const r = this.slotRect(i);
 				sg.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12);
-			}
+			});
 		}
 		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
 		// barra vertical a la izquierda del taladro con una broquita encima
@@ -3668,8 +3658,7 @@ export default class DigTest extends Phaser.Scene {
 			g.lineStyle(3, 0xff3b30, on ? 1 : 0.25);
 			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
 			// el mismo rojo, titilando a la vez, en un círculo alrededor de la broca: se entiende que la barra es de ella
-			// (mientras se arrastra una gema manda el aro verde de "suelta aquí")
-			if (!this.drag && !this.exiting) {
+			if (!this.exiting) {
 				const cy = TIP_Y - 110 + this.drill.y;
 				this.bitSlotG.lineStyle(on ? 6 : 4, 0xff3b30, on ? 0.95 : 0.3);
 				this.bitSlotG.strokeCircle(W / 2, cy, 100);
@@ -3821,23 +3810,24 @@ export default class DigTest extends Phaser.Scene {
 	 * Al tocarla estalla y suelta una llave de tuerca que vuela a la barra del casco y lo repara.
 	 * Con el tablero lleno estalla en el aire y suelta la llave igual (no se pierde).
 	 */
-	private dropRepairGem(x: number, y: number) {
-		const glow = this.add.image(x, y, "softGlow").setTint(0x4fe8d0).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
+	private dropRepairGem(x: number, y: number, bit = false) {
+		const tint = bit ? BIT_GEM_COLOR : 0x4fe8d0;
+		const glow = this.add.image(x, y, "softGlow").setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(45.5).setScale(0.2).setAlpha(0.8);
 		// arte de Pat (repairGemArt, 144 px) si está cargado; si no, la gema dibujada (48 px)
-		const art = this.textures.exists("repairGemArt"), k = art ? 48 / 144 : 1;
-		const gem = this.add.image(x, y, art ? "repairGemArt" : "repairGem").setDepth(46).setScale(0.2 * k);
+		const art = !bit && this.textures.exists("repairGemArt"), k = art ? 48 / 144 : 1;
+		const gem = this.add.image(x, y, bit ? "bitRepairGem" : art ? "repairGemArt" : "repairGem").setDepth(46).setScale(0.2 * k);
 		const hx = Phaser.Math.Clamp(x + Phaser.Math.Between(-60, 60), 90, W - 90), hy = Math.max(200, y - 110);
 		sfx.play("discover");
-		this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(14, x, y);
+		this.starFx.setParticleTint(tint); this.starFx.explode(14, x, y);
 		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
-		const rep = slot >= 0 ? { img: gem, glow, ready: false } : null;
+		const rep = slot >= 0 ? { img: gem, glow, ready: false, bit } : null;
 		if (slot >= 0) { this.boardRepairs[slot] = rep; this.updateSlots(); }
 		// salta de la roca…
 		this.tweens.add({ targets: gem, scale: 1.2 * k, duration: 380, ease: "Back.easeOut" });
 		this.tweens.add({ targets: glow, scale: 1.2, duration: 380, ease: "Back.easeOut" });
 		this.tweens.add({ targets: [gem, glow], x: hx, y: hy, duration: 380, ease: "Back.easeOut",
 			onComplete: () => {
-				if (slot < 0) { this.burstRepair(gem, glow); return; }
+				if (slot < 0) { this.burstRepair(gem, glow, bit); return; }
 				// …y cae a su casillero
 				const r = this.slotRect(slot);
 				this.tweens.add({ targets: gem, scale: 1.5 * k, delay: 250, duration: 420, ease: "Cubic.easeIn" });
@@ -3846,11 +3836,11 @@ export default class DigTest extends Phaser.Scene {
 						if (this.boardRepairs[slot] !== rep) return;
 						rep!.ready = true;
 						sfx.play("drop");
-						this.starFx.setParticleTint(0x4fe8d0); this.starFx.explode(8, r.cx, r.cy);
+						this.starFx.setParticleTint(tint); this.starFx.explode(8, r.cx, r.cy);
 						glow.setScale(1.1).setAlpha(0.55);
 						this.tweens.add({ targets: glow, scale: 1.5, alpha: 0.85, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 						this.tweens.add({ targets: gem, scale: 1.62 * k, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-						this.tapHint(r.cx, r.cy, 0x4fe8d0);
+						this.tapHint(r.cx, r.cy, tint);
 					} });
 			} });
 	}
@@ -3861,11 +3851,40 @@ export default class DigTest extends Phaser.Scene {
 		if (!rep || !rep.ready) return;
 		this.boardRepairs[i] = null;
 		this.updateSlots();
-		this.burstRepair(rep.img, rep.glow);
+		this.burstRepair(rep.img, rep.glow, rep.bit);
+	}
+
+	/** Estallido naranja de la gema de broca: una broquita nueva vuela a la barra de la broca y la repara. */
+	private burstBitRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image) {
+		const x = gem.x, y = gem.y;
+		this.tweens.killTweensOf([gem, glow]);
+		gem.destroy(); glow.destroy();
+		sfx.play("weakHit");
+		this.starFx.setParticleTint(BIT_GEM_COLOR); this.starFx.explode(18, x, y);
+		this.burstFx.setParticleTint(0xd2701a); this.burstFx.explode(12, x, y);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(6, 0xffd29a, 1).setDepth(47);
+		this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
+		const tx = BIT_BAR.x + BIT_BAR.w / 2, ty = BIT_BAR.y - 30;
+		const icon = this.add.image(x, y, "bitIcon").setDepth(48).setScale(0.4);
+		this.tweens.add({ targets: icon, y: y - 70, scale: 1.4, angle: 200, duration: 300, ease: "Back.easeOut",
+			onComplete: () => this.tweens.add({
+				targets: icon, x: tx, y: ty, scale: 0.8, angle: 720, duration: 520, delay: 80, ease: "Cubic.easeIn",
+				onComplete: () => {
+					icon.destroy();
+					if (this.towing || this.exiting) return;
+					this.bitHp = Math.min(1, this.bitHp + Phaser.Math.FloatBetween(BIT_GEM_HEAL[0], BIT_GEM_HEAL[1]));
+					sfx.play("merge", 3);
+					this.starFx.setParticleTint(BIT_GEM_COLOR); this.starFx.explode(16, tx, ty);
+					this.starFx.explode(12, W / 2, TIP_Y - 90);
+					this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
+					this.kickCabin(30);
+				}
+			}) });
 	}
 
 	/** Estallido verde de la gema y la llave de tuerca que gira y vuela a la barra del casco; al llegar repara. */
-	private burstRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image) {
+	private burstRepair(gem: Phaser.GameObjects.Image, glow: Phaser.GameObjects.Image, bit = false) {
+		if (bit) return this.burstBitRepair(gem, glow);
 		const x = gem.x, y = gem.y;
 		this.tweens.killTweensOf([gem, glow]);
 		gem.destroy(); glow.destroy();
@@ -3942,42 +3961,6 @@ export default class DigTest extends Phaser.Scene {
 				});
 			}
 		});
-	}
-
-	private inDrill(x: number, y: number) {
-		const r = DRILL_DROP;
-		return !this.exiting && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-	}
-
-	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema). */
-	private repairBit(from: number, img: Phaser.GameObjects.Image): boolean {
-		const tok = this.tokens[from];
-		if (!tok) return false;
-		if (this.bitHp >= 0.98) {
-			this.iconPop(W / 2, TIP_Y - 200, "✕", "#c9ced6", 30);
-			sfx.play("nope");
-			return false;
-		}
-		this.tokens[from] = null;
-		this.updateSlots();
-		const color = GEM_TYPES[tok.color].color;
-		const was = this.bitHp;
-		this.bitHp = Math.min(1, this.bitHp + bitRepair(tok.color));
-		if (was <= 0) this.bitHinted = false;
-		sfx.play("merge", tierOf(tok.color));
-		this.tweens.add({
-			targets: img, x: W / 2, y: TIP_Y - 90, scale: 0.5, alpha: 0.2, duration: 220, ease: "Cubic.easeIn",
-			onComplete: () => {
-				img.destroy();
-				const ring = this.add.circle(W / 2, TIP_Y - 90, 40).setStrokeStyle(6, color, 1).setDepth(12);
-				this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
-				this.starFx.setParticleTint(color);
-				this.starFx.explode(16, W / 2, TIP_Y - 90);
-				this.iconPop(BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 70, "▲", "#9dff6b", 34);
-				this.kickCabin(30);
-			}
-		});
-		return true;
 	}
 
 	private overheat() {
@@ -4145,6 +4128,12 @@ export default class DigTest extends Phaser.Scene {
 		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); }
 		// a veces, con el casco dañado: gema de reparación
 		if (!r.final && this.hullHp < 0.98 && !this.towing && Math.random() < (r.red ? REPAIR_GEM_BOSS : REPAIR_GEM_CHANCE)) this.dropRepairGem(cx, cy);
+		// con la broca dañada: gema de reparación de broca (rota y sin ninguna esperando en el tablero, sale seguro)
+		else if (!r.final && this.bitHp < 0.98 && !this.towing) {
+			const waiting = this.boardRepairs.some(x => x?.bit);
+			const p = this.bitHp <= 0 ? (waiting ? 0 : 1) : this.bitHp < 0.35 ? BIT_GEM_LOW : r.red ? BIT_GEM_BOSS : BIT_GEM_CHANCE;
+			if (Math.random() < p) this.dropRepairGem(cx, cy, true);
+		}
 		// monedas: salen volando y van al contador del HUD
 		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
@@ -5579,6 +5568,28 @@ export default class DigTest extends Phaser.Scene {
 			ctx.fillStyle = "#2fbf5a"; ctx.save(); ctx.translate(31, 17); ctx.rotate(-Math.PI / 4); ctx.fillRect(-3, -10, 6, 8); ctx.restore();   // boca de la llave
 			ctx.fillStyle = "#2fbf5a"; ctx.beginPath(); ctx.arc(14, 34, 2, 0, Math.PI * 2); ctx.fill();
 		}, false);
+		// gema de reparación de broca: octógono naranja con una broca de acero (distinta de la del casco)
+		const drawBit = (ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
+			const tri = () => { ctx.beginPath(); ctx.moveTo(cx - 10 * s, cy - 11 * s); ctx.lineTo(cx + 10 * s, cy - 11 * s); ctx.lineTo(cx, cy + 13 * s); ctx.closePath(); };
+			ctx.lineJoin = "round"; ctx.lineWidth = 5 * s; ctx.strokeStyle = "#2a1404"; tri(); ctx.stroke();
+			ctx.fillStyle = "#e8edf3"; tri(); ctx.fill();
+			ctx.fillStyle = "#8a929c";
+			for (let k = 0; k < 3; k++) { const y = cy - 7 * s + k * 6 * s, w = (8 - k * 2.6) * s; ctx.fillRect(cx - w, y, w * 2, 2 * s); }
+			ctx.fillStyle = "#2a1404"; ctx.fillRect(cx - 12 * s, cy - 15 * s, 24 * s, 5 * s);
+			ctx.fillStyle = "#c9ced6"; ctx.fillRect(cx - 10.5 * s, cy - 14 * s, 21 * s, 3 * s);
+		};
+		this.canvasTex("bitRepairGem", 48, 48, ctx => {
+			const oct = (r: number) => { ctx.beginPath(); for (let k = 0; k < 8; k++) { const a = Math.PI / 8 + k * Math.PI / 4; ctx[k ? "lineTo" : "moveTo"](24 + Math.cos(a) * r, 24 + Math.sin(a) * r); } ctx.closePath(); };
+			oct(23); ctx.fillStyle = "#3a1a04"; ctx.fill();
+			oct(20); ctx.fillStyle = "#c8601a"; ctx.fill();
+			ctx.save(); oct(20); ctx.clip();
+			ctx.fillStyle = "#f28a2a"; ctx.fillRect(4, 4, 40, 34);
+			ctx.fillStyle = "#ffd29a"; ctx.beginPath(); ctx.moveTo(4, 4); ctx.lineTo(30, 4); ctx.lineTo(4, 30); ctx.closePath(); ctx.fill();
+			ctx.restore();
+			drawBit(ctx, 24, 25, 1);
+		}, false);
+		// broquita que sale al reventar la gema de broca y vuela a su barra
+		this.canvasTex("bitIcon", 40, 40, ctx => drawBit(ctx, 20, 21, 1.2), false);
 		// llave de tuerca (sale al reventar la gema de reparación)
 		this.canvasTex("wrenchIcon", 40, 40, ctx => {
 			const wrench = (c: string, w: number, head: number, tail: number) => {
