@@ -22,7 +22,7 @@ export type SfxName =
 	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
 	| "bugLand" | "bugHit" | "bugSquash"
 	| "modSpawn" | "rayo" | "bomba" | "broca"
-	| "overheat" | "overheatAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
+	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
 	| "laserFeed" | "laserReady" | "laserCount" | "laserFire";
@@ -35,7 +35,7 @@ const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
-	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500
 };
 
 class Sfx {
@@ -491,6 +491,14 @@ class Sfx {
 				this.tone("sawtooth", 392, 392, 0.16, 0.04, i * 0.18, 0.01);
 			}
 			this.tone("square", 587, 587, 0.2, 0.06, 0.36, 0.01);
+		},
+		// broca rota: tres pitidos metálicos que bajan + golpe seco (se repite mientras siga rota)
+		bitAlarm: () => {
+			for (let i = 0; i < 3; i++) {
+				this.tone("square", 1180 - i * 220, 1100 - i * 220, 0.11, 0.08, i * 0.15, 0.005);
+				this.tone("triangle", 2360 - i * 440, 2200 - i * 440, 0.08, 0.035, i * 0.15, 0.005);
+			}
+			this.noise(0.12, 0.18, "bandpass", 2600, 900, 3, 0.48);
 		},
 		// mega láser
 		laserFeed: () => { this.tone("triangle", 500, 1800, 0.25, 0.1); this.arp("square", 988, [0, 7, 12], 0.04, 0.06, 0.15); },

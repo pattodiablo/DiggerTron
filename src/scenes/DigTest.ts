@@ -205,6 +205,9 @@ const TAP_HEAT = 0.13;              // calor por toque a un jefe en fase roja: s
 const TAP_HINT_IDLE = 1400;         // ms en contacto con una roca sin tocarla → aparece la mano que enseña a tocar
 const TAP_HINT_IDLE_LEARNED = 4500; // …cuando ya tocó TAP_LEARNED veces, solo con jefes y tras más espera
 const TAP_LEARNED = 10;
+const PAIR_HINT_MS = 9000;        // un par fusionable sin fusionar durante este tiempo → las dos gemas titilan
+const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
+const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
@@ -592,6 +595,9 @@ export default class DigTest extends Phaser.Scene {
 	// tutorial (manito): ver Tutorial.ts
 	private tutStart = 0;             // this.time.now al crear la escena
 	private tutHintAt = 0;            // cuándo termina la última manito
+	private lockHintAt = 0;           // próxima vez que la manito puede señalar un candado comprable
+	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
+	private pairSince = 0;
 	private lastInputAt = 0;          // último toque del jugador
 	private tutShown = new Set<string>();   // pasos que ya mostraron su manito en esta partida
 	private tutObjs: Phaser.GameObjects.GameObject[] = [];
@@ -617,6 +623,10 @@ export default class DigTest extends Phaser.Scene {
 	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
 	private bitSmokeT = 0;
 	private bitHinted = false;
+	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
+	private bitAlarmAt = 0;
+	private bitSlotG!: Phaser.GameObjects.Graphics;   // rota: casilleros con gema titilan
+	private bitHandAt = 0;
 	private bitSparkT = 0;
 	private hullHp = 1;                 // 0..1, igual a save.hull() (0 = averiado: se lo lleva la grúa al taller)
 	private hullShown = 1;
@@ -732,7 +742,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -840,6 +850,12 @@ export default class DigTest extends Phaser.Scene {
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
 		this.bitG = this.add.graphics().setDepth(9);
+		this.bitSlotG = this.add.graphics().setDepth(34.3);
+		// aviso de broca rota: círculo rojo con una llave, sobre la broca
+		this.bitWarn = this.add.container(W / 2, TIP_Y - 130, [
+			this.add.circle(0, 0, 38, 0x2a0606, 0.85).setStrokeStyle(5, 0xff3b30, 1),
+			this.add.image(0, 0, "wrenchIcon").setScale(1.25),
+		]).setDepth(12).setVisible(false);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
 		this.alertLevel = 0;
 		this.leverZoneG = this.add.graphics().setDepth(30.5);
@@ -1632,10 +1648,20 @@ export default class DigTest extends Phaser.Scene {
 		this.sparkleTimer += delta;
 		const emit = this.sparkleTimer > 90;
 		if (emit) this.sparkleTimer = 0;
+		// ayuda: si hay un par fusionable y lleva un rato sin fusionarlo, esas dos gemas titilan
+		const pair = tut.done("merge") ? this.tutMergePair() : null;
+		const key = pair ? pair.join(",") : "";
+		if (key !== this.pairKey) { this.pairKey = key; this.pairSince = Math.max(this.pairSince, time - PAIR_HINT_MS / 2); }
+		const hintPair = pair && !this.drag && time - this.pairSince > PAIR_HINT_MS ? pair : null;
 		for (let i = 0; i <= CORE; i++) {
 			const t = this.tokens[i];
 			const glow = this.slotGlow[i];
 			if (!t || this.drag?.from === i) { glow.setAlpha(0); continue; }
+			if (hintPair && (hintPair[0] === i || hintPair[1] === i)) {
+				const blink = 0.5 + 0.5 * Math.sin(time / 160);
+				glow.setFillStyle(0xffffff, 1).setAlpha(0.1 + 0.55 * blink).setScale(1.1 + 0.15 * blink);
+				continue;
+			}
 			const lvl = tierOf(t.color);
 			const pulse = 0.6 + 0.4 * Math.sin(time / (420 - lvl * 40) + i);
 			glow.setFillStyle(TIER_COLORS[lvl], 1).setAlpha(lvl >= 1 ? (0.08 + 0.05 * lvl) * pulse : 0).setScale(0.9 + 0.08 * lvl);
@@ -1745,6 +1771,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tokens[a] = null;
 			const discovering = !this.unlocked[next];
 			this.mergedNow = true;
+			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
 			tut.mark("merge");
 			sfx.play("merge", tierOf(next));
 			this.mergeFx(b, next);
@@ -2989,10 +3016,12 @@ export default class DigTest extends Phaser.Scene {
 		if (!hasRock) return;
 		for (let k = -1; k <= ROCK_ROWS + (red ? 2 : 0); k++) this.noGemRows.add(row + k);
 		const x = W / 2 + rng.between(-20, 20);
-		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca
-		const scale = boss ? this.bossFx.scale : red ? RED_SCALE : 1.45;
+		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
+		// los tipos de jefe se alternan (bicho, araña, bicho…) según el número aproximado de jefe en el mundo
+		const kind = boss ? this.bossFx.pick(Math.round((row - RED_FROM) / BOSS_EVERY)) : -1;
+		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
-		if (boss) { const n = this.bossFx.dress(img, T); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
+		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
@@ -3359,6 +3388,7 @@ export default class DigTest extends Phaser.Scene {
 	private breakBit() {
 		sfx.play("coreShatter");
 		sfx.play("rockSmash");
+		this.bitAlarmAt = this.time.now + 600; this.bitHandAt = this.time.now + 900;   // alarma y manito enseguida
 		this.chunkFx.explode(18, W / 2, TIP_Y - 30);
 		this.sparkFx.explode(40, W / 2, TIP_Y - 20);
 		this.steamFx.explode(12, W / 2, TIP_Y - 120);
@@ -3414,13 +3444,32 @@ export default class DigTest extends Phaser.Scene {
 			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
 			g.strokeCircle(W / 2, TIP_Y - 110, over ? 104 : 96);
 		}
-		// pista (una vez por mundo, y otra al romperse): manito que lleva una gema a la broca
-		if (this.bitHp < 0.35 && !this.bitHinted && !this.drag && !this.tutObjs.length && !this.exiting) {
+		// pista: manito que lleva una gema a la broca (una vez al bajar del 35 %; rota, se repite cada ~5 s)
+		const handDue = broken ? time >= this.bitHandAt : this.bitHp < 0.35 && !this.bitHinted;
+		if (handDue && !this.drag && !this.tutObjs.length && !this.exiting) {
 			const i = this.tokens.slice(0, SLOTS).findIndex((t, k) => t && this.canDrag(k));
 			if (i >= 0) {
 				this.bitHinted = true;
+				this.bitHandAt = time + 5000;
 				const r = this.slotRect(i);
 				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110, this.tokens[i]!.color);
+			}
+		}
+		// rota: alarma cada ~4 s, llave que late sobre la broca y casilleros con gema que titilan en verde
+		const warn = broken && !this.exiting;
+		this.bitWarn.setVisible(warn);
+		this.bitSlotG.clear();
+		if (warn) {
+			if (time >= this.bitAlarmAt) { sfx.play("bitAlarm"); this.bitAlarmAt = time + 4000; }
+			const k = 0.5 + 0.5 * Math.sin(time / 140);
+			this.bitWarn.setScale(0.92 + 0.16 * k).setAngle(Math.sin(time / 260) * 10);
+			this.bitWarn.y = TIP_Y - 130 + this.drill.y;
+			const sg = this.bitSlotG;
+			sg.lineStyle(4, 0x9dff6b, 0.35 + 0.5 * k);
+			for (let i = 0; i < SLOTS; i++) {
+				if (!this.tokens[i] || !this.canDrag(i)) continue;
+				const r = this.slotRect(i);
+				sg.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12);
 			}
 		}
 		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
@@ -4827,8 +4876,27 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (!tut.done("mod")) {
 			const k = this.boardMods.findIndex(m => m && m.ready && !m.active);
-			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); }
+			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); return; }
 		}
+		// candado: si alcanza para el más barato, la manito lo señala de vez en cuando (no siempre)
+		const lock = this.cheapestAffordableLock();
+		if (lock < 0) { this.lockHintAt = 0; return; }
+		if (this.lockHintAt === 0) { this.lockHintAt = now + LOCK_HINT_FIRST; return; }
+		if (now < this.lockHintAt || now - this.lastInputAt < 1500) return;
+		this.lockHintAt = now + LOCK_HINT_EVERY;
+		this.tutHintAt = now + 1900;
+		const r = this.slotRect(lock);
+		this.tapHand(r.cx, r.cy);
+	}
+
+	/** Casillero bloqueado más barato que ya se puede pagar (o -1). */
+	private cheapestAffordableLock() {
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			if (this.slotOpen[i] || this.coins < this.lockPrice(i)) continue;
+			if (best < 0 || this.lockPrice(i) < this.lockPrice(best)) best = i;
+		}
+		return best;
 	}
 
 	/** Dos casilleros con gemas iguales que se pueden fusionar (o null). */
