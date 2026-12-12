@@ -60,6 +60,17 @@ export function fmtPrice(n: number) {
 	return num(v < 100 ? Math.round(v * 10) / 10 : Math.round(v)) + u;
 }
 
+/** Contador de monedas (HUD y taller): entero hasta 9.999 y desde ahí corto con 3 cifras para que se vea moverse: 12,3K · 456K · 1,23M · 11,4M. */
+export function fmtCoins(n: number) {
+	n = Math.floor(n);
+	if (n < 10000) return fmtInt(n);
+	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : n < 1e12 ? [1e9, "B"] : [1e12, "T"];
+	const v = n / d;
+	const dec = v < 10 ? 2 : v < 100 ? 1 : 0;
+	const f = Math.pow(10, dec);
+	return new Intl.NumberFormat(LANG, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Math.floor(v * f) / f) + u;
+}
+
 export const UPGRADES: UpgDef[] = [
 	{ id: "power", name: "Potencia", max: 5, prices: [100, 450, 4000, 52000, 780000], color: 0xff8a3d },
 	{ id: "tank", name: "Blindaje", max: 5, prices: [90, 400, 3400, 45000, 650000], color: 0x8fc4e8 },

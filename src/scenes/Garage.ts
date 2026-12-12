@@ -9,7 +9,7 @@
 import { t as tl, upper } from "./I18n";
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
-import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice, fmtInt } from "./Upgrades";
+import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice, fmtCoins } from "./Upgrades";
 import { HullSkin } from "./HullDamage";
 import { progress } from "./Progress";
 import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
@@ -29,7 +29,7 @@ const PLANET_Y = 50, COIN_Y = 134;
 const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
-const fmt = (n: number) => n >= 1e8 ? fmtPrice(n) : fmtInt(n);
+const fmt = fmtCoins;
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });

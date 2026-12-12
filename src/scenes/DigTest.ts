@@ -2,7 +2,7 @@ import { t as tl, upper } from "./I18n";
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
-import { BITS, fmtPrice, fmtInt, round2, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -447,7 +447,6 @@ const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // 
 const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: SPEEDO.y - (384 + DY) - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
-const fmtCoins = (n: number) => n >= 1e8 ? fmtPrice(n) : fmtInt(n);
 /**
  * Monedas en montones: hasta COIN_FLY_MAX salen de una en una; si son más (niveles avanzados)
  * se agrupan en montones de 5, 10, 25, 50, 100… para que nunca vuelen más de COIN_FLY_MAX piezas.
@@ -4176,7 +4175,7 @@ export default class DigTest extends Phaser.Scene {
 			});
 			this.tweens.add({ targets: coin, angle: 360, duration: 600, repeat: 1 });
 		});
-		const label = this.add.text(cx, cy - 20, `+${n}`, {
+		const label = this.add.text(cx, cy - 20, `+${fmtPrice(n)}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(47);
 		this.tweens.add({ targets: label, y: cy - 90, alpha: 0, duration: 900, ease: "Cubic.easeOut", onComplete: () => label.destroy() });
