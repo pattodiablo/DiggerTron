@@ -4,6 +4,7 @@
 /* START OF COMPILED CODE */
 
 /* START-USER-IMPORTS */
+import { t as tl } from "./I18n";
 import { poki } from "./Poki";
 import assetPackUrl from "../../static/assets/asset-pack.json";
 import { progress } from "./Progress";
@@ -187,7 +188,7 @@ export default class Preload extends Phaser.Scene {
 				g.fillTriangle(x, by + this.BAR_H, x + 12, by, x + 24, by);
 			}
 		}
-		this.pctText.setText(`Cargando… ${Math.round(this.shown * 100)}%`);
+		this.pctText.setText(`${tl("Cargando…")} ${Math.round(this.shown * 100)}%`);
 	}
 
 	/* END-USER-CODE */

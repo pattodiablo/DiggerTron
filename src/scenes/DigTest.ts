@@ -1,3 +1,4 @@
+import { t as tl, upper } from "./I18n";
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
@@ -1758,7 +1759,7 @@ export default class DigTest extends Phaser.Scene {
 		if (core) {
 			this.coreLabel.setText("");
 		} else {
-			this.coreLabel.setText("NÚCLEO\nvacío").setColor("#ffffff");
+			this.coreLabel.setText(tl("NÚCLEO\nvacío")).setColor("#ffffff");
 		}
 	}
 
@@ -1805,7 +1806,7 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(to);
 		const charge = Math.min(1, a!.charge + b!.charge);
 		this.preview.setTexture(gemKey(next)).setPosition(r.cx, r.cy).setVisible(true);   // fantasma del resultado sobre el destino
-		this.previewText.setText(`→ ${this.unlocked[next] ? GEM_TYPES[next].name : "¿?"} ${pips(next)}`)
+		this.previewText.setText(`→ ${this.unlocked[next] ? tl(GEM_TYPES[next].name) : "¿?"} ${pips(next)}`)
 			.setColor(css(TIER_COLORS[tierOf(next)])).setPosition(r.cx, r.y - 6).setVisible(true);
 		// que no se salga de la pantalla
 		const half = this.previewText.width / 2;
@@ -2467,7 +2468,7 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play("discover");
 		const rays = this.add.image(cx, cy, "rays").setDepth(66).setTint(st.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
 		const gem = this.add.image(cx, cy, gemKey(0)).setDepth(67).setScale(0);
-		const name = this.add.text(cx, cy + 92, `GEMAS DE ${st.name.toUpperCase()}`, {
+		const name = this.add.text(cx, cy + 92, tl("GEMAS DE {0}", upper(tl(st.name))), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: css(st.metal[2]), stroke: "#0a0e14", strokeThickness: 8
 		}).setOrigin(0.5).setDepth(67).setAlpha(0);
 		this.tweens.add({ targets: rays, scale: 1.6, alpha: 0.9, duration: 350, ease: "Back.easeOut" });
@@ -4328,10 +4329,10 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { this.dropY = 0; this.shakeCam(200, 0.006); sfx.play("land"); this.time.delayedCall(150, () => sfx.play("world")); }
 		});
 		const th = worldTheme(this.world);
-		const t1 = this.add.text(W / 2, 330, `MUNDO ${this.world}`, {
+		const t1 = this.add.text(W / 2, 330, tl("MUNDO {0}", this.world), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 10
 		}).setOrigin(0.5).setDepth(66).setScale(2.5).setAlpha(0);
-		const t2 = this.add.text(W / 2, 395, th.name, {
+		const t2 = this.add.text(W / 2, 395, tl(th.name), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#f2c94c", stroke: "#000000", strokeThickness: 6, align: "center"
 		}).setOrigin(0.5, 0).setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: 1, alpha: 1, delay: 300, duration: 350, ease: "Back.easeOut" });
@@ -4601,11 +4602,11 @@ export default class DigTest extends Phaser.Scene {
 		this.catalogItems = [];
 		const bg = this.add.rectangle(0, 0, 690, 860, 0x15171c, 0.96).setRounded(26).setStrokeStyle(3, 0xffd23f, 0.8)
 			.setInteractive().on("pointerdown", () => this.toggleCatalog());
-		const title = this.add.text(0, -392, gemEra > 0 ? `GEMAS DE ${SETTINGS[settingOf(gemEra)].name.toUpperCase()}` : "COLECCIÓN DE GEMAS", {
+		const title = this.add.text(0, -392, gemEra > 0 ? tl("GEMAS DE {0}", upper(tl(SETTINGS[settingOf(gemEra)].name))) : tl("COLECCIÓN DE GEMAS"), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffd23f"
 		}).setOrigin(0.5);
-		const hint = this.add.text(0, 400, "2 gemas iguales → la siguiente gema. Cada gema nueva empieza a caer.", {
-			fontFamily: FONT, fontSize: fs(17), color: "#8b919a"
+		const hint = this.add.text(0, 400, tl("2 gemas iguales → la siguiente gema. Cada gema nueva empieza a caer."), {
+			fontFamily: FONT, fontSize: fs(17), color: "#8b919a", align: "center", wordWrap: { width: 600 }
 		}).setOrigin(0.5);
 		const children: Phaser.GameObjects.GameObject[] = [bg, title, hint];
 		const COLS_C = 5;
@@ -4614,9 +4615,10 @@ export default class DigTest extends Phaser.Scene {
 
 		// leyenda de rarezas
 		TIER_NAMES.forEach((n, lvl) => {
-			children.push(this.add.text(-270 + lvl * 90, -338, `Lv.${lvl + 1}\n${n}`, {
+			const lt = this.add.text(-270 + lvl * 90, -338, `Lv.${lvl + 1}\n${tl(n)}`, {
 				fontFamily: LV_FONT, fontStyle: "bold", fontSize: fs(11), color: css(TIER_COLORS[lvl]), align: "center"
-			}).setOrigin(0.5));
+			}).setOrigin(0.5);
+			children.push(lt.setScale(Math.min(1, 86 / lt.width)));   // nombres largos (otros idiomas): se achican
 		});
 
 		GEM_TYPES.forEach((g, i) => {
@@ -4648,7 +4650,7 @@ export default class DigTest extends Phaser.Scene {
 			const it = this.catalogItems[i];
 			const on = this.unlocked[i];
 			it.img.setAlpha(on ? 1 : 0.15);
-			it.name.setText(on ? `${g.name}\nx${fmtMult(i)}` : "???").setColor(on ? "#ffffff" : "#6b717a");
+			it.name.setText(on ? `${tl(g.name)}\nx${fmtMult(i)}` : "???").setColor(on ? "#ffffff" : "#6b717a");
 		});
 	}
 
@@ -4805,7 +4807,7 @@ export default class DigTest extends Phaser.Scene {
 		this.miniDepth = this.add.text(x + w / 2, y - 14, "0m", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5, 1).setDepth(31);
-		this.worldText = this.add.text(x + w / 2, y - 40, `MUNDO ${this.world}`, {
+		this.worldText = this.add.text(x + w / 2, y - 40, tl("MUNDO {0}", this.world), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#f2c94c", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5, 1).setDepth(31);
 		this.miniFinalLabel = this.add.text(0, 0, "", {
@@ -4855,7 +4857,7 @@ export default class DigTest extends Phaser.Scene {
 			if (BANDS[b].from > m && BANDS[b].from < top + span && li < this.miniLabels.length) {
 				g.fillStyle(0xffffff, 0.8); g.fillRect(ix, y0 - 1, iw, 2);
 				const lab = this.miniLabels[li++];
-				lab.setText(`${BANDS[b].name}\n${BANDS[b].from}m`).setPosition(ix + iw / 2, y0 + 3).setVisible(y0 + 34 < iy + ih);
+				lab.setText(`${tl(BANDS[b].name)}\n${BANDS[b].from}m`).setPosition(ix + iw / 2, y0 + 3).setVisible(y0 + 34 < iy + ih);
 			}
 		}
 		// el túnel excavado
@@ -4900,13 +4902,13 @@ export default class DigTest extends Phaser.Scene {
 				rg.fillStyle(0xff3b2f, 0.3 + 0.3 * pulse); rg.fillCircle(cx, fy, 22 + 4 * pulse);
 				rg.fillStyle(0x1a0f0d, 1); rg.fillCircle(cx, fy, 18);
 				this.miniSkull.setPosition(cx, fy).setScale(1.7).setAlpha(1).setVisible(true);
-				this.miniFinalLabel.setText(`GUARDIÁN\nMUNDO ${this.world + 1} ↓`).setPosition(cx, Math.min(fy + 24, iy + ih - 30)).setVisible(true);
+				this.miniFinalLabel.setText(`${tl("GUARDIÁN")}\n${tl("MUNDO {0}", this.world + 1)} ↓`).setPosition(cx, Math.min(fy + 24, iy + ih - 30)).setVisible(true);
 			} else if (fy > iy + ih - 4) {
 				// todavía fuera de vista: flecha roja latiendo en el borde inferior
 				const by = iy + ih - 4;
 				rg.fillStyle(0xff3b2f, 0.6 + 0.4 * pulse); rg.fillTriangle(cx - 8, by - 8, cx + 8, by - 8, cx, by);
 				this.miniSkull.setPosition(cx, by - 22).setScale(1.3).setAlpha(0.75 + 0.25 * pulse).setVisible(true);
-				this.miniFinalLabel.setText(`GUARDIÁN\n${this.finalRow}m`).setPosition(cx, by - 80).setVisible(true);
+				this.miniFinalLabel.setText(`${tl("GUARDIÁN")}\n${this.finalRow}m`).setPosition(cx, by - 80).setVisible(true);
 				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 108) l.setVisible(false); });   // que no se encimen
 			}
 		}

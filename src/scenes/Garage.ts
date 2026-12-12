@@ -6,6 +6,7 @@
 // También se llega aquí remolcado si el casco llega a 0 (data.tow = la partida en curso): al salir se sigue en el mismo lugar.
 // Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
+import { t as tl, upper } from "./I18n";
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice } from "./Upgrades";
@@ -244,7 +245,7 @@ export default class Garage extends Phaser.Scene {
 				}
 				// nombre y los 4 mundos de la era (hechos / el siguiente)
 				const laps = era - LAST_ERA;   // después de Cake se repite: CAKE 2, CAKE 3…
-				const name = info.name.toUpperCase() + (laps > 0 ? ` ${laps + 1}` : "");
+				const name = upper(tl(info.name)) + (laps > 0 ? ` ${laps + 1}` : "");
 				this.add.text(x, y + r + 6, name, txt(15, css(info.planet[2]))).setOrigin(0.5, 0).setDepth(21);
 				const k = (world - 1) % ERA_WORLDS;
 				const pips = this.add.graphics().setDepth(21);
@@ -503,7 +504,7 @@ export default class Garage extends Phaser.Scene {
 			bg.lineStyle(3, COPPER, 1); bg.strokeRoundedRect(L + 16, T + 12, 66, CH - 24, 22);
 			const icon = this.add.graphics().setPosition(L + 49, 0).setScale(0.78);
 			this.drawUpgIcon(icon, u.id, u.color);
-			const name = this.add.text(L + 96, T + 12, u.name, txt(24, "#ffffff")).setOrigin(0, 0);
+			const name = this.add.text(L + 96, T + 12, tl(u.name), txt(24, "#ffffff")).setOrigin(0, 0);
 			const eff = this.add.text(-L - 16, T + 12, "", txt(24, "#ffffff")).setOrigin(1, 0);
 			const pips = this.add.graphics().setPosition(L + 98, T + 56);
 			const coin = this.add.image(L + 112, T + 100, "coinHud").setScale(0.5);
@@ -678,7 +679,7 @@ export default class Garage extends Phaser.Scene {
 	private buildPlay() {
 		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112 + DY;
 		const bg = this.greenButton(BW, BH, 30);
-		const label = this.carry || this.tow ? `Mundo ${this.world}` : "Excavar";
+		const label = this.carry || this.tow ? tl("Mundo {0}", this.world) : tl("Excavar");
 		const t = this.add.text(0, -8, label, txt(54, "#ffffff", "#163a0e")).setOrigin(0.5);
 		const box = this.add.container(x, y, [bg, t]).setSize(BW, BH).setInteractive({ useHandCursor: true }).setDepth(10);
 		this.tweens.add({ targets: box, scale: 1.03, duration: 650, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -803,12 +804,13 @@ export default class Garage extends Phaser.Scene {
 		pg.lineStyle(3, EDGE, 0.8); pg.strokeRoundedRect(-PW / 2, -PH / 2, PW, PH, 20);
 		panel.add(pg);
 		const rows: { label: string; on: () => boolean; toggle: () => void }[] = [
-			{ label: "Efectos", on: () => !sfx.muted, toggle: () => sfx.toggleMute() },
-			{ label: "Música", on: () => !sfx.musicOff, toggle: () => sfx.toggleMusic() },
+			{ label: tl("Efectos"), on: () => !sfx.muted, toggle: () => sfx.toggleMute() },
+			{ label: tl("Música"), on: () => !sfx.musicOff, toggle: () => sfx.toggleMusic() },
 		];
 		rows.forEach((r, i) => {
 			const y = -PH / 2 + 42 + i * 66;
 			const lbl = this.add.text(-PW / 2 + 22, y, r.label, txt(26)).setOrigin(0, 0.5);
+			lbl.setScale(Math.min(1, 130 / lbl.width));   // que no pise el interruptor en otros idiomas
 			const sw = this.add.graphics().setPosition(PW / 2 - 56, y);
 			const draw = () => {
 				const on = r.on();
@@ -827,7 +829,8 @@ export default class Garage extends Phaser.Scene {
 		rb.fillStyle(0x7a1c1c, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
 		rb.fillStyle(0xd23a3a, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 42, 14);
 		rb.lineStyle(3, 0x3a0a0a, 1); rb.strokeRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
-		const rt = this.add.text(0, ry - 3, "Reiniciar juego", txt(24)).setOrigin(0.5);
+		const rt = this.add.text(0, ry - 3, tl("Reiniciar juego"), txt(24)).setOrigin(0.5);
+		rt.setScale(Math.min(1, 200 / rt.width));
 		const rhit = this.add.zone(0, ry, RW, 48).setInteractive({ useHandCursor: true });
 		rhit.on("pointerdown", () => { sfx.play("click"); show(false); this.confirmReset(); });
 		panel.add([rb, rt, rhit]);
@@ -851,8 +854,8 @@ export default class Garage extends Phaser.Scene {
 		g.fillStyle(0x000000, 0.5); g.fillRoundedRect(-BW / 2 + 5, -BH / 2 + 8, BW, BH, 26);
 		g.fillStyle(CARD, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
 		g.lineStyle(4, 0xd23a3a, 1); g.strokeRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
-		const t1 = this.add.text(0, -92, "¿Seguro?", txt(48)).setOrigin(0.5);
-		const t2 = this.add.text(0, -26, "Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos.", txt(22, "#cfd9e6")).setOrigin(0.5).setAlign("center");
+		const t1 = this.add.text(0, -92, tl("¿Seguro?"), txt(48)).setOrigin(0.5);
+		const t2 = this.add.text(0, -26, tl("Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos."), txt(22, "#cfd9e6")).setOrigin(0.5).setAlign("center");
 		box.add([g, t1, t2]);
 		const close = () => { veil.destroy(); box.destroy(); };
 		const btn = (x: number, label: string, face: number, lip: number, cb: () => void) => {
@@ -865,8 +868,8 @@ export default class Garage extends Phaser.Scene {
 			c.on("pointerdown", cb);
 			box.add(c);
 		};
-		btn(-110, "No", 0x4a5568, 0x2a3240, () => { sfx.play("click"); close(); });
-		btn(110, "Sí", 0xd23a3a, 0x7a1c1c, () => {
+		btn(-110, tl("No"), 0x4a5568, 0x2a3240, () => { sfx.play("click"); close(); });
+		btn(110, tl("Sí"), 0xd23a3a, 0x7a1c1c, () => {
 			sfx.play("nope");
 			progress.setSource(null);
 			save.reset(); progress.reset(); tut.reset();
@@ -910,7 +913,7 @@ export default class Garage extends Phaser.Scene {
 			b.coin.setVisible(!owned && !locked); b.price.setVisible(!owned && !locked);
 			b.price.setText(fmtPrice(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
 			// pintura ya comprada pero no puesta: su nombre en gris, en lugar del precio
-			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(item.name).setColor("#9aa7b8").setX(b.coin.x - 12);
+			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(tl(item.name)).setColor("#9aa7b8").setX(b.coin.x - 12);
 			else if (b.kind === "paint") b.price.setX(b.coin.x + 16);
 			b.check.setVisible(on);
 			const r = b.kind === "paint" ? b.h / 2 : 22;
