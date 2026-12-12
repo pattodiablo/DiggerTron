@@ -14,6 +14,7 @@
 
 import Phaser from "phaser";
 import { store } from "./Store";
+import { LANG } from "./I18n";
 
 const SAVE_KEY = "diggertron.save.v1";
 
@@ -36,13 +37,27 @@ export const adReward = (world: number) => {
 	return Math.round(n / e) * e;
 };
 
-/** Precio corto para botones: 9.500 · 12,5K · 340K · 2,5M · 1,2B. */
+/** Redondea a 2 cifras significativas (precios limpios: 60.446 → 60.000). */
+export const round2 = (n: number) => {
+	if (n < 100) return Math.round(n);
+	const e = Math.pow(10, Math.floor(Math.log10(n)) - 1);
+	return Math.round(n / e) * e;
+};
+
+// separadores del idioma del jugador (es/de/…: 9.500 y 2,5M · en: 9,500 y 2.5M)
+const NUM = new Intl.NumberFormat(LANG, { maximumFractionDigits: 1 });
+// fr/ru/pl agrupan con espacios finos que la fuente pixel no tiene: espacio normal
+const num = (n: number) => NUM.format(n).replace(/[\u00a0\u202f]/g, " ");
+/** Número entero con separador de miles del idioma: 9.500 / 9,500. */
+export const fmtInt = (n: number) => num(Math.floor(n));
+
+/** Precio corto para botones: 9.500 · 12,5K · 340K · 2,5M · 1,2B (sin ",0" de sobra). */
 export function fmtPrice(n: number) {
 	n = Math.floor(n);
-	if (n < 10000) return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : [1e9, "B"];
+	if (n < 10000) return fmtInt(n);
+	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : n < 1e12 ? [1e9, "B"] : [1e12, "T"];
 	const v = n / d;
-	return (v < 100 ? (Math.round(v * 10) / 10) : Math.round(v)).toString().replace(".", ",") + u;
+	return num(v < 100 ? Math.round(v * 10) / 10 : Math.round(v)) + u;
 }
 
 export const UPGRADES: UpgDef[] = [

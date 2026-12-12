@@ -2,7 +2,7 @@ import { t as tl, upper } from "./I18n";
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
-import { BITS, fmtPrice, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, fmtPrice, fmtInt, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut } from "./Tutorial";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -447,7 +447,7 @@ const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // 
 const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: SPEEDO.y - (384 + DY) - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
-const fmtCoins = (n: number) => n >= 1e8 ? fmtPrice(n) : String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const fmtCoins = (n: number) => n >= 1e8 ? fmtPrice(n) : fmtInt(n);
 /**
  * Monedas en montones: hasta COIN_FLY_MAX salen de una en una; si son más (niveles avanzados)
  * se agrupan en montones de 5, 10, 25, 50, 100… para que nunca vuelen más de COIN_FLY_MAX piezas.
@@ -1491,7 +1491,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Precio de un candado en el mundo actual. */
 	private lockPrice(i: number) {
-		return Math.round(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, this.world - 1));
+		return round2(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, this.world - 1));   // 2 cifras: en pantalla "60K", no "60,4K"
 	}
 
 	/** Gasta la carga de la gema del núcleo según la palanca. */
