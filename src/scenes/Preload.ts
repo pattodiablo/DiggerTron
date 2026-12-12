@@ -56,7 +56,7 @@ export default class Preload extends Phaser.Scene {
 
 	/* START-USER-CODE */
 
-	// Loader de DiggerTron: fondo negro, título y barra al centro, "by Weveana" chico abajo.
+	// Loader de DrillOTron: fondo negro, título y barra al centro, "by Weveana" chico abajo.
 	// Nota: no usa editorCreate() (ese diseño era para 1280×720); todo se arma aquí en código.
 
 	private barFill!: Phaser.GameObjects.Graphics;
@@ -146,7 +146,7 @@ export default class Preload extends Phaser.Scene {
 			}).setOrigin(0.5, 1);
 		}
 
-		this.title = this.add.text(W / 2, 470, "DIGGERTRON", {
+		this.title = this.add.text(W / 2, 470, "DrillOTron", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 10
 		}).setOrigin(0.5);
 
