@@ -261,9 +261,16 @@ const BIT_OVERHEAT = 0.05;          // /s sobrecalentado contra la roca
 const BIT_RED_MUL = 1.5;            // los choques contra jefes gastan más
 const BIT_BROKEN_MUL = 0.35;        // rota: avanza y muele a un 35 %
 const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 % de potencia
-// barras de broca (derecha) y casco (izquierda): centradas sobre la gema del núcleo y por encima del casillero del láser
+// INDICADORES DEL TALADRO (13 dic, Pat: nadie entendía las barras sueltas): un solo panel del HUD sobre el núcleo
+// con tres columnas iguales — casco | broca | calor —, cada una con su ícono dibujado arriba y su barra vertical.
 const BARS_CX = CORE_BOX.x + CORE_BOX.w / 2;
-const BIT_BAR = { x: BARS_CX + 12, y: 430 + DY, w: 16, h: 150 };
+const GAUGE_COL = 56, GAUGE_PAD = 9;                                    // ancho de cada columna y margen del panel
+const GAUGE_PANEL = { x: BARS_CX - (GAUGE_COL * 3 + GAUGE_PAD * 2) / 2, y: 414 + DY, w: GAUGE_COL * 3 + GAUGE_PAD * 2, h: 190 };
+const GAUGE_BAR_W = 22, GAUGE_BAR_H = 108;
+/** Barra de la columna i (0 casco, 1 broca, 2 calor). El ícono va centrado en y - 30 (las animaciones de reparación vuelan ahí). */
+const gaugeBar = (i: number) => ({ x: GAUGE_PANEL.x + GAUGE_PAD + GAUGE_COL * i + (GAUGE_COL - GAUGE_BAR_W) / 2, y: GAUGE_PANEL.y + 66, w: GAUGE_BAR_W, h: GAUGE_BAR_H });
+const BIT_BAR = gaugeBar(1);
+const HEAT_BAR = gaugeBar(2);
 // Casco (hull): vida 0..1 aparte de la broca, se guarda entre mundos (save.hull) y se repara en el taller.
 // Todo daño se multiplica por upg.armor() (Blindaje). Valores = fracción del casco.
 // Calibrado (11 dic, Pat: "que dure hasta el guardián"): un mundo normal (~40 rocas y ~10 jefes chocados a 8–12 m/s,
@@ -283,7 +290,10 @@ const REPAIR_GEM_BOSS = 0.12;       // jefe rocoso
 const REPAIR_GEM_HEAL = [0.05, 0.1];   // repara entre 5 y 10 % (no depende del Blindaje)
 const HULL_WEAK_AT = 0.4;           // por debajo: pierde potencia (hasta HULL_WEAK_LOSS cerca de 0)
 const HULL_WEAK_LOSS = 0.3;
-const HULL_BAR = { x: BARS_CX - 12 - 16, y: BIT_BAR.y, w: 16, h: BIT_BAR.h };   // a la izquierda de la de la broca
+const HULL_BAR = gaugeBar(0);
+const DRILL_DROP = { x: W / 2 - 130, y: TIP_Y - 330, w: 260, h: 360 };       // soltar una gema aquí (o en la columna de la broca) repara la broca
+/** Cuánto repara una gema arrastrada a la broca: Cuarzo 20 % … Diamante 100 %. */
+const bitRepair = (t: number) => 0.2 + 0.8 * t / (GEM_TYPES.length - 1);
 // gema de reparación de broca (naranja, con una broca): cae al tablero como la del casco; al tocarla repara la broca
 const BIT_GEM_CHANCE = 0.09;        // roca normal, broca dañada
 const BIT_GEM_BOSS = 0.3;           // jefe rocoso
@@ -653,7 +663,12 @@ export default class DigTest extends Phaser.Scene {
 	// desgaste de la broca
 	private bitHp = 1;                 // 0..1 (0 = rota)
 	private bitShown = 1;              // lo que muestra la barra (baja/sube suave)
-	private bitG!: Phaser.GameObjects.Graphics;        // barra + aro de "suelta aquí"
+	private bitG!: Phaser.GameObjects.Graphics;        // aro de "suelta aquí" sobre la broca
+	private gaugeG!: Phaser.GameObjects.Graphics;      // panel de indicadores: rellenos y avisos (lo fijo va en buildGauges)
+	private gaugeIcons: Phaser.GameObjects.Image[] = [];
+	private gaugeFlash = [0, 0, 0];                    // ms de destello blanco por columna (al recibir daño / repararse)
+	private gaugeLast = [1, 1, 0];
+	private bitHinted = false;                         // ya mostró la manito de arrastrar una gema a la broca
 	private bitSmokeT = 0;
 	private armorShine!: ArmorShine;   // brillitos arcoíris en la broca según el nivel de Blindaje
 	private bitWarn!: Phaser.GameObjects.Container;   // rota: llave que late sobre la broca
@@ -787,7 +802,7 @@ export default class DigTest extends Phaser.Scene {
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
-		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0;
+		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
@@ -913,7 +928,8 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCrusher();
 		this.buildDrillButton();
 		this.heatG = this.add.graphics().setDepth(9);
-		this.bitG = this.add.graphics().setDepth(9);
+		this.bitG = this.add.graphics().setDepth(34.2);
+		this.buildGauges();
 		this.armorShine = new ArmorShine(this, 10.4);
 		this.bitSlotG = this.add.graphics().setDepth(34.3);
 		// aviso de broca rota: círculo rojo con una llave, sobre la broca
@@ -1271,6 +1287,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
 		this.drawHeat(time);
+		this.drawGauges(time, dt);
 		this.updateRedAlert(time, dt);
 
 		this.updateCoinHud(dt);
@@ -2002,6 +2019,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherHover(false);
 		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.x, p.y) && this.feedLaser(from, img)) return;
+		if (this.inDrill(p.x, p.y) && this.repairBit(from, img)) return;
 		const to = this.slotAt(p.x, p.y);
 		const cr = this.slotRect(CORE);
 		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
@@ -3867,28 +3885,31 @@ export default class DigTest extends Phaser.Scene {
 				sg.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12);
 			});
 		}
-		if (this.bitShown > 0.995 && this.bitHp > 0.995) return;
-		// barra vertical a la izquierda del taladro con una broquita encima
-		const { x, y: y0, w, h } = BIT_BAR;
-		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
-		const f = Phaser.Math.Clamp(this.bitShown, 0, 1);
-		const col = f > 0.5 ? 0x9fd8ff : f > 0.25 ? 0xffb347 : 0xff3b30;
-		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
-		if (broken || f < 0.25) {
-			const on = Math.floor(time / 150) % 2 === 1;
-			g.lineStyle(3, 0xff3b30, on ? 1 : 0.25);
-			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
-			// el mismo rojo, titilando a la vez, en un círculo alrededor de la broca: se entiende que la barra es de ella
-			if (!this.exiting) {
-				const cy = TIP_Y - 110 + this.drill.y;
-				this.bitSlotG.lineStyle(on ? 6 : 4, 0xff3b30, on ? 0.95 : 0.3);
-				this.bitSlotG.strokeCircle(W / 2, cy, 100);
+		// arrastrando una gema con la broca dañada: aro verde que late sobre la broca (soltarla ahí la repara)
+		if (this.drag && this.bitHp < 0.98 && !this.exiting) {
+			const over = this.inDrill(this.drag.img.x, this.drag.img.y);
+			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
+			g.strokeCircle(W / 2, TIP_Y - 110 + this.drill.y, over ? 104 : 96);
+		}
+		// manito que lleva una gema a la broca: una vez al bajar del 35 %; rota y sin gema de broca en el tablero, cada ~5 s
+		if (this.bitHp > 0.5) this.bitHinted = false;
+		const handDue = bitGem < 0 && (broken ? time >= this.bitHandAt : this.bitHp < 0.35 && !this.bitHinted);
+		if (handDue && !this.drag && !this.tutObjs.length && !this.exiting) {
+			let best = -1;
+			for (let i = 0; i < SLOTS; i++) if (this.canDrag(i) && (best < 0 || this.tokens[i]!.color < this.tokens[best]!.color)) best = i;
+			if (best >= 0) {
+				this.bitHinted = true;
+				this.bitHandAt = time + 5000;
+				const r = this.slotRect(best);
+				this.dragHand(r.cx, r.cy, W / 2, TIP_Y - 110 + this.drill.y, this.tokens[best]!.color);
 			}
 		}
-		const ix = x + w / 2, iy = y0 - 30;
-		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
-		g.fillStyle(broken ? 0xff5a3a : 0xc9ced6, 1); g.fillTriangle(ix - 11, iy - 9, ix + 11, iy - 9, ix, iy + 13);
-		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 8, iy - 5, 16, 2); g.fillRect(ix - 5, iy + 1, 10, 2);
+		// rota: círculo rojo alrededor de la broca, titilando a la vez que su columna del panel
+		if (broken && !this.exiting && !this.drag) {
+			const on = Math.floor(time / 150) % 2 === 1;
+			this.bitSlotG.lineStyle(on ? 6 : 4, 0xff3b30, on ? 0.95 : 0.3);
+			this.bitSlotG.strokeCircle(W / 2, TIP_Y - 110 + this.drill.y, 100);
+		}
 	}
 
 	// =====================================================================
@@ -4002,28 +4023,6 @@ export default class DigTest extends Phaser.Scene {
 			}
 			if (!this.hullWarned) { this.hullWarned = true; sfx.play("coreCrack"); }
 		} else if (hp > 0.3) this.hullWarned = false;
-		this.drawHullBar(time);
-	}
-
-	/** Barra vertical del casco con un escudito encima (como la de la broca). Escondida con el casco sano. */
-	private drawHullBar(time: number) {
-		if (this.hullShown > 0.995 && this.hullHp > 0.995) return;
-		const g = this.bitG, { x, y: y0, w, h } = HULL_BAR;
-		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
-		const f = Phaser.Math.Clamp(this.hullShown, 0, 1);
-		const col = f > 0.5 ? 0xf2c94c : f > 0.25 ? 0xffb347 : 0xff3b30;
-		if (f > 0) { g.fillStyle(col, 1); g.fillRoundedRect(x, y0 + h - h * f, w, Math.max(2, h * f), 5); }
-		if (f < 0.25) {
-			g.lineStyle(3, 0xff3b30, Math.floor(time / 150) % 2 ? 1 : 0.25);
-			g.strokeRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
-		}
-		// escudo (casco)
-		const ix = x + w / 2, iy = y0 - 30;
-		g.fillStyle(0x000000, 0.65); g.fillCircle(ix, iy, 18);
-		g.fillStyle(f < 0.25 ? 0xff5a3a : 0xc9ced6, 1);
-		g.fillRoundedRect(ix - 10, iy - 12, 20, 12, 3);
-		g.fillTriangle(ix - 10, iy - 2, ix + 10, iy - 2, ix, iy + 13);
-		g.fillStyle(0x5b6068, 1); g.fillRect(ix - 1, iy - 9, 2, 17);
 	}
 
 	/**
@@ -4133,6 +4132,162 @@ export default class DigTest extends Phaser.Scene {
 			}) });
 	}
 
+	/** Soltar sobre la broca: el taladro en pantalla o la columna de la broca del panel de indicadores. */
+	private inDrill(x: number, y: number) {
+		if (this.exiting || this.towing) return false;
+		const r = DRILL_DROP, ry = r.y + this.drill.y;
+		const c = { x: BIT_BAR.x - 17, y: GAUGE_PANEL.y, w: GAUGE_COL, h: GAUGE_PANEL.h };
+		return (x >= r.x && x <= r.x + r.w && y >= ry && y <= ry + r.h) || (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
+	}
+
+	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema: Cuarzo 20 % … Diamante 100 %). */
+	private repairBit(from: number, img: Phaser.GameObjects.Image): boolean {
+		const tok = this.tokens[from];
+		if (!tok) return false;
+		if (this.bitHp >= 0.98) {
+			this.iconPop(BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 70, "✕", "#c9ced6", 30);
+			sfx.play("nope");
+			return false;
+		}
+		this.tokens[from] = null;
+		this.updateSlots();
+		const color = GEM_TYPES[tok.color].color;
+		const bx = W / 2, by = TIP_Y - 90 + this.drill.y;
+		sfx.play("merge", tierOf(tok.color));
+		this.tweens.add({
+			targets: img, x: bx, y: by, scale: 0.5, alpha: 0.2, duration: 220, ease: "Cubic.easeIn",
+			onComplete: () => {
+				img.destroy();
+				this.bitHp = Math.min(1, this.bitHp + bitRepair(tok.color));
+				this.gaugeFlash[1] = 350;
+				const ring = this.add.circle(bx, by, 40).setStrokeStyle(6, color, 1).setDepth(12);
+				this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
+				this.starFx.setParticleTint(color);
+				this.starFx.explode(16, bx, by);
+				this.starFx.explode(10, BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y + BIT_BAR.h / 2);
+				this.iconPop(BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 70, "▲", "#9dff6b", 34);
+				this.kickCabin(30);
+			}
+		});
+		return true;
+	}
+
+	/** Panel fijo de indicadores (casco | broca | calor): placa de metal, casilleros hundidos e íconos dibujados. */
+	private buildGauges() {
+		this.buildGaugeTextures();
+		const g = this.add.graphics().setDepth(30);
+		const P = GAUGE_PANEL;
+		this.drawPanel(g, P.x, P.y, P.w, P.h, 9);
+		this.gaugeIcons = [];
+		["gaugeHull", "gaugeBit", "gaugeHeat"].forEach((key, i) => {
+			const b = gaugeBar(i), cx = b.x + b.w / 2;
+			if (i > 0) { g.fillStyle(UI_EDGE_DARK, 0.8); g.fillRect(P.x + GAUGE_PAD + GAUGE_COL * i - 1, P.y + 14, 2, P.h - 26); g.fillStyle(UI_HI, 1); g.fillRect(P.x + GAUGE_PAD + GAUGE_COL * i + 1, P.y + 14, 1, P.h - 26); }
+			this.drawWell(g, cx - 23, b.y - 54, 46, 46, 8);                 // ícono
+			this.drawWell(g, b.x - 5, b.y - 5, b.w + 10, b.h + 10, 7);       // barra
+			this.gaugeIcons.push(this.add.image(cx, b.y - 30, key).setDepth(31.5));
+		});
+		this.gaugeG = this.add.graphics().setDepth(31);
+		this.gaugeLast = [this.hullHp, this.bitHp, this.heat];
+	}
+
+	/** Cada frame: rellenos de las tres barras, destello al cambiar, y la que está en peligro titila en rojo y su ícono late. */
+	private drawGauges(time: number, dt: number) {
+		const g = this.gaugeG;
+		if (!g) return;
+		g.clear();
+		const hot = this.overheatMs > 0;
+		const vals = [Phaser.Math.Clamp(this.hullShown, 0, 1), Phaser.Math.Clamp(this.bitShown, 0, 1), Phaser.Math.Clamp(hot ? 1 : this.heat, 0, 1)];
+		// destello cuando baja de golpe (golpe al casco o a la broca) o el calor sube rápido
+		const now = [this.hullHp, this.bitHp, this.heat];
+		for (let i = 0; i < 3; i++) {
+			const d = i === 2 ? now[i] - this.gaugeLast[i] : this.gaugeLast[i] - now[i];
+			if (d > (i === 2 ? 0.08 : 0.004)) this.gaugeFlash[i] = 260;
+			this.gaugeLast[i] = now[i];
+			this.gaugeFlash[i] = Math.max(0, this.gaugeFlash[i] - dt * 1000);
+		}
+		const blink = Math.floor(time / 150) % 2 === 1;
+		const danger = [vals[0] < 0.25, vals[1] < 0.25, hot || vals[2] > 0.8];
+		const colors = [
+			vals[0] > 0.5 ? 0x5ad36a : vals[0] > 0.25 ? 0xffb347 : 0xff3b30,      // casco: verde → naranja → rojo
+			vals[1] > 0.5 ? 0x7cc8ff : vals[1] > 0.25 ? 0xffb347 : 0xff3b30,      // broca: acero azulado → naranja → rojo
+			vals[2] > 0.8 || hot ? 0xff3b30 : vals[2] > 0.5 ? 0xffb347 : 0xffd23a, // calor: amarillo → naranja → rojo
+		];
+		for (let i = 0; i < 3; i++) {
+			const b = gaugeBar(i), f = vals[i];
+			if (i === 2) {   // escala del termómetro: marcas y franja roja arriba (zona de sobrecalentarse)
+				g.fillStyle(0xff3b30, 0.22); g.fillRect(b.x, b.y, b.w, b.h * 0.2);
+			}
+			if (f > 0.003) {
+				const fh = Math.max(4, b.h * f);
+				g.fillStyle(colors[i], i === 2 && hot && blink ? 0.55 : 1);
+				g.fillRoundedRect(b.x, b.y + b.h - fh, b.w, fh, 4);
+				g.fillStyle(0xffffff, 0.28); g.fillRect(b.x + 3, b.y + b.h - fh + 3, 4, Math.max(0, fh - 6));   // brillo
+			}
+			for (let k = 1; k < 5; k++) { g.fillStyle(0x000000, 0.35); g.fillRect(b.x, b.y + b.h * k / 5, b.w, 2); }   // segmentos
+			if (this.gaugeFlash[i] > 0) { g.fillStyle(0xffffff, 0.6 * this.gaugeFlash[i] / 260); g.fillRoundedRect(b.x - 4, b.y - 58, b.w + 8, b.h + 62, 6); }
+			const icon = this.gaugeIcons[i];
+			if (i === 1 && this.drag && this.bitHp < 0.98 && !this.exiting) {   // arrastrando una gema: la columna de la broca también la recibe
+				const cx = b.x + b.w / 2;
+				g.lineStyle(4, 0x9dff6b, 0.55 + 0.4 * Math.sin(time / 150));
+				g.strokeRoundedRect(cx - GAUGE_COL / 2 + 2, b.y - 58, GAUGE_COL - 4, b.h + 66, 8);
+				icon.setScale(1).clearTint();
+			} else if (danger[i] && !this.exiting) {
+				const cx = b.x + b.w / 2;
+				g.lineStyle(4, 0xff3b30, blink ? 1 : 0.3);
+				g.strokeRoundedRect(cx - GAUGE_COL / 2 + 2, b.y - 58, GAUGE_COL - 4, b.h + 66, 8);
+				icon.setScale(1 + 0.12 * (0.5 + 0.5 * Math.sin(time / 110))).setTint(blink ? 0xff8a80 : 0xffffff);
+			} else icon.setScale(1).clearTint();
+		}
+	}
+
+	/** Íconos del panel (dibujados, 44 px): taladro (casco), broca y termómetro con llama (calor). */
+	private buildGaugeTextures() {
+		if (this.textures.exists("gaugeHull")) return;
+		const S = 44;
+		this.canvasTex("gaugeHull", S, S, ctx => {   // el vehículo: cabina, cuerpo amarillo con la gema del núcleo y patas
+			ctx.lineJoin = "round";
+			const o = "#14100a";
+			ctx.fillStyle = o; ctx.fillRect(13, 4, 18, 11); ctx.fillRect(6, 12, 32, 22); ctx.fillRect(9, 32, 8, 8); ctx.fillRect(27, 32, 8, 8);
+			ctx.fillStyle = "#f2b733"; ctx.fillRect(15, 6, 14, 8);                 // cabina
+			ctx.fillStyle = "#8fe3ff"; ctx.fillRect(18, 7, 8, 5);                  // vidrio
+			ctx.fillStyle = "#f2b733"; ctx.fillRect(8, 14, 28, 18);                // cuerpo
+			ctx.fillStyle = "#ffd76a"; ctx.fillRect(8, 14, 28, 3);
+			ctx.fillStyle = "#b9831c"; ctx.fillRect(8, 29, 28, 3);
+			ctx.fillStyle = "#7a838d"; ctx.fillRect(11, 32, 4, 6); ctx.fillRect(29, 32, 4, 6);   // patas
+			ctx.fillStyle = o; ctx.beginPath(); ctx.arc(22, 23, 7, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#3fd6e8"; ctx.beginPath(); ctx.moveTo(22, 17.5); ctx.lineTo(27, 23); ctx.lineTo(22, 28.5); ctx.lineTo(17, 23); ctx.closePath(); ctx.fill();
+			ctx.fillStyle = "#c9f6ff"; ctx.fillRect(20, 20, 2, 3);
+		}, false);
+		this.canvasTex("gaugeBit", S, S, ctx => {     // broca: cono de acero con la rosca
+			ctx.lineJoin = "round";
+			const cone = () => { ctx.beginPath(); ctx.moveTo(9, 9); ctx.lineTo(35, 9); ctx.lineTo(22, 41); ctx.closePath(); };
+			ctx.lineWidth = 5; ctx.strokeStyle = "#101318"; cone(); ctx.stroke();
+			ctx.fillStyle = "#d9dee5"; cone(); ctx.fill();
+			ctx.save(); cone(); ctx.clip();
+			ctx.fillStyle = "#8a929c"; for (let k = 0; k < 5; k++) { ctx.beginPath(); const y = 12 + k * 6; ctx.moveTo(6, y); ctx.lineTo(38, y + 5); ctx.lineTo(38, y + 7.5); ctx.lineTo(6, y + 2.5); ctx.closePath(); ctx.fill(); }
+			ctx.fillStyle = "#ffffff"; ctx.fillRect(12, 10, 3, 6);
+			ctx.restore();
+			ctx.fillStyle = "#101318"; ctx.fillRect(6, 3, 32, 8);
+			ctx.fillStyle = "#9aa2ab"; ctx.fillRect(8, 5, 28, 4);
+		}, false);
+		this.canvasTex("gaugeHeat", S, S, ctx => {    // termómetro con llamita
+			ctx.lineCap = "round";
+			ctx.strokeStyle = "#101318"; ctx.lineWidth = 13; ctx.beginPath(); ctx.moveTo(17, 7); ctx.lineTo(17, 30); ctx.stroke();
+			ctx.fillStyle = "#101318"; ctx.beginPath(); ctx.arc(17, 33, 9.5, 0, Math.PI * 2); ctx.fill();
+			ctx.strokeStyle = "#e8edf3"; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(17, 7); ctx.lineTo(17, 30); ctx.stroke();
+			ctx.strokeStyle = "#ff3b30"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(17, 16); ctx.lineTo(17, 30); ctx.stroke();
+			ctx.fillStyle = "#ff3b30"; ctx.beginPath(); ctx.arc(17, 33, 6.5, 0, Math.PI * 2); ctx.fill();
+			ctx.fillStyle = "#ffb3ad"; ctx.beginPath(); ctx.arc(15, 31, 2, 0, Math.PI * 2); ctx.fill();
+			// llama
+			const flame = (sc: number, col: string) => {
+				ctx.fillStyle = col; ctx.beginPath();
+				ctx.moveTo(32, 12 - 9 * sc); ctx.bezierCurveTo(32 + 9 * sc, 12, 32 + 8 * sc, 12 + 10 * sc, 32, 12 + 11 * sc);
+				ctx.bezierCurveTo(32 - 8 * sc, 12 + 10 * sc, 32 - 9 * sc, 12, 32, 12 - 9 * sc); ctx.fill();
+			};
+			flame(1.25, "#101318"); flame(1, "#ff7a1a"); flame(0.55, "#ffe14a");
+		}, false);
+	}
+
 	/** Casco en 0: estalla, se para y echa humo; luego baja una grúa y se lo lleva al taller (se sigue en el mismo lugar). */
 	private breakdown() {
 		if (this.towing) return;
@@ -4202,15 +4357,6 @@ export default class DigTest extends Phaser.Scene {
 		g.clear(); z.clear();
 		const rock = this.blockingRock();
 		const near = rock && rock.red && !rock.green && rock.row * T - this.depthPx < 260;
-		if (!near && this.heat < 0.01 && this.overheatMs <= 0) return;
-		// barra vertical de calor a la derecha del taladro
-		const x = W / 2 + 150, y0 = TIP_Y - 170, h = 160, w = 18;
-		g.fillStyle(0x000000, 0.65); g.fillRoundedRect(x - 4, y0 - 4, w + 8, h + 8, 8);
-		const col = this.heat > 0.8 ? 0xff3b30 : this.heat > 0.5 ? 0xffb347 : 0x6fd16f;
-		const fh = h * this.heat;
-		g.fillStyle(col, this.overheatMs > 0 && Math.floor(time / 120) % 2 ? 0.5 : 1);
-		g.fillRoundedRect(x, y0 + h - fh, w, Math.max(2, fh), 5);
-		g.lineStyle(2, 0xffffff, 0.6); g.lineBetween(x - 2, y0 + h * 0.2, x + w + 2, y0 + h * 0.2);
 		// zona segura en la palanca (0..SAFE_THROTTLE) mientras la roca sigue roja
 		if (near) {
 			const top = this.leverY(SAFE_THROTTLE) + HANDLE_H / 2, bottom = this.leverY(0) + HANDLE_H / 2;
