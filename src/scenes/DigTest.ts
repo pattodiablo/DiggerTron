@@ -226,6 +226,8 @@ const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
+const TUT_MERGE_AFTER_TOUCH = 1400; // fusión sin aprender: tras tocar algo, la manito vuelve a los 1,4 s
+const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
 const WEAK_GAP_MS: [number, number] = [1800, 3200];   // entre grietas
@@ -621,6 +623,10 @@ export default class DigTest extends Phaser.Scene {
 	private lockHintAt = 0;           // próxima vez que la manito puede señalar un candado comprable
 	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
 	private pairSince = 0;
+	private tutPrefer = -1;            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
+	private boostPeak = 0;            // boostMs al empezar/recargar el turbo (para el anillo que se vacía)
+	private boostAura!: Phaser.GameObjects.Ellipse;
+	private boostRing!: Phaser.GameObjects.Graphics;
 	private lastInputAt = 0;          // último toque del jugador
 	private tutShown = new Set<string>();   // pasos que ya mostraron su manito en esta partida
 	private tutObjs: Phaser.GameObjects.GameObject[] = [];
@@ -776,7 +782,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -871,7 +877,10 @@ export default class DigTest extends Phaser.Scene {
 		// copia de la gema del núcleo dentro del ojo de buey (así se entiende qué "combustible" lleva)
 		this.coreGem = this.add.image(this.coreGlow.x, this.coreGlow.y, gemKey(0)).setScale(0.88).setVisible(false);
 		this.coreGemType = -1;
-		this.drill = this.add.container(W / 2, 0, [...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		// turbo de fusión: halo amarillo detrás del taladro mientras dura
+		this.boostAura = this.add.ellipse(0, vy + VEH_H * DP * 0.55, VEH_W * DP * 1.25, VEH_H * DP * 1.05, 0xffd23f, 1)
+			.setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
+		this.drill = this.add.container(W / 2, 0, [this.boostAura, ...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
 		this.drones = new BossDrones(this);
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
@@ -1775,14 +1784,23 @@ export default class DigTest extends Phaser.Scene {
 		const emit = this.sparkleTimer > 90;
 		if (emit) this.sparkleTimer = 0;
 		// ayuda: si hay un par fusionable y lleva un rato sin fusionarlo, esas dos gemas titilan
-		const pair = tut.done("merge") ? this.tutMergePair() : null;
+		// (sin aprender a fusionar: el par titila siempre, para que se note que esas dos van juntas)
+		const learned = tut.done("merge");
+		const pair = this.tutMergePair(learned ? -1 : this.tutPrefer);
 		const key = pair ? pair.join(",") : "";
 		if (key !== this.pairKey) { this.pairKey = key; this.pairSince = Math.max(this.pairSince, time - PAIR_HINT_MS / 2); }
-		const hintPair = pair && !this.drag && time - this.pairSince > PAIR_HINT_MS ? pair : null;
+		const hintPair = pair && !this.drag && (!learned ? tut.done("power") : time - this.pairSince > PAIR_HINT_MS) ? pair : null;
+		// arrastrando: las gemas iguales (donde se puede fusionar) laten en verde
+		const dragColor = this.drag ? this.tokens[this.drag.from]?.color ?? -1 : -1;
 		for (let i = 0; i <= CORE; i++) {
 			const t = this.tokens[i];
 			const glow = this.slotGlow[i];
 			if (!t || this.drag?.from === i) { glow.setAlpha(0); continue; }
+			if (dragColor >= 0 && i < SLOTS && t.color === dragColor && dragColor + 1 < GEM_TYPES.length && this.slotOpen[i] && !this.slotBlocked(i)) {
+				const beat = 0.5 + 0.5 * Math.sin(time / 110);
+				glow.setFillStyle(0x9dff6b, 1).setAlpha(0.35 + 0.45 * beat).setScale(1.12 + 0.12 * beat);
+				continue;
+			}
 			if (hintPair && (hintPair[0] === i || hintPair[1] === i)) {
 				const blink = 0.5 + 0.5 * Math.sin(time / 160);
 				glow.setFillStyle(0xffffff, 1).setAlpha(0.1 + 0.55 * blink).setScale(1.1 + 0.15 * blink);
@@ -1860,6 +1878,13 @@ export default class DigTest extends Phaser.Scene {
 		}
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
+		if (!this.mergedNow && !tut.done("merge")) {
+			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
+			this.tutPrefer = landed ? to : from;
+			this.tutShown.delete("merge");
+			this.tutHintAt = this.time.now + 450 - TUT_MERGE_GAP;
+			this.lastInputAt = this.time.now - TUT_FIRST;
+		}
 		this.mergedNow = false;
 		const r = this.slotRect(landed ? to : from);
 		this.tweens.add({
@@ -3610,17 +3635,10 @@ export default class DigTest extends Phaser.Scene {
 		const k = final ? 7 : 140 / GLYPH_BOX;
 		const t1 = this.add.image(W / 2, 430 + DY, final ? "skullIcon" : "icoWarn").setTint(final ? 0xffffff : 0xff3b30)
 			.setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
-		const pct = this.add.text(16, 0, `${Math.round(SAFE_THROTTLE * 100)}%`, {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", stroke: "#000000", strokeThickness: 6
-		}).setOrigin(0.5);
-		const t2 = this.add.container(W / 2, 510 + DY, [this.glyph(pct.x - pct.width / 2 - 18, 0, "icoDown", 0xffffff, 32), pct])
-			.setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
 			onComplete: () => this.shakeCam(300, 0.008) });
 		this.tweens.add({ targets: t1, scale: 1.06 * k, duration: 220, yoyo: true, repeat: 3, delay: 300 });
-		this.tweens.add({ targets: t2, alpha: 1, duration: 250, delay: 350 });
-		this.tweens.add({ targets: [t1, t2], alpha: 0, y: "-=30", delay: 2200, duration: 400,
-			onComplete: () => { t1.destroy(); t2.destroy(); } });
+		this.tweens.add({ targets: t1, alpha: 0, y: "-=30", delay: 2200, duration: 400, onComplete: () => t1.destroy() });
 	}
 
 	// =====================================================================
@@ -4402,11 +4420,46 @@ export default class DigTest extends Phaser.Scene {
 
 	private mergeBoost(type: number, slot = -1) {
 		this.boostMs = Math.min(this.boostMs + MERGE_BOOST_MS + 150 * tierOf(type), 8000);   // máx. 8 s acumulados
+		this.boostPeak = this.boostMs;
 		this.tweens.add({ targets: this.speedText, scale: 1.25, duration: 90, yoyo: true });
+		if (slot >= 0) this.boostBoltFly(slot);
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (this.grinding && rock && slot >= 0) this.mergeStrike(rock, slot, type);
 		if (slot >= 0) this.mergeZapDrones(slot, type);
+	}
+
+	/**
+	 * Turbo de fusión que se entiende: un rayo amarillo sale de la fusión, vuela al taladro y lo enciende
+	 * (destello, halo amarillo y líneas de velocidad); después sigue al velocímetro, donde un anillo se vacía.
+	 */
+	private boostBoltFly(slot: number) {
+		const s = this.slotRect(slot);
+		const tx = this.drill.x, ty = TIP_Y - VEH_H * DP * 0.45;
+		const bolt = this.glyph(s.cx, s.cy, "icoBolt", 0xffd23f, 30).setDepth(60);
+		const k = bolt.scaleX;
+		const trail = this.add.particles(0, 0, "star", {
+			follow: bolt, lifespan: 300, speed: 30, scale: { start: 0.9, end: 0 }, tint: 0xffd23f, blendMode: Phaser.BlendModes.ADD, frequency: 12
+		}).setDepth(59);
+		bolt.setScale(k * 0.4);
+		this.tweens.add({ targets: bolt, scale: k * 1.6, duration: 160, ease: "Back.easeOut" });
+		this.tweens.add({
+			targets: bolt, x: tx, y: ty, duration: 380, delay: 140, ease: "Cubic.easeIn",
+			onComplete: () => {
+				trail.stop();
+				this.time.delayedCall(320, () => trail.destroy());
+				// el taladro "se enciende"
+				const flash = this.add.ellipse(tx, ty, VEH_W * DP * 0.9, VEH_H * DP * 0.75, 0xfff2a8, 0.45).setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
+				this.tweens.add({ targets: flash, scale: 1.25, alpha: 0, duration: 340, onComplete: () => flash.destroy() });
+				this.sparkFx.explode(14, tx, TIP_Y - 10);
+				this.speedLines.explode(24);
+				this.tweens.add({ targets: bolt, scale: k * 2.4, duration: 120, yoyo: true });
+				// y sigue al velocímetro (donde queda el rayo con su anillo)
+				const bx = this.speedBolt.visible ? this.speedBolt.x : SPEEDO.x + SPEEDO.w / 2, by = this.speedText.y;
+				this.tweens.add({ targets: bolt, x: bx, y: by, scale: k, duration: 320, delay: 240, ease: "Cubic.easeInOut",
+					onComplete: () => { bolt.destroy(); this.tweens.add({ targets: this.speedBolt, scale: { from: this.speedBolt.scaleX * 1.8, to: this.speedBolt.scaleX }, duration: 220 }); } });
+			}
+		});
 	}
 
 	/** Descarga de energía desde el casillero de la fusión hasta la roca: le quita vida de golpe. */
@@ -4993,6 +5046,7 @@ export default class DigTest extends Phaser.Scene {
 			stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5).setDepth(32);
 		this.speedBolt = this.glyph(0, 0, "icoBolt", 0xffd23f, 26).setDepth(32).setVisible(false);
+		this.boostRing = this.add.graphics().setDepth(32);
 	}
 
 	private drawSpeedometer(time: number, boosting: boolean) {
@@ -5040,6 +5094,17 @@ export default class DigTest extends Phaser.Scene {
 			.setFontSize(fs(num.length > 3 || boosting ? 22 : 26));
 		this.speedText.setX(SPEEDO.x + SPEEDO.w / 2 - (boosting ? 10 : 0));
 		this.speedBolt.setVisible(boosting).setPosition(this.speedText.x + this.speedText.width / 2 + 11, this.speedText.y);
+		// turbo: halo amarillo detrás del taladro y anillo alrededor del rayo que se vacía con el tiempo que queda
+		const left = boosting && this.boostPeak > 0 ? Phaser.Math.Clamp(this.boostMs / this.boostPeak, 0, 1) : 0;
+		this.boostAura.setAlpha(boosting ? (0.18 + 0.12 * Math.sin(time / 70)) * (0.4 + 0.6 * left) : 0)
+			.setScale(1 + 0.04 * Math.sin(time / 50));
+		const rg = this.boostRing; rg.clear();
+		if (boosting) {
+			const bx = this.speedBolt.x, by = this.speedBolt.y, rr = 19;
+			rg.lineStyle(4, 0x000000, 0.5); rg.strokeCircle(bx, by, rr);
+			rg.lineStyle(4, 0xffd23f, 1); rg.beginPath();
+			rg.arc(bx, by, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left, false); rg.strokePath();
+		}
 	}
 
 	/** Más oscuro cuanto más hondo; los faros se notan a medida que baja la luz. */
@@ -5147,8 +5212,11 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// 2. fusionar: arrastrar una gema sobre otra igual
 		if (!tut.done("merge")) {
-			const pair = this.tutMergePair();
-			if (!pair || !wait("merge")) return;
+			const pair = this.tutMergePair(this.tutPrefer);
+			if (!pair) return;
+			// insiste: aunque toque otras cosas (palanca, rocas), vuelve a enseñarlo; solo espera un poco tras cada toque
+			const since = now - Math.max(this.lastInputAt, this.tutStart);
+			if (since < (this.tutShown.has("merge") ? TUT_MERGE_AFTER_TOUCH : TUT_FIRST) || now - this.tutHintAt < TUT_MERGE_GAP) return;
 			this.tutShown.add("merge");
 			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
 			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]!.color);
@@ -5185,7 +5253,16 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Dos casilleros con gemas iguales que se pueden fusionar (o null). */
-	private tutMergePair(): [number, number] | null {
+	private tutMergePair(prefer = -1): [number, number] | null {
+		if (prefer >= 0 && prefer < SLOTS) {
+			const a = this.tokens[prefer];
+			if (a && this.slotOpen[prefer] && this.canDrag(prefer) && a.color + 1 < GEM_TYPES.length) {
+				for (let j = 0; j < SLOTS; j++) {
+					const b = this.tokens[j];
+					if (j !== prefer && b && b.color === a.color && this.slotOpen[j] && !this.slotBlocked(j)) return [prefer, j];
+				}
+			}
+		}
 		for (let i = 0; i < SLOTS; i++) {
 			const a = this.tokens[i];
 			if (!a || !this.slotOpen[i] || !this.canDrag(i) || a.color + 1 >= GEM_TYPES.length) continue;
