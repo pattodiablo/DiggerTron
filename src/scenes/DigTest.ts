@@ -637,7 +637,8 @@ export default class DigTest extends Phaser.Scene {
 	private lockHintAt = 0;           // próxima vez que la manito puede señalar un candado comprable
 	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
 	private pairSince = 0;
-	private tutPrefer = -1;            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
+	private tutPrefer = -1;
+	private tutLast = "";             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
 	private boostPeak = 0;            // boostMs al empezar/recargar el turbo (para el anillo que se vacía)
 	private boostAura!: Phaser.GameObjects.Ellipse;
 	private boostRing!: Phaser.GameObjects.Graphics;
@@ -807,7 +808,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -1938,7 +1939,7 @@ export default class DigTest extends Phaser.Scene {
 		const pair = this.tutMergePair(learned ? -1 : this.tutPrefer);
 		const key = pair ? pair.join(",") : "";
 		if (key !== this.pairKey) { this.pairKey = key; this.pairSince = Math.max(this.pairSince, time - PAIR_HINT_MS / 2); }
-		const hintPair = pair && !this.drag && (!learned ? tut.done("power") : time - this.pairSince > PAIR_HINT_MS) ? pair : null;
+		const hintPair = pair && !this.drag && (!learned || time - this.pairSince > PAIR_HINT_MS) ? pair : null;
 		// arrastrando: las gemas iguales (donde se puede fusionar) laten en verde
 		const dragColor = this.drag ? this.tokens[this.drag.from]?.color ?? -1 : -1;
 		for (let i = 0; i <= CORE; i++) {
@@ -5480,26 +5481,27 @@ export default class DigTest extends Phaser.Scene {
 		const idle = now - Math.max(this.lastInputAt, this.tutHintAt, this.tutStart);
 		const wait = (step: string) => idle >= (this.tutShown.has(step) ? TUT_IDLE : TUT_FIRST);
 
-		// 1. power: subir la palanca
-		if (!tut.done("power")) {
-			if (!wait("power")) return;
+		// Al comienzo, con las primeras gemas, la manito enseña PRIMERO a unir las iguales; si tampoco subió la palanca,
+		// se turnan: fusión → palanca → fusión… La fusión insiste hasta que la logre (aunque toque otras cosas).
+		const mergePair = tut.done("merge") ? null : this.tutMergePair(this.tutPrefer);
+		const powerTodo = !tut.done("power");
+		if (mergePair && (!powerTodo || this.tutLast !== "merge")) {
+			const since = now - Math.max(this.lastInputAt, this.tutStart);
+			if (since < (this.tutShown.has("merge") ? TUT_MERGE_AFTER_TOUCH : TUT_FIRST) || now - this.tutHintAt < TUT_MERGE_GAP) return;
+			this.tutShown.add("merge"); this.tutLast = "merge";
+			const a = this.slotRect(mergePair[0]), b = this.slotRect(mergePair[1]);
+			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[mergePair[0]]!.color);
+			return;
+		}
+		// palanca: subirla
+		if (powerTodo) {
+			if (!wait("power") && !(mergePair && now - this.tutHintAt >= TUT_MERGE_GAP)) return;
 			const cx = LEVER_X + LEVER_W / 2;
-			this.tutShown.add("power");
+			this.tutShown.add("power"); this.tutLast = "power";
 			this.dragHand(cx, this.leverY(0) + HANDLE_H / 2, cx, this.leverY(0.85) + HANDLE_H / 2);
 			return;
 		}
-		// 2. fusionar: arrastrar una gema sobre otra igual
-		if (!tut.done("merge")) {
-			const pair = this.tutMergePair(this.tutPrefer);
-			if (!pair) return;
-			// insiste: aunque toque otras cosas (palanca, rocas), vuelve a enseñarlo; solo espera un poco tras cada toque
-			const since = now - Math.max(this.lastInputAt, this.tutStart);
-			if (since < (this.tutShown.has("merge") ? TUT_MERGE_AFTER_TOUCH : TUT_FIRST) || now - this.tutHintAt < TUT_MERGE_GAP) return;
-			this.tutShown.add("merge");
-			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
-			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]!.color);
-			return;
-		}
+		if (!tut.done("merge")) return;   // sin par todavía: esperar a que haya dos iguales
 		// avisos de una sola vez: bicho en el tablero, modificador listo, tablero atascado (la trituradora ya se enseña sola)
 		if (!tut.done("bug")) {
 			const i = this.boardBugs.findIndex(b => b && b.ready);
