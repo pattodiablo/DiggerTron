@@ -7,6 +7,7 @@
 import { t as tl } from "./I18n";
 import { poki } from "./Poki";
 import assetPackUrl from "../../static/assets/asset-pack.json";
+import { daily } from "./Daily";
 import { progress } from "./Progress";
 import { save } from "./Upgrades";
 import { PROGRESS_LIMITS } from "./DigTest";
@@ -127,7 +128,13 @@ export default class Preload extends Phaser.Scene {
 	private startGame() {
 		poki.loadingFinished();
 		const snap = progress.load(PROGRESS_LIMITS);
-		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins });
+		// premios por volver (Daily.ts): con cofre del día o monedas de ausencia se pasa primero por el taller
+		const sv = save.get();
+		const newPlayer = !snap && sv.coins === 0 && Object.values(sv.lv).every(v => v === 0) && sv.ownedPaints.length === 1 && sv.ownedBits.length === 1;
+		const world = snap?.stage === "garage" ? snap.carry.world : snap?.stage === "dig" ? snap.dig.world : 1;
+		const { offline } = daily.start(world, newPlayer);
+		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins, offline });
+		else if (daily.available() || offline > 0) this.scene.start("Garage", { welcome: true, resume: snap?.stage === "dig" ? snap.dig : null, offline });
 		else if (snap?.stage === "dig") this.scene.start("DigTest", { resume: snap.dig });
 		else this.scene.start("DigTest", {});
 	}

@@ -71,6 +71,7 @@ import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, GAME_H, GAME_W } from "./Screen";
 import { BossDrones, DRONE_BITE } from "./BossDrones";
+import { daily } from "./Daily";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -728,6 +729,7 @@ export default class DigTest extends Phaser.Scene {
 	private resumeFrom = -1;           // al retomar: filas por encima ya se excavaron (no se crean rocas/gemas ahí)
 	private resumeRock: { row: number; hpFrac: number } | null = null;
 	private lastSaveAt = 0;
+	private giftAt = 0;                // próxima vez que se mira si hay regalos del cofre diario para entregar
 
 	constructor() {
 		super("DigTest");
@@ -788,7 +790,7 @@ export default class DigTest extends Phaser.Scene {
 			}
 		}
 		this.coins = save.get().coins;   // las monedas se guardan entre partidas (y la tienda las gasta)
-		this.resumeFrom = -1; this.resumeRock = null; this.lastSaveAt = 0;
+		this.resumeFrom = -1; this.resumeRock = null; this.lastSaveAt = 0; this.giftAt = 0;
 		if (resume) this.applyResume(resume);
 
 		this.cameras.main.setBackgroundColor(worldTheme(this.world).sky);
@@ -1035,7 +1037,9 @@ export default class DigTest extends Phaser.Scene {
 	update(time: number, delta: number) {
 		const dt = delta / 1000;
 		save.syncCoins(this.coins);
-		if (time - this.lastSaveAt > SAVE_EVERY) { this.lastSaveAt = time; progress.flush(); }
+		if (time - this.lastSaveAt > SAVE_EVERY) { this.lastSaveAt = time; progress.flush(); daily.touch(); }
+		if (!this.giftAt) this.giftAt = time + 2200;   // primer regalo: cuando el taladro ya está en su lugar
+		else if (time > this.giftAt) { this.giftAt = time + 1500; this.deliverGift(); }
 		this.updateCrusher(delta);
 		this.updateLaser(time, dt);
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
@@ -1995,6 +1999,54 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Primera vez que se crea un tipo de gema: rayos de luz, estrella, confeti. */
+	/**
+	 * Regalos del cofre diario (Daily.ts): el taladro los trae y salen de él de a uno.
+	 * Gema / gema rara: entra llena a un casillero libre (la rara es la siguiente a la mejor que tienes: ¡descubrimiento!).
+	 * Gema de broca: se guarda hasta que la broca esté gastada (menos de la mitad) y entonces cae al tablero.
+	 * Sin casillero libre se espera.
+	 */
+	private deliverGift() {
+		const gifts = daily.gifts();
+		if (!gifts.length || this.exiting || this.towing) return;
+		const free = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i) && !this.boardRepairs[i]);
+		const sx = W / 2, sy = TIP_Y - 160 + this.dropY;
+		if (gifts.includes("bitGem") && this.bitHp < 0.5) {
+			daily.takeGift("bitGem");
+			this.dropRepairGem(sx, sy, true);
+			return;
+		}
+		const g = gifts.find(k => k === "gem" || k === "rareGem");
+		if (!g || free < 0) return;
+		daily.takeGift(g);
+		let best = 0;
+		this.unlocked.forEach((u, i) => { if (u && i < FINAL_GEM) best = i; });
+		// buena: la mejor que ya tienes (mínimo Lv.2) · rara: la siguiente (mínimo Lv.3), sin llegar al Diamante
+		const type = g === "rareGem" ? Math.min(Math.max(best + 1, 2), FINAL_GEM - 1) : Math.min(Math.max(best, 1), FINAL_GEM - 1);
+		const isNew = !this.unlocked[type];
+		if (isNew) { this.unlocked[type] = true; this.unlockRow[type] = Math.floor(this.depthPx / T); }
+		this.tokens[free] = { color: type, charge: 1 };
+		this.arriving[free] += 1;
+		const r = this.slotRect(free);
+		const img = this.add.image(sx, sy, gemKey(type)).setDepth(40).setScale(0.3);
+		const glow = this.add.image(sx, sy, "softGlow").setTint(TIER_COLORS[tierOf(type)]).setBlendMode(Phaser.BlendModes.ADD).setDepth(39).setScale(0.3);
+		sfx.play("discover");
+		this.starFx.setParticleTint(TIER_COLORS[tierOf(type)]); this.starFx.explode(16, sx, sy);
+		this.tweens.add({ targets: [img, glow], y: sy - 120, scale: 1.2, duration: 380, ease: "Back.easeOut" });
+		this.tweens.add({
+			targets: [img, glow], x: r.cx, y: r.cy, scale: 0.6, delay: 520, duration: 480, ease: "Cubic.easeIn",
+			onComplete: () => {
+				img.destroy(); glow.destroy();
+				this.arriving[free] = Math.max(0, this.arriving[free] - 1);
+				sfx.play("gem", type);
+				this.updateSlots();
+				if (this.tokens[free]?.color === type) {
+					if (isNew) this.discoverFx(free, type);
+					else this.tweens.add({ targets: this.slotFill[free], scale: 1.5, duration: 140, yoyo: true });
+				}
+			}
+		});
+	}
+
 	private discoverFx(slot: number, type: number) {
 		if (type !== FINAL_GEM) sfx.play("discover");   // la gema final ya tiene su propio sonido
 		const r = this.slotRect(slot);
