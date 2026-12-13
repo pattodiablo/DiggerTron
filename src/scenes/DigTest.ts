@@ -1369,7 +1369,7 @@ export default class DigTest extends Phaser.Scene {
 		this.handleShadow.setY(y + 8);
 		if (t > 0) { this.stopLeverHint(); tut.mark("power"); }
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
-		this.handleText.setText(t === 0 ? "off" : `power\n${Math.round(t * 100)}%`)
+		this.handleText.setText(t === 0 ? "off" : "power")   // sin %: la altura de la palanca ya lo dice
 			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
 		if (changed && t === 0) this.shakeCam(80, 0.002);
 		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
