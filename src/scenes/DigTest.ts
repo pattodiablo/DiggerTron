@@ -147,6 +147,9 @@ const TIER_COLORS = [0xb4b2a9, 0x97c459, 0x378add, 0x7f77dd, 0xef9f27, 0xe24b4a,
 const TIER_NAMES = ["Común", "Poco común", "Rara", "Épica", "Legendaria", "Mítica", "Divina"];
 const tierOf = (t: number) => Math.floor(t / 3);
 const pips = (t: number) => `Lv.${tierOf(t) + 1}`;
+/** Íconos dibujados: lado de la textura y qué carácter reemplaza cada uno (iconPop). */
+const GLYPH_BOX = 72;
+const GLYPH_KEYS: Record<string, string> = { "★": "icoStar", "✕": "icoCross", "▲": "icoUp", "▼": "icoDown", "♨": "icoHot", "⚠": "icoWarn", "⚡": "icoBolt" };
 const LV_FONT = '"Arial Black", Arial, sans-serif';   // en Geo el "1" parece "7": los Lv.N van en Arial   // nivel de la gema (Pat: "Lv.N" en vez de puntitos)
 const gemKey = (t: number) => gemEra > 0 ? `gem${t}_e${settingOf(gemEra)}` : `gem${t}`;   // engarzadas: otra textura
 const CHARGE_PER_GEM = 0.1;          // cada gema recolectada suma 10 % de carga
@@ -502,7 +505,7 @@ interface WorldGem { img: Phaser.GameObjects.Image; row: number; type: number; g
 interface Rock {
 	img: Phaser.GameObjects.Image; crack: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics;
 	row: number; x: number; hp: number; maxHp: number; hitT: number;
-	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Text;
+	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Container;   // avisos con íconos dibujados (♨▼ / ▼▼)
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
 }
@@ -595,7 +598,7 @@ export default class DigTest extends Phaser.Scene {
 	// bichos
 	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
 	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
-	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Text } | null)[] = [];
+	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics } | null)[] = [];
 	private bugTipShown = false;
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
 
@@ -685,6 +688,7 @@ export default class DigTest extends Phaser.Scene {
 	private handleIcon!: Phaser.GameObjects.Image;
 	private speedNeedle!: Phaser.GameObjects.Graphics;
 	private speedText!: Phaser.GameObjects.Text;
+	private speedBolt!: Phaser.GameObjects.Image;   // rayo del turbo junto a los m/s (antes "⚡" de la fuente del sistema)
 	private noFuelOn = false;
 	private speedShown = 0;       // m/s suavizado
 	private lastDepthPx = 0;
@@ -1315,10 +1319,9 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: ghost, y: y1, alpha: { from: 0.55, to: 0 }, duration: 900, ease: "Cubic.easeOut",
 			repeat: -1, repeatDelay: 350 });
 		const ly = this.leverY(0) - 6;
-		const label = this.add.text(cx, ly, tut.done("power") ? "▲▲" : "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(22), color: "#ffd23f", align: "center",
-			stroke: "#000000", strokeThickness: 6, lineSpacing: -4
-		}).setOrigin(0.5, 1).setDepth(40);
+		const label = this.add.container(cx, ly, [
+			this.glyph(0, -36, "icoUp", 0xffd23f, 24), this.glyph(0, -14, "icoUp", 0xffd23f, 24)
+		]).setDepth(40).setVisible(tut.done("power"));
 		this.tweens.add({ targets: label, y: ly - 16, duration: 380, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.tweens.add({ targets: [this.handle, this.handleText, this.handleShadow, this.handleIcon], scaleX: 1.07, scaleY: 1.07,
 			duration: 420, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -2062,11 +2065,11 @@ export default class DigTest extends Phaser.Scene {
 		this.starFx.setParticleTint(tierCol);
 		this.time.delayedCall(250, () => this.starFx.explode(10, r.cx, r.cy));
 		// estrella de "nueva" pegada al casillero
-		const badge = this.add.text(r.cx, r.y + 6, "★", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(38), color: "#ffd23f", stroke: "#1a0f0d", strokeThickness: 6
-		}).setOrigin(0.5).setDepth(83).setScale(0).setAngle(-8);
-		badge.setX(Phaser.Math.Clamp(r.cx, badge.width / 2 + 6, W - badge.width / 2 - 6));
-		this.tweens.add({ targets: badge, scale: 1.15, duration: 260, delay: 150, ease: "Back.easeOut" });
+		// dibujada: el "★" de la fuente del sistema salía como otro carácter (en una Mac, "复")
+		const badge = this.glyph(r.cx, r.y + 6, "icoStar", 0xffd23f, 52).setDepth(83).setAngle(-8);
+		badge.setX(Phaser.Math.Clamp(r.cx, 34, W - 34)).setScale(0);
+		const badgeS = 52 / GLYPH_BOX * 1.15;
+		this.tweens.add({ targets: badge, scale: badgeS, duration: 260, delay: 150, ease: "Back.easeOut" });
 		this.tweens.add({ targets: badge, angle: 8, duration: 180, yoyo: true, repeat: 3, delay: 400 });
 		this.tweens.add({ targets: badge, y: badge.y - 30, alpha: 0, delay: 1700, duration: 400, onComplete: () => badge.destroy() });
 		// la gema se balancea y el contador de la colección late
@@ -2080,10 +2083,12 @@ export default class DigTest extends Phaser.Scene {
 	/** "Cambio de marcha": la gema nueva sube la velocidad máxima; se muestra junto al velocímetro con un empujón. */
 	private gearUp(ratio: number) {
 		const { x, y, w } = SPEEDO;
-		const t = this.add.text(x + w / 2, y - 8, `▲ ×${ratio.toFixed(1)}`, {
+		const num = this.add.text(14, 0, `×${ratio.toFixed(1)}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#7ff6ff", align: "center",
-			stroke: "#0a0e14", strokeThickness: 6, lineSpacing: -2
-		}).setOrigin(0.5, 1).setDepth(60).setScale(0.3);
+			stroke: "#0a0e14", strokeThickness: 6
+		}).setOrigin(0.5, 1);
+		const arrow = this.glyph(num.x - num.width / 2 - 14, -num.height / 2, "icoUp", 0x7ff6ff, 24);
+		const t = this.add.container(x + w / 2, y - 8, [arrow, num]).setDepth(60).setScale(0.3);
 		this.tweens.add({ targets: t, scale: 1, duration: 260, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 1100, duration: 450, onComplete: () => t.destroy() });
 		this.tweens.add({ targets: this.speedText, scale: 1.35, duration: 120, yoyo: true, repeat: 2 });
@@ -2103,9 +2108,7 @@ export default class DigTest extends Phaser.Scene {
 			this.gearUp(1 / k);
 			// más potente: la palanca baja y se invita a subirla
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
-			const arrow = this.add.text(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 6, "▲", {
-				fontFamily: FONT, fontSize: fs(34), color: "#7ff6ff", stroke: "#000000", strokeThickness: 5
-			}).setOrigin(0.5, 1).setDepth(40);
+			const arrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0x7ff6ff, 38).setDepth(40);
 			this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 300, yoyo: true, repeat: 3,
 				onComplete: () => arrow.destroy() });
 		}
@@ -2133,9 +2136,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		const r = this.slotRect(slot);
 		const hp = bugHp(b.row);
-		const hpText = this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
-		}).setOrigin(1, 1).setDepth(36);
+		const hpText = this.add.graphics().setDepth(36);
 		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({
@@ -2185,9 +2186,7 @@ export default class DigTest extends Phaser.Scene {
 		// entra caminando desde el costado de la pantalla
 		const r = this.slotRect(slot);
 		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
-		const hpText = this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffb3a7", stroke: "#3a1f1c", strokeThickness: 3
-		}).setOrigin(1, 1).setDepth(36);
+		const hpText = this.add.graphics().setDepth(36);
 		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({ targets: img, y: { from: r.cy - 6, to: r.cy + 6 }, duration: 90, yoyo: true, repeat: 4 });
@@ -2245,7 +2244,7 @@ export default class DigTest extends Phaser.Scene {
 			const t = time / 1000 + i * 1.7;
 			bug.img.setPosition(r.cx + Math.sin(t * 1.3) * 12, r.cy + Math.cos(t * 0.9) * 8)
 				.setAngle(Math.sin(t * 1.3 + Math.PI / 2) * 25 + Math.sin(time / 45) * 4);
-			bug.hpText.setText("●".repeat(bug.hp) + "○".repeat(bug.maxHp - bug.hp));
+			this.drawBugPips(bug.hpText, r.x + r.w - 6, r.y + r.h - 6, bug.hp, bug.maxHp);
 		});
 	}
 
@@ -3285,9 +3284,7 @@ export default class DigTest extends Phaser.Scene {
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
-		const dpsText = this.add.text(x, -300, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#000000", strokeThickness: 4
-		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
+		const dpsText = this.rockWarnIcons(x, -300, 22);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
 		this.rocks.push(rock);
@@ -3322,9 +3319,7 @@ export default class DigTest extends Phaser.Scene {
 		const crack = this.add.image(x, -900, "crack1").setOrigin(0.5, 0).setScale(crackScale).setDepth(3.1).setVisible(false);
 		const bar = this.add.graphics().setDepth(6);
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
-		const dpsText = this.add.text(x, -900, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#000000", strokeThickness: 5
-		}).setOrigin(0.5, 0).setDepth(ROCK_BAR_DEPTH);
+		const dpsText = this.rockWarnIcons(x, -900, 26);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
@@ -3611,13 +3606,15 @@ export default class DigTest extends Phaser.Scene {
 	private bossBanner(final = false) {
 		sfx.play(final ? "finalAlert" : "bossAlert");
 		// el guardián usa una calavera dibujada (no depende de la fuente del dispositivo)
-		const k = final ? 7 : 1;
-		const t1 = (final ? this.add.image(W / 2, 430 + DY, "skullIcon") : this.add.text(W / 2, 430 + DY, "⚠", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(110), color: "#ff3b30", stroke: "#1a0000", strokeThickness: 10
-		})).setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
-		const t2 = this.add.text(W / 2, 510 + DY, `▼ ${Math.round(SAFE_THROTTLE * 100)}%`, {
+		// el triángulo de alerta también es dibujado ("⚠" dependía de la fuente del dispositivo)
+		const k = final ? 7 : 140 / GLYPH_BOX;
+		const t1 = this.add.image(W / 2, 430 + DY, final ? "skullIcon" : "icoWarn").setTint(final ? 0xffffff : 0xff3b30)
+			.setOrigin(0.5).setDepth(66).setScale(3 * k).setAlpha(0);
+		const pct = this.add.text(16, 0, `${Math.round(SAFE_THROTTLE * 100)}%`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", stroke: "#000000", strokeThickness: 6
-		}).setOrigin(0.5).setDepth(66).setAlpha(0);
+		}).setOrigin(0.5);
+		const t2 = this.add.container(W / 2, 510 + DY, [this.glyph(pct.x - pct.width / 2 - 18, 0, "icoDown", 0xffffff, 32), pct])
+			.setDepth(66).setAlpha(0);
 		this.tweens.add({ targets: t1, scale: k, alpha: 1, duration: 260, ease: "Back.easeOut",
 			onComplete: () => this.shakeCam(300, 0.008) });
 		this.tweens.add({ targets: t1, scale: 1.06 * k, duration: 220, yoyo: true, repeat: 3, delay: 300 });
@@ -4165,7 +4162,7 @@ export default class DigTest extends Phaser.Scene {
 		if (r.hp <= 0 || y > ROCK_BAR_MAX_Y) return;
 		const grindingThis = this.grinding && this.blockingRock() === r;
 		const hot = this.overheatMs > 0 && grindingThis, redHot = r.red && !r.green && grindingThis && this.throttle > SAFE_THROTTLE + 0.001;
-		if (hot || redHot) r.dpsText.setPosition(r.x, Math.min(y + 6, ROCK_BAR_MAX_Y)).setVisible(true).setText(hot ? "♨ ▼" : "▼ ▼").setColor("#ff6b5e");
+		if (hot || redHot) { r.dpsText.setPosition(r.x, Math.min(y + 6, ROCK_BAR_MAX_Y)).setVisible(true); this.setRockWarn(r, hot); }
 	}
 
 	/** Barra de vida del guardián final, arriba de la pantalla (a Pat le gusta esta): siempre visible mientras está en pantalla;
@@ -4181,7 +4178,7 @@ export default class DigTest extends Phaser.Scene {
 		g.lineStyle(ready ? 3 + 2 * pulse : 2, ready ? LASER_COLOR : 0xff4a3a, ready ? 0.6 + 0.4 * pulse : 0.9);
 		g.strokeRoundedRect(bx - 3, by - 3, w + 6, bh + 6, 5);
 		const grindingThis = this.grinding && this.blockingRock() === r;
-		if (this.overheatMs > 0 && grindingThis) r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true).setText("♨ ▼").setColor("#ff6b5e");
+		if (this.overheatMs > 0 && grindingThis) { r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true); this.setRockWarn(r, true); }
 	}
 
 	private breakRock(r: Rock) {
@@ -4995,6 +4992,7 @@ export default class DigTest extends Phaser.Scene {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5).setDepth(32);
+		this.speedBolt = this.glyph(0, 0, "icoBolt", 0xffd23f, 26).setDepth(32).setVisible(false);
 	}
 
 	private drawSpeedometer(time: number, boosting: boolean) {
@@ -5038,8 +5036,10 @@ export default class DigTest extends Phaser.Scene {
 		}
 		const color = boosting ? 0xffd23f : v > max * 2 / 3 ? 0xff8a70 : 0xffffff;
 		const num = v < 10 ? v.toFixed(1) : String(Math.round(v));
-		this.speedText.setText(`${num} m/s${boosting ? "⚡" : ""}`).setColor(css(color))
+		this.speedText.setText(`${num} m/s`).setColor(css(color))
 			.setFontSize(fs(num.length > 3 || boosting ? 22 : 26));
+		this.speedText.setX(SPEEDO.x + SPEEDO.w / 2 - (boosting ? 10 : 0));
+		this.speedBolt.setVisible(boosting).setPosition(this.speedText.x + this.speedText.width / 2 + 11, this.speedText.y);
 	}
 
 	/** Más oscuro cuanto más hondo; los faros se notan a medida que baja la luz. */
@@ -5116,10 +5116,13 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Icono que salta y se desvanece (reemplaza a los avisos de texto). */
 	private iconPop(x: number, y: number, icon: string, color: string, size = 36) {
-		const t = this.add.text(x, y, icon, {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke: "#000000", strokeThickness: 6, align: "center"
-		}).setOrigin(0.5).setDepth(85).setScale(0.3);
-		this.tweens.add({ targets: t, scale: 1, duration: 160, ease: "Back.easeOut" });
+		const key = GLYPH_KEYS[icon];
+		const t = key ? this.glyph(x, y, key, Phaser.Display.Color.HexStringToColor(color).color, size * 1.25).setDepth(85)
+			: this.add.text(x, y, icon, {
+				fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke: "#000000", strokeThickness: 6, align: "center"
+			}).setOrigin(0.5).setDepth(85);
+		const s1 = t.scaleX; t.setScale(s1 * 0.3);
+		this.tweens.add({ targets: t, scale: s1, duration: 160, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t, y: y - 40, alpha: 0, delay: 500, duration: 400, onComplete: () => t.destroy() });
 	}
 
@@ -5346,6 +5349,82 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/**
+	 * Íconos chicos dibujados (★ ✕ ▲ ▼ ♨ ⚠ ⚡): blancos con borde negro, se tiñen con setTint.
+	 * Antes eran caracteres de texto; Geo no los trae y cada dispositivo ponía su propia fuente
+	 * (en la Mac de Pat la estrella salía como "复").
+	 */
+	private buildGlyphTextures() {
+		if (this.textures.exists("icoStar")) return;
+		const B = GLYPH_BOX, c = B / 2, O = 7;   // O = grosor del borde negro
+		const solid = (key: string, path: (ctx: CanvasRenderingContext2D) => void, extra?: (ctx: CanvasRenderingContext2D) => void) =>
+			this.canvasTex(key, B, B, ctx => {
+				ctx.lineJoin = "round"; ctx.lineCap = "round";
+				ctx.beginPath(); path(ctx); ctx.closePath();
+				ctx.lineWidth = O * 2; ctx.strokeStyle = "#000"; ctx.stroke();
+				ctx.fillStyle = "#fff"; ctx.fill();
+				extra?.(ctx);
+			}, false);
+		const lines = (key: string, w: number, path: (ctx: CanvasRenderingContext2D) => void) =>
+			this.canvasTex(key, B, B, ctx => {
+				ctx.lineJoin = "round"; ctx.lineCap = "round";
+				ctx.beginPath(); path(ctx);
+				ctx.lineWidth = w + O * 2; ctx.strokeStyle = "#000"; ctx.stroke();
+				ctx.lineWidth = w; ctx.strokeStyle = "#fff"; ctx.stroke();
+			}, false);
+		solid("icoStar", ctx => {
+			for (let i = 0; i < 10; i++) {
+				const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 12 : 27;
+				ctx.lineTo(c + Math.cos(a) * rr, c + 2 + Math.sin(a) * rr);
+			}
+		});
+		lines("icoCross", 9, ctx => { ctx.moveTo(c - 15, c - 15); ctx.lineTo(c + 15, c + 15); ctx.moveTo(c + 15, c - 15); ctx.lineTo(c - 15, c + 15); });
+		solid("icoUp", ctx => { ctx.moveTo(c, c - 18); ctx.lineTo(c + 22, c + 15); ctx.lineTo(c - 22, c + 15); });
+		solid("icoDown", ctx => { ctx.moveTo(c, c + 18); ctx.lineTo(c + 22, c - 15); ctx.lineTo(c - 22, c - 15); });
+		solid("icoBolt", ctx => {
+			[[6, -27], [-14, 3], [-1, 3], [-6, 27], [15, -5], [2, -5], [9, -27]].forEach(([x, y]) => ctx.lineTo(c + x, c + y));
+		});
+		solid("icoWarn", ctx => { ctx.moveTo(c, c - 24); ctx.lineTo(c + 27, c + 22); ctx.lineTo(c - 27, c + 22); }, ctx => {
+			ctx.fillStyle = "#1a0000";
+			ctx.beginPath(); ctx.moveTo(c - 4, c - 10); ctx.lineTo(c + 4, c - 10); ctx.lineTo(c + 2.5, c + 7); ctx.lineTo(c - 2.5, c + 7); ctx.closePath(); ctx.fill();
+			ctx.beginPath(); ctx.arc(c, c + 14, 3.6, 0, Math.PI * 2); ctx.fill();
+		});
+		lines("icoHot", 5, ctx => {   // ♨: cuenco con tres vapores
+			ctx.moveTo(c - 22, c + 6); ctx.quadraticCurveTo(c, c + 34, c + 22, c + 6);
+			for (const dx of [-10, 0, 10]) {
+				ctx.moveTo(c + dx, c + 6);
+				ctx.bezierCurveTo(c + dx - 7, c - 2, c + dx + 7, c - 10, c + dx, c - 20);
+			}
+		});
+	}
+
+	/** Ícono dibujado de `size` px, teñido. */
+	private glyph(x: number, y: number, key: string, tint: number, size: number) {
+		return this.add.image(x, y, key).setTint(tint).setScale(size / GLYPH_BOX);
+	}
+
+	/** Avisos sobre una roca: ♨▼ (sobrecalentado) o ▼▼ (jefe rojo con demasiada potencia). */
+	private rockWarnIcons(x: number, y: number, size: number) {
+		const a = this.glyph(-size * 0.6, size / 2, "icoDown", 0xff6b5e, size), b = this.glyph(size * 0.6, size / 2, "icoDown", 0xff6b5e, size);
+		return this.add.container(x, y, [a, b]).setDepth(ROCK_BAR_DEPTH).setVisible(false);
+	}
+
+	private setRockWarn(r: Rock, hot: boolean) {
+		(r.dpsText.list[0] as Phaser.GameObjects.Image).setTexture(hot ? "icoHot" : "icoDown");
+	}
+
+	/** Vida del bicho: puntitos llenos/vacíos alineados a la derecha (x, y = esquina inferior derecha). */
+	private drawBugPips(g: Phaser.GameObjects.Graphics, x: number, y: number, hp: number, maxHp: number) {
+		g.clear();
+		const rr = 5, step = 13;
+		for (let i = 0; i < maxHp; i++) {
+			const px = x - rr - (maxHp - 1 - i) * step, py = y - rr;
+			g.fillStyle(0x3a1f1c, 1); g.fillCircle(px, py, rr + 2);
+			if (i < hp) { g.fillStyle(0xffb3a7, 1); g.fillCircle(px, py, rr); }
+			else { g.lineStyle(2, 0xffb3a7, 1); g.strokeCircle(px, py, rr - 1); }
+		}
+	}
+
+	/**
 	 * Calavera de alerta del guardián, en pixel art (15×15, se escala con NEAREST).
 	 * Antes era el carácter "☠" del sistema, que según el dispositivo se veía al revés o distinto.
 	 */
@@ -5390,6 +5469,7 @@ export default class DigTest extends Phaser.Scene {
 	 */
 	private buildFinalBossTexture() {
 		this.buildSkullTexture();
+		this.buildGlyphTextures();
 		if (this.textures.exists(FINAL_BOSS_TEX)) return;
 		const BW = 115, BH = 92;
 		const pal = ["#2b2c33", "#4f515c", "#737684", "#9a9daa", "#c4c6d0", "#e1e3ea"];
