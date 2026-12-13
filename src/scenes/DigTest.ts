@@ -224,6 +224,10 @@ const LASER_HAND_EVERY = 25000;    // …y luego cada tanto
 const PAIR_HINT_MS = 9000;        // un par fusionable sin fusionar durante este tiempo → las dos gemas titilan
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
+const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
+// regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
+const FREE_LOCK_MIN = 240000;
+const FREE_LOCK_MAX = 360000;
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 const TUT_MERGE_AFTER_TOUCH = 1400; // fusión sin aprender: tras tocar algo, la manito vuelve a los 1,4 s
@@ -680,6 +684,11 @@ export default class DigTest extends Phaser.Scene {
 	private lockPlates: Phaser.GameObjects.Graphics[] = [];   // placa de metal de los casilleros cerrados
 	private lockTexts: Phaser.GameObjects.Text[] = [];
 	private lockCoins: Phaser.GameObjects.Image[] = [];
+	private lockGlowG!: Phaser.GameObjects.Graphics;          // marco dorado que late y barrita de monedas de cada candado
+	private lockCanPrev: boolean[] = [];                       // para el destello cuando un candado pasa a ser comprable
+	private freeLockMs = 0;                                    // tiempo excavando desde el último candado regalado
+	private freeLockGoal = 0;
+	private lockBreaking = -1;                                 // casillero que se está rompiendo solo (regalo)
 
 	// HUD / debug
 	private coinIcon!: Phaser.GameObjects.Image;
@@ -765,7 +774,8 @@ export default class DigTest extends Phaser.Scene {
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
-		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];   // la escena se reutiliza al reiniciar
+		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];
+		this.lockCanPrev = Array(SLOTS).fill(false); this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
@@ -1138,6 +1148,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 
 		this.updateLocks(time);
+		if (moving && !stalled && !this.laserDive) this.tickFreeLock(delta);
 		this.autoCore(delta);
 		this.rescueCheck(delta);
 		this.rescaleLeverOnCoreChange();
@@ -1443,16 +1454,135 @@ export default class DigTest extends Phaser.Scene {
 		return { x, y, w: sw, h: sh, cx: x + sw / 2, cy: y + sh / 2 };
 	}
 
-	/** Abre los casilleros cuyo candado ya se alcanzó por profundidad. */
-	/** Candados: los que ya puedes pagar laten y su precio se pone verde. */
+	/** Candados: los que ya puedes pagar laten con un marco dorado y su precio se pone verde;
+	 *  los demás muestran una barrita que se llena con las monedas (sin números). */
 	private updateLocks(time: number) {
+		const g = this.lockGlowG;
+		g?.clear();
 		for (let i = 0; i < SLOTS; i++) {
 			if (this.slotOpen[i]) { if (this.lockPlates[i]?.visible && !this.tweens.isTweening(this.lockPlates[i])) this.lockPlates[i].setVisible(false); continue; }
-			const can = this.coins >= this.lockPrice(i);
+			if (i === this.lockBreaking) continue;
+			const price = this.lockPrice(i);
+			const can = this.coins >= price;
 			this.lockTexts[i].setColor(can ? "#9dff6b" : "#e6e9ec");
 			this.lockCoins[i].setAlpha(can ? 1 : 0.6);
-			this.lockImgs[i].setScale(can ? 1 + 0.08 * Math.sin(time / 160 + i) : 1).setAlpha(can ? 1 : 0.75);
+			this.lockImgs[i].setScale(can ? 1.08 + 0.12 * Math.sin(time / 140 + i) : 1).setAlpha(can ? 1 : 0.75);
+			this.lockImgs[i].setAngle(can ? 6 * Math.sin(time / 90 + i) * Math.max(0, Math.sin(time / 700 + i)) : 0);
+			if (!g) continue;
+			const r = this.slotRect(i);
+			if (can) {
+				// marco dorado que late + brillo que recorre la placa
+				const k = 0.5 + 0.5 * Math.sin(time / 200 + i);
+				g.lineStyle(7, 0xf2c94c, 0.18 + 0.22 * k); g.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+				g.lineStyle(3, 0xffe08a, 0.65 + 0.35 * k); g.strokeRoundedRect(r.x, r.y, r.w, r.h, 8);
+				const sweep = ((time / 1400 + i * 0.37) % 1.6) - 0.3;   // franja diagonal de luz, pasa y espera
+				if (sweep > 0 && sweep < 1) {
+					const sx = r.x + 6 + (r.w - 18) * sweep;
+					g.fillStyle(0xffffff, 0.13);
+					g.fillTriangle(sx, r.y + 5, sx + 12, r.y + 5, sx + 4, r.y + r.h - 6);
+					g.fillTriangle(sx, r.y + 5, sx + 4, r.y + r.h - 6, sx - 8, r.y + r.h - 6);
+				}
+				if (Math.random() < 0.03) { this.starFx.setParticleTint(0xffe08a); this.starFx.explode(1, r.x + Math.random() * r.w, r.y + Math.random() * r.h); }
+				if (!this.lockCanPrev[i]) {   // recién alcanza: destello para que se note
+					this.tapHint(r.cx, r.cy, 0xf2c94c);
+					this.starFx.setParticleTint(0xf2c94c); this.starFx.explode(8, r.cx, r.cy);
+				}
+			} else {
+				// barrita de monedas: cuánto falta para poder pagarlo
+				const bw = r.w - 22, bx = r.x + 11, by = r.y + r.h - 11;
+				const f = Phaser.Math.Clamp(this.coins / price, 0, 1);
+				g.fillStyle(0x0a0e14, 0.9); g.fillRoundedRect(bx - 1, by - 1, bw + 2, 7, 3);
+				if (f > 0.02) { g.fillStyle(0xf2c94c, 1); g.fillRoundedRect(bx, by, Math.max(4, bw * f), 5, 2); g.fillStyle(0xffe08a, 1); g.fillRect(bx + 2, by + 1, Math.max(0, bw * f - 4), 1); }
+			}
+			this.lockCanPrev[i] = can;
 		}
+	}
+
+	/** Cuenta el tiempo excavando; al llegar a la meta, el candado más barato se rompe solo (regalo). */
+	private tickFreeLock(delta: number) {
+		if (this.lockBreaking >= 0 || this.exiting || this.towing || !tut.done("merge")) return;
+		this.freeLockMs += delta;
+		if (this.freeLockMs < this.freeLockGoal || this.alertLevel > 0.2) return;   // con jefe cerca, espera
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			if (this.slotOpen[i]) continue;
+			if (best < 0 || this.lockPrice(i) < this.lockPrice(best)) best = i;
+		}
+		this.freeLockMs = 0;
+		this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX);
+		if (best >= 0) this.breakLockFree(best);
+	}
+
+	/** Regalo: la placa tiembla, se agrieta en tres golpes y estalla en pedazos; el casillero queda abierto gratis. */
+	private breakLockFree(i: number) {
+		this.lockBreaking = i;
+		const r = this.slotRect(i);
+		const plate = this.lockPlates[i], lock = this.lockImgs[i];
+		const cracks = this.add.graphics({ x: r.cx, y: r.cy }).setDepth(30.3);
+		const glow = this.add.rectangle(r.cx, r.cy, r.w, r.h, 0xffe08a, 0).setDepth(30.25);
+		lock.setScale(1).setAngle(0);
+		// grietas que salen de un punto, más largas en cada golpe
+		const ox = Phaser.Math.Between(-8, 8), oy = Phaser.Math.Between(-6, 6);
+		const dirs = [-2.6, -1.4, -0.3, 0.7, 1.9, 2.9].map(a => a + Math.random() * 0.4);
+		const crackStep = (n: number) => {
+			cracks.clear();
+			const len = [0.35, 0.65, 1][n] * Math.min(r.w, r.h) * 0.62;
+			for (const [k, a] of dirs.entries()) {
+				if (n === 0 && k % 2) continue;
+				let x = ox, y = oy;
+				const pts = [{ x, y }];
+				for (let s = 1; s <= 4; s++) {
+					const aa = a + (s % 2 ? 0.35 : -0.35) * (k % 2 ? 1 : -1);
+					x += Math.cos(aa) * len / 4; y += Math.sin(aa) * len / 4;
+					pts.push({ x: Phaser.Math.Clamp(x, -r.w / 2 + 3, r.w / 2 - 3), y: Phaser.Math.Clamp(y, -r.h / 2 + 3, r.h / 2 - 3) });
+				}
+				const line = (w: number, c: number, al: number) => {
+					cracks.lineStyle(w, c, al); cracks.beginPath(); cracks.moveTo(pts[0].x, pts[0].y);
+					for (const q of pts.slice(1)) cracks.lineTo(q.x, q.y);
+					cracks.strokePath();
+				};
+				line(4, 0xffe08a, 0.35); line(2, 0x0a0e14, 1);
+			}
+			glow.setFillStyle(0xffe08a, 0.12 + n * 0.08);
+			this.tweens.add({ targets: [plate, cracks, glow], x: `+=${n % 2 ? -5 : 5}`, duration: 45, yoyo: true, repeat: 3 });
+			this.tweens.add({ targets: lock, angle: { from: -14, to: 14 }, duration: 60, yoyo: true, repeat: 2, onComplete: () => lock.setAngle(0) });
+			this.burstFx.setParticleTint(0x8e969f); this.burstFx.explode(4 + n * 3, r.cx + ox, r.cy + oy);
+			sfx.play("rockHit", 0.4 + n * 0.25);
+		};
+		// aviso: brillo dorado alrededor antes del primer golpe
+		this.tapHint(r.cx, r.cy, 0xf2c94c);
+		[350, 950, 1550].forEach((t, n) => this.time.delayedCall(t, () => crackStep(n)));
+		this.time.delayedCall(2150, () => {
+			this.slotOpen[i] = true;
+			this.lockBreaking = -1;
+			this.lockTexts[i].setVisible(false); this.lockCoins[i].setVisible(false);
+			plate.setVisible(false); cracks.destroy(); glow.destroy();
+			// pedazos de la placa que salen volando
+			for (let k = 0; k < 10; k++) {
+				const sx = r.x + (k % 4 + 0.5) * r.w / 4, sy = r.y + (Math.floor(k / 4) + 0.5) * r.h / 3;
+				const sw = Phaser.Math.Between(10, 20), sh = Phaser.Math.Between(8, 16);
+				const shard = this.add.graphics({ x: sx, y: sy }).setDepth(36);
+				shard.fillStyle(0x23272d, 1); shard.fillTriangle(-sw / 2, -sh / 2 + 2, sw / 2, -sh / 2, 0, sh / 2 + 2);
+				shard.fillStyle(0x3b4149, 1); shard.fillTriangle(-sw / 2, -sh / 2, sw / 2, -sh / 2, 0, sh / 2);
+				shard.fillStyle(0x8e969f, 1); shard.fillRect(-sw / 2 + 2, -sh / 2, sw - 6, 2);
+				const dx = (sx - r.cx) * 2.2 + Phaser.Math.Between(-30, 30);
+				this.tweens.add({ targets: shard, x: sx + dx, duration: 650, ease: "Quad.easeOut" });
+				this.tweens.add({ targets: shard, y: sy - Phaser.Math.Between(30, 70), duration: 220, ease: "Quad.easeOut",
+					onComplete: () => this.tweens.add({ targets: shard, y: sy + 140, alpha: 0, duration: 430, ease: "Quad.easeIn", onComplete: () => shard.destroy() }) });
+				this.tweens.add({ targets: shard, angle: Phaser.Math.Between(-300, 300), duration: 650 });
+			}
+			this.tweens.killTweensOf(lock);
+			this.tweens.add({ targets: lock, y: lock.y - 60, alpha: 0, angle: 360, scale: 1.7, duration: 650, ease: "Cubic.easeOut", onComplete: () => lock.setVisible(false) });
+			const flashR = this.add.rectangle(r.cx, r.cy, r.w, r.h, 0xffffff, 0.8).setDepth(35);
+			this.tweens.add({ targets: flashR, alpha: 0, duration: 300, onComplete: () => flashR.destroy() });
+			for (const [d, s] of [[0, 2.4], [120, 3.2]]) {
+				const ring = this.add.circle(r.cx, r.cy, 30).setStrokeStyle(5, 0xf2c94c, 1).setDepth(36);
+				this.tweens.add({ targets: ring, scale: s, alpha: 0, delay: d, duration: 550, onComplete: () => ring.destroy() });
+			}
+			this.starFx.setParticleTint(0xf2c94c); this.starFx.explode(22, r.cx, r.cy);
+			this.shakeCam(180, 0.006);
+			sfx.play("rockBreak"); sfx.play("unlock");
+		});
 	}
 
 	/** Tocar un candado: si alcanzan las monedas, se paga y se abre. */
@@ -1470,6 +1600,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.coins -= price;
 		this.slotOpen[i] = true;
+		tut.mark("lock");
 		sfx.play("pay");
 		const r = this.slotRect(i);
 		// las monedas "pagan": vuelan del HUD al candado
@@ -1701,12 +1832,13 @@ export default class DigTest extends Phaser.Scene {
 				.on("pointerdown", (p: Phaser.Input.Pointer) => {
 					if (i < SLOTS && this.boardBugs[i]) this.squashBug(i);
 					else if (i < SLOTS && this.boardRepairs[i]) this.popRepairGem(i);
-					else if (i < SLOTS && !this.slotOpen[i]) this.tryBuySlot(i);
+					else if (i < SLOTS && !this.slotOpen[i]) { if (i !== this.lockBreaking) this.tryBuySlot(i); }
 					else this.startDrag(i, p);
 				});
 		}
 
 		this.slotFrameG = this.add.graphics().setDepth(33);
+		this.lockGlowG = this.add.graphics().setDepth(32.5);
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
 		this.sparkles = this.add.particles(0, 0, "px", {
 			speed: { min: 10, max: 40 }, lifespan: 600, scale: { start: 1, end: 0 }, alpha: { start: 1, end: 0 },
@@ -5234,9 +5366,10 @@ export default class DigTest extends Phaser.Scene {
 		// candado: si alcanza para el más barato, la manito lo señala de vez en cuando (no siempre)
 		const lock = this.cheapestAffordableLock();
 		if (lock < 0) { this.lockHintAt = 0; return; }
-		if (this.lockHintAt === 0) { this.lockHintAt = now + LOCK_HINT_FIRST; return; }
+		const newbie = !tut.done("lock");
+		if (this.lockHintAt === 0) { this.lockHintAt = now + (newbie ? 1500 : LOCK_HINT_FIRST); return; }
 		if (now < this.lockHintAt || now - this.lastInputAt < 1500) return;
-		this.lockHintAt = now + LOCK_HINT_EVERY;
+		this.lockHintAt = now + (newbie ? LOCK_HINT_NEWBIE : LOCK_HINT_EVERY);
 		this.tutHintAt = now + 1900;
 		const r = this.slotRect(lock);
 		this.tapHand(r.cx, r.cy);
