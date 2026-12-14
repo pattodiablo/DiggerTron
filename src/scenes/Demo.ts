@@ -20,6 +20,7 @@ export interface DemoData {
 }
 
 const SW = 540, SH = 380;            // tamaño lógico de la mini escena
+const BTN_READY_MS = 900;         // los botones no responden antes (aparecen animados)
 const K = 1.2, FW = SW * K, FH = SH * K;   // se dibuja agrandada: tamaño real del "televisor"
 const VEH_W = 80, VEH_H = 202, TIP_X = 40.5;
 
@@ -42,7 +43,7 @@ export default class Demo extends Phaser.Scene {
 		this.shownAt = this.time.now;
 		centerView(this);
 		const dim = this.add.rectangle(-SIDE, 0, FULL_W, GAME_H, 0x05080d, 0.72).setOrigin(0).setInteractive();
-		dim.on("pointerdown", () => { if (this.time.now - this.shownAt > 1400) this.close(); });
+		// tocar afuera NO cierra (los jugadores tocan muchas veces seguidas y la cerraban sin querer): solo los botones
 
 		// marco metálico del televisor
 		const g = this.add.graphics();
@@ -71,8 +72,8 @@ export default class Demo extends Phaser.Scene {
 			: this.add.text(0, -4, "OK", { fontFamily: "Arial Black", fontSize: "40px", color: "#3a2600" }).setOrigin(0.5);
 		if (chk instanceof Phaser.GameObjects.Image) chk.setScale(64 / Math.max(chk.width, chk.height));
 		this.btn = this.add.container(cx, by, [ring, disc, chk]).setSize(130, 130).setInteractive({ useHandCursor: true }).setAlpha(0);
-		this.btn.on("pointerdown", () => this.close());
-		this.tweens.add({ targets: this.btn, alpha: 1, duration: 300, delay: 900 });
+		this.btn.on("pointerup", () => this.close());
+		this.tweens.add({ targets: this.btn, alpha: 1, duration: 300, delay: BTN_READY_MS - 200 });
 
 		// "saltar" (arriba a la derecha del televisor): flechas ▶▶| dibujadas; cierra y no muestra más tarjetas
 		const sk = this.add.graphics();
@@ -84,7 +85,9 @@ export default class Demo extends Phaser.Scene {
 		sk.fillTriangle(-4, -14, -4, 10, 16, -2);
 		sk.fillRect(18, -14, 6, 24);
 		const skip = this.add.container(cx + FW / 2 - 40, cy - FH / 2 - 62, [sk]).setSize(100, 70).setInteractive({ useHandCursor: true });
-		skip.on("pointerdown", () => this.close(true));
+		skip.on("pointerup", () => this.close(true));
+		skip.setAlpha(0);
+		this.tweens.add({ targets: skip, alpha: 1, duration: 300, delay: BTN_READY_MS - 200 });
 
 		// entrada
 		const all = [g, glass, this.stage];
@@ -99,7 +102,8 @@ export default class Demo extends Phaser.Scene {
 	}
 
 	private close(skipAll = false) {
-		if (this.closing) return;
+		// los botones recién responden tras BTN_READY_MS (un toque que venía de antes no la cierra)
+		if (this.closing || this.time.now - this.shownAt < BTN_READY_MS) return;
 		this.closing = true;
 		sfx.play("drop");
 		const cb = this.d.onClose;
