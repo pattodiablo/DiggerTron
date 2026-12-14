@@ -273,6 +273,7 @@ const BOSS_EVERY = 120;             // m entre jefes (± BOSS_JITTER)
 const BOSS_JITTER = 15;
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
 const RED_GREEN_AT = 0.45;          // al bajar de este % de vida, la roca se pone verde
+const LEVER_MAX_RED = 0.95;         // desde aquí la palanca cuenta como "a fondo" (carril rojo)
 const SAFE_THROTTLE = 0.6;          // por encima de esto, la roca roja calienta el taladro
 // PALANCA SEMIAUTOMÁTICA (Pat, 14 dic): quien la deja arriba y se olvida choca con los jefes y funde gemas.
 // Si nadie la toca por AUTO_IDLE_MS, baja sola y suave a AUTO_TARGET (zona segura). Si se acerca un jefe rojo,
@@ -4844,6 +4845,13 @@ export default class DigTest extends Phaser.Scene {
 			z.fillStyle(0x6fd16f, 0.35 + 0.15 * Math.sin(time / 200));
 			z.fillRoundedRect(LEVER_X + 4, top, LEVER_W - 8, bottom - top, 10);
 			z.lineStyle(3, 0x6fd16f, 1); z.lineBetween(LEVER_X - 4, top, LEVER_X + LEVER_W + 4, top);
+		}
+		// palanca a fondo (Pat, 14 dic): todo el carril de la palanca se pone rojo y late (más daño, pero calienta contra jefes)
+		if (this.throttle >= LEVER_MAX_RED && !this.mergeGate) {
+			const top = UI_Y + 4, bottom = UI_Y + UI_H - 4;
+			z.fillStyle(0xff3b2f, 0.4 + 0.18 * Math.sin(time / 140));
+			z.fillRoundedRect(LEVER_X + 4, top, LEVER_W - 8, bottom - top, 10);
+			z.lineStyle(3, 0xff5a4a, 0.9); z.strokeRoundedRect(LEVER_X + 4, top, LEVER_W - 8, bottom - top, 10);
 		}
 	}
 
