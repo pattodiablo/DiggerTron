@@ -953,6 +953,7 @@ export default class DigTest extends Phaser.Scene {
 		this.restoreRockHp();
 		this.buildCrusher();
 		this.buildDrillButton();
+		this.startCountdown(1300);
 		this.heatG = this.add.graphics().setDepth(9);
 		this.bitG = this.add.graphics().setDepth(34.2);
 		this.buildGauges();
@@ -1352,6 +1353,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Cada frame: el impulso se gasta solo; sin pareja posible en el tablero, avance mínimo. */
 	private updateMomentum(dt: number) {
 		if (this.laserDive || this.exiting || this.towing) return;
+		if (this.countdownLeft > 0) { this.countdownLeft -= dt * 1000; if (this.throttle > 0) this.setThrottle(0, true); return; }
 		const floor = MIN_MOMENTUM;
 		let t = this.throttle;
 		if (t > floor) t = Math.max(floor, t - MOMENTUM_DECAY * dt);
@@ -5142,6 +5144,23 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private settingsOpen = false;
+	private countdownLeft = 0;   // ms de cuenta regresiva que faltan (se descuenta en updateMomentum)
+
+	/** simpleversion: al empezar cada nivel, cuenta regresiva 3, 2, 1 y el taladro arranca solo con la velocidad mínima. */
+	private startCountdown(delay: number) {
+		this.countdownLeft = delay + 3000;
+		[3, 2, 1].forEach((n, k) => {
+			this.time.delayedCall(delay + k * 1000, () => {
+				const t = this.add.text(W / 2, H * 0.36, String(n), {
+					fontFamily: FONT, fontStyle: "bold", fontSize: fs(150), color: "#ffd23f", stroke: "#0a0e14", strokeThickness: 12
+				}).setOrigin(0.5).setDepth(150).setScale(0.3);
+				sfx.play("click");
+				this.tweens.add({ targets: t, scale: 1, duration: 260, ease: "Back.easeOut" });
+				this.tweens.add({ targets: t, alpha: 0, scale: 1.4, delay: 650, duration: 300, onComplete: () => t.destroy() });
+			});
+		});
+		this.time.delayedCall(delay + 3000, () => { this.shakeCam(160, 0.004); sfx.play("land"); });
+	}
 
 	/** simpleversion: un solo botón de ajustes (engranaje) en lugar de los de sonido y música; abre un panel y pausa el juego. */
 	private buildSettingsButton(bx: number) {
