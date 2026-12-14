@@ -28,19 +28,23 @@ const localBackend: StoreBackend = {
 	},
 };
 
+// Esta rama (simpleversion) guarda con su propio prefijo para no pisar la partida de main
+// (las dos versiones comparten el mismo dominio y por tanto el mismo localStorage).
+const KEY_PREFIX = "simpleversion:";
+
 let backend: StoreBackend = localBackend;
 
 export function setStoreBackend(b: StoreBackend) { backend = b; }
 
 export const store = {
-	get: (key: string) => backend.get(key),
-	set: (key: string, value: string) => backend.set(key, value),
-	remove: (key: string) => backend.remove(key),
+	get: (key: string) => backend.get(KEY_PREFIX + key),
+	set: (key: string, value: string) => backend.set(KEY_PREFIX + key, value),
+	remove: (key: string) => backend.remove(KEY_PREFIX + key),
 	/** Lee JSON; null si no hay nada o está corrupto. */
 	getJson<T = unknown>(key: string): T | null {
-		const raw = backend.get(key);
+		const raw = backend.get(KEY_PREFIX + key);
 		if (!raw) return null;
 		try { return JSON.parse(raw) as T; } catch { return null; }
 	},
-	setJson: (key: string, value: unknown) => backend.set(key, JSON.stringify(value)),
+	setJson: (key: string, value: unknown) => backend.set(KEY_PREFIX + key, JSON.stringify(value)),
 };
