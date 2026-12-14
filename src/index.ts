@@ -8,7 +8,7 @@ import Garage from "./scenes/Garage";
 import Demo from "./scenes/Demo";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
-import { GAME_H, VIEW_W, WIDE, measureViewW } from "./scenes/Screen";
+import { GAME_H, VIEW_W, WIDE, fitViewW } from "./scenes/Screen";
 
 class Boot extends Phaser.Scene {
 
@@ -53,7 +53,7 @@ window.addEventListener('load', async function () {
 	// Reajustar en cuanto cambia el alto visible (barras del navegador, giro, iframe).
 	// En pantallas anchas el lienzo además sigue el ancho del contenedor (p. ej. pantalla completa en Poki).
 	const refit = () => {
-		const vw = WIDE ? measureViewW() : 0;
+		const vw = WIDE ? fitViewW() : 0;
 		if (vw && vw !== game.scale.width) game.scale.setGameSize(vw, GAME_H);
 		game.scale.refresh();
 	};

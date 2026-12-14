@@ -45,10 +45,18 @@ export function measureViewW(): number {
 	return Math.min(MAX_VIEW_W, vw - (vw % 2));
 }
 
-/** Ancho inicial del lienzo. */
-export const VIEW_W = measureViewW();
+const RAW_VIEW_W = measureViewW();
 /** ¿Esta pantalla puede ensancharse? (empezó más ancha que 9:16: PC, iPad). En móvil vertical, no. */
-export const WIDE = VIEW_W > GAME_W;
+export const WIDE = RAW_VIEW_W > GAME_W;
+/** HUD a los costados (PC horizontal, iPad apaisado): el minimapa, la palanca, las barras y las monedas salen
+ *  de la columna de juego y el tablero y el taladro crecen. Necesita WIDE_MIN_W de lienzo: si la ventana se
+ *  angosta después, el lienzo no baja de ahí (quedan franjas arriba y abajo en vez de cortar los paneles). */
+export const WIDE_MIN_W = 1240;
+export const WIDE_UI = RAW_VIEW_W >= WIDE_MIN_W;
+/** Ancho de lienzo para el contenedor actual, respetando el mínimo del HUD a los costados. */
+export const fitViewW = () => WIDE_UI ? Math.max(WIDE_MIN_W, measureViewW()) : measureViewW();
+/** Ancho inicial del lienzo. */
+export const VIEW_W = fitViewW();
 /** Máximo de píxeles lógicos a cada lado de la zona de juego: lo que hay que cubrir con mundo (0 en móvil). */
 export const SIDE = WIDE ? (MAX_VIEW_W - GAME_W) / 2 : 0;
 /** Ancho máximo del lienzo (para velos y texturas que van de borde a borde). */
