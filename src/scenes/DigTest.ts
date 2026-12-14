@@ -283,11 +283,11 @@ const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 
 // INDICADORES DEL TALADRO (13 dic, Pat: nadie entendía las barras sueltas): un solo panel del HUD sobre el núcleo
 // con tres columnas iguales — casco | broca | calor —, cada una con su ícono dibujado arriba y su barra vertical.
 const BARS_CX = CORE_BOX.x + CORE_BOX.w / 2;
-const GAUGE_COL = 56, GAUGE_PAD = 9;                                    // ancho de cada columna y margen del panel
+const GAUGE_COL = WL ? 64 : 56, GAUGE_PAD = 9;                                    // ancho de cada columna y margen del panel
 const GAUGE_W = GAUGE_COL * 3 + GAUGE_PAD * 2;
-// WL: el panel va al costado izquierdo, bajo las monedas
-const GAUGE_PANEL = WL ? { x: -28 - GAUGE_W, y: 150, w: GAUGE_W, h: 190 } : { x: BARS_CX - GAUGE_W / 2, y: 414 + DY, w: GAUGE_W, h: 190 };
-const GAUGE_BAR_W = 22, GAUGE_BAR_H = 108;
+// WL (propuesta de Pat, 14 dic): panel alto a la izquierda del tablero, del mismo alto que él, con barras largas
+const GAUGE_PANEL = WL ? { x: MATCH_X - 16 - GAUGE_W, y: UI_Y, w: GAUGE_W, h: UI_H } : { x: BARS_CX - GAUGE_W / 2, y: 414 + DY, w: GAUGE_W, h: 190 };
+const GAUGE_BAR_W = WL ? 28 : 22, GAUGE_BAR_H = WL ? UI_H - 66 - 22 : 108;
 /** Barra de la columna i (0 casco, 1 broca, 2 calor). El ícono va centrado en y - 30 (las animaciones de reparación vuelan ahí). */
 const gaugeBar = (i: number) => ({ x: GAUGE_PANEL.x + GAUGE_PAD + GAUGE_COL * i + (GAUGE_COL - GAUGE_BAR_W) / 2, y: GAUGE_PANEL.y + 66, w: GAUGE_BAR_W, h: GAUGE_BAR_H });
 const BIT_BAR = gaugeBar(1);
@@ -855,7 +855,7 @@ export default class DigTest extends Phaser.Scene {
 		if (resume) this.applyResume(resume);
 
 		this.cameras.main.setBackgroundColor(worldTheme(this.world).sky);
-		centerView(this, side => this.fitVignette(side));
+		centerView(this, side => { this.fitVignette(side); this.placeCorners(side); });
 		this.buildTerrainTexture();
 		this.buildSpriteTextures();
 		this.buildFinalBossTexture();
@@ -5117,6 +5117,14 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private settingsOpen = false;
+	private gearBtn?: Phaser.GameObjects.Container;
+
+	/** WL: monedas en la esquina de arriba a la izquierda y engranaje en la de la derecha (siguen el ancho del lienzo). */
+	private placeCorners(side: number) {
+		if (!WL) return;
+		if (this.gearBtn?.scene) this.gearBtn.setX(W + side - 50);
+		if (this.coinText?.scene) this.layoutCoinHud();
+	}
 
 	/** Engranaje arriba a la izquierda (en lugar de los botones de sonido y música; M y B siguen andando):
 	 *  abre el mismo panel que el taller (efectos, música, reiniciar) + Salir. Abierto, el juego queda en pausa
@@ -5131,8 +5139,10 @@ export default class DigTest extends Phaser.Scene {
 		ic.fillStyle(PANEL, 1); ic.fillCircle(0, 0, 6);
 		const gear = this.add.container(bx, COIN_Y, [this.metalButtonBg(58), ic]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
+		this.gearBtn = gear;
+		this.placeCorners(sideNow(this));
 		const veil = this.add.rectangle(W / 2, H / 2, VW, H, 0x000000, 0.45).setDepth(199).setVisible(false);
-		const panel = buildSettingsPanel(this, 30 + SETTINGS_W / 2, COIN_Y + 44 + settingsH(true) / 2, 201, v => {
+		const panel = buildSettingsPanel(this, WL ? W / 2 : 30 + SETTINGS_W / 2, COIN_Y + 44 + settingsH(true) / 2, 201, v => {
 			if (v === this.settingsOpen) return;
 			this.settingsOpen = v;
 			veil.setVisible(v);
@@ -5263,8 +5273,8 @@ export default class DigTest extends Phaser.Scene {
 	private layoutCoinHud() {
 		const gap = 14, iw = this.coinIcon.displayWidth;
 		const total = iw + gap + this.coinText.width;
-		// WL: en el costado izquierdo, centrado sobre el panel de barras (arriba al centro lo tapa el taladro, que sube)
-		const x0 = (WL ? GAUGE_PANEL.x + GAUGE_PANEL.w / 2 : W / 2) - total / 2;
+		// WL (propuesta de Pat): arriba a la izquierda de la pantalla (arriba al centro lo tapa el taladro, que sube)
+		const x0 = WL ? -sideNow(this) + 34 : W / 2 - total / 2;
 		this.coinIcon.setX(x0 + iw / 2);
 		this.coinText.setX(x0 + iw + gap);
 	}
