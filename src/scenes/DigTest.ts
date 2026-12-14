@@ -72,7 +72,7 @@ import { HangarSides } from "./HangarSides";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
-import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, centerView, sideNow } from "./Screen";
+import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
 import { BossDrones, DRONE_BITE } from "./BossDrones";
 import { daily } from "./Daily";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
@@ -82,7 +82,11 @@ const VEH_PORTHOLE = { x: 39.6, y: 57.4 }, VEH_LAMP = { x: 31, y: 34 };
 
 // ---------- Pantalla / terreno ----------
 const W = GAME_W, H = GAME_H;
-const DY = EXTRA;                   // alto extra de esta pantalla (Screen.ts): la UI de abajo y el taladro bajan DY
+// HUD a los costados (WIDE_UI, PC horizontal): sin la columna derecha ni las barras en la columna de juego,
+// el tablero usa todo el ancho y sube WL_LIFT px junto con el taladro (las monedas salen de arriba al centro),
+// así casilleros y gemas crecen ×1,2.
+const WL = WIDE_UI, WL_LIFT = 70;
+const DY = WL ? -WL_LIFT : EXTRA;   // alto extra de esta pantalla (Screen.ts): la UI de abajo y el taladro bajan DY
 // temblor de cámara: los golpes fuertes se suavizan (Pat, dic 2026) y dejan grietas en la "lente"
 const SHAKE_SOFT_FROM = 0.004;   // hasta aquí la intensidad queda igual
 const SHAKE_MAX = 0.005;         // tope tras suavizar
@@ -104,10 +108,10 @@ const LAUNCH_ARM_SCALE = 0.53;       // el PSD de los brazos (1024 de ancho) a l
 const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte/base.psd) entra en el suelo: la punta queda dentro del agujero             // px/s en tierra con la palanca al 100 %
 
 // ---------- UI inferior ----------
-const UI_Y = 910 + DY, UI_H = 329;
+const UI_Y = 910 + DY, UI_H = 329 + (WL ? WL_LIFT : 0);
 const MATCH_X = 21, MATCH_W = 678;   // simpleversion: el tablero ocupa todo el ancho (antes 538 + la palanca)
 const BOARD_COLS = 5, BOARD_ROWS = 3;
-const LEVER_X = 571, LEVER_W = 128;
+const LEVER_X = WL ? W + 24 : 571, LEVER_W = 128;   // WL: palanca, velocímetro y minimapa a la derecha, fuera de la columna
 const RAIL_W = 50;                  // los dos rieles de la palanca
 const HANDLE_H = 148;               // alto del mango
 const LEVER_STEP = 0.05;            // la palanca encaja de 5 en 5 %
@@ -193,7 +197,9 @@ const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
 // multiplicador que se muestra: duración real respecto al Cuarzo de la 1.ª era
 const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
 // caja del núcleo (encima del tablero)
-const CORE_BOX = { x: 77, y: 735 + DY, w: 115, h: 160 };
+const CORE_BOX = WL ? { x: 70, y: 725 + DY, w: 128, h: 170 } : { x: 77, y: 735 + DY, w: 115, h: 160 };
+/** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
+const GS = WL ? 1.5 : 1.25;
 
 // ---------- Potencia del núcleo ----------
 // cada gema nueva multiplica la velocidad máxima (×1.2 por escalón): Cuarzo ×1, 5.ª gema ×2, 9.ª ×4.3, 13.ª ×8.9…
@@ -290,7 +296,9 @@ const BIT_WORN_LOSS = 0.3;          // gastada (sin romper): pierde hasta un 30 
 // con tres columnas iguales — casco | broca | calor —, cada una con su ícono dibujado arriba y su barra vertical.
 const BARS_CX = CORE_BOX.x + CORE_BOX.w / 2;
 const GAUGE_COL = 56, GAUGE_PAD = 9;                                    // ancho de cada columna y margen del panel
-const GAUGE_PANEL = { x: BARS_CX - (GAUGE_COL * 3 + GAUGE_PAD * 2) / 2, y: 414 + DY, w: GAUGE_COL * 3 + GAUGE_PAD * 2, h: 190 };
+const GAUGE_W = GAUGE_COL * 3 + GAUGE_PAD * 2;
+// WL: el panel va al costado izquierdo, bajo las monedas
+const GAUGE_PANEL = WL ? { x: -28 - GAUGE_W, y: 150, w: GAUGE_W, h: 190 } : { x: BARS_CX - GAUGE_W / 2, y: 414 + DY, w: GAUGE_W, h: 190 };
 const GAUGE_BAR_W = 22, GAUGE_BAR_H = 108;
 /** Barra de la columna i (0 casco, 1 broca, 2 calor). El ícono va centrado en y - 30 (las animaciones de reparación vuelan ahí). */
 const gaugeBar = (i: number) => ({ x: GAUGE_PANEL.x + GAUGE_PAD + GAUGE_COL * i + (GAUGE_COL - GAUGE_BAR_W) / 2, y: GAUGE_PANEL.y + 66, w: GAUGE_BAR_W, h: GAUGE_BAR_H });
@@ -425,14 +433,14 @@ const eraHeatGuard = () => Math.pow(ERA_HEAT_GUARD, gemEra);
 
 // ---------- Trituradora: arrastra una gema aquí para destruirla ----------
 // libera el casillero (para que el tablero no se atasque sin parejas) y devuelve unas monedas
-const CRUSH_BOX = { x: 478, y: 838 + DY, w: 62, h: 62 };
+const CRUSH_BOX = { x: WL ? 618 : 478, y: 838 + DY, w: 62, h: 62 };
 const crushCoins = (t: Token) => Math.max(1, Math.round((t.color + 1) * (0.3 + 0.7 * t.charge)));
 const CRUSH_HINT_AFTER = 2500;      // ms con el tablero lleno y sin parejas antes de enseñar la trituradora
 const CRUSH_HINT_EVERY = 6000;      // ms entre pistas mientras siga atascado
 
 // ---------- Mega láser (destino de las gemas finales) ----------
 const FINAL_GEM = GEM_TYPES.length - 1;   // Diamante: no se fusiona más
-const LASER_BOX = { x: CORE_BOX.x + 9, y: 620 + DY, w: 97, h: 97 };   // casillero sobre el núcleo
+const LASER_BOX = { x: CORE_BOX.x + (CORE_BOX.w - 97) / 2, y: 620 + DY, w: 97, h: 97 };   // casillero sobre el núcleo
 const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
 const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
@@ -489,7 +497,8 @@ const MOD_SCALE = 0.9;              // x daño de molienda; además no se calien
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
-const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: UI_Y - 16 - (384 + DY),   // simpleversion: sin velocímetro, el minimapa baja hasta el tablero
+const MINI_Y = WL ? 150 : 384 + DY;   // WL: en el costado hay lugar para un minimapa más alto
+const MINI = { x: LEVER_X, y: MINI_Y, w: LEVER_W, h: UI_Y - 16 - MINI_Y,   // simpleversion: sin velocímetro, el minimapa baja hasta el tablero
 	 behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
@@ -1500,7 +1509,7 @@ export default class DigTest extends Phaser.Scene {
 
 	private slotRect(i: number) {
 		if (i === CORE) {
-			const w = 97, h = 95, x = CORE_BOX.x + (CORE_BOX.w - w) / 2, y = CORE_BOX.y + 12;
+			const w = WL ? 110 : 97, h = WL ? 108 : 95, x = CORE_BOX.x + (CORE_BOX.w - w) / 2, y = CORE_BOX.y + 12;
 			return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
 		}
 		// tablero: 5 columnas × 3 filas
@@ -1727,7 +1736,7 @@ export default class DigTest extends Phaser.Scene {
 		const color = GEM_TYPES[type].color;
 		this.hiddenSlots.add(CORE);   // autoCore espera a que haya terminado
 		sfx.play("coreCrack");
-		const gem = this.add.image(r.cx, r.cy, gemKey(type)).setScale(1.25).setDepth(80).setTint(0x8a8a8a);
+		const gem = this.add.image(r.cx, r.cy, gemKey(type)).setScale(GS).setDepth(80).setTint(0x8a8a8a);
 		// 1) tiembla cada vez más y se encoge un poco (se está rompiendo)
 		this.tweens.add({ targets: gem, x: { from: r.cx - 3, to: r.cx + 3 }, duration: 40, yoyo: true, repeat: 5 });
 		this.tweens.add({ targets: gem, scale: 1.1, angle: Phaser.Math.Between(-12, 12), duration: 420, ease: "Sine.easeIn" });
@@ -1865,8 +1874,8 @@ export default class DigTest extends Phaser.Scene {
 			const r = this.slotRect(i);
 			this.drawWell(g, r.x, r.y, r.w, r.h, 14);
 			this.slotGlow.push(this.add.circle(r.cx, r.cy, 34, 0xffffff, 0).setDepth(30.5).setBlendMode(Phaser.BlendModes.ADD));
-			this.slotDim.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(1.25).setAlpha(0.22).setDepth(31).setVisible(false));
-			this.slotFill.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(1.25).setDepth(32).setVisible(false));
+			this.slotDim.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(GS).setAlpha(0.22).setDepth(31).setVisible(false));
+			this.slotFill.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(GS).setDepth(32).setVisible(false));
 			this.slotText.push(this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
 				fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 			}).setOrigin(1, 1).setDepth(33));
@@ -2035,10 +2044,10 @@ export default class DigTest extends Phaser.Scene {
 
 	private startDrag(i: number, p: Phaser.Input.Pointer) {
 		if (this.drag || !this.canDrag(i)) return;
-		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(1.5).setDepth(80);
+		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(GS * 1.2).setDepth(80);
 		this.drag = { from: i, img };
 		sfx.play("pickup");
-		this.tweens.add({ targets: img, scale: 1.65, duration: 100, yoyo: true });
+		this.tweens.add({ targets: img, scale: GS * 1.32, duration: 100, yoyo: true });
 		this.updateSlots();
 	}
 
@@ -2079,7 +2088,7 @@ export default class DigTest extends Phaser.Scene {
 		this.mergedNow = false;
 		const r = this.slotRect(landed ? to : from);
 		this.tweens.add({
-			targets: img, x: r.cx, y: r.cy, scale: 1.25, duration: landed ? 80 : 160, ease: "Cubic.easeOut",
+			targets: img, x: r.cx, y: r.cy, scale: GS, duration: landed ? 80 : 160, ease: "Cubic.easeOut",
 			onComplete: () => { img.destroy(); this.updateSlots(); }
 		});
 		this.updateSlots();
@@ -2197,7 +2206,7 @@ export default class DigTest extends Phaser.Scene {
 			this.starFx.explode(4 + Math.round(tier * 2), r.cx, r.cy);
 			// la gema salta con rebote y se acomoda girando
 			this.tweens.add({ targets: [fill, dim], scale: 1.75, duration: 170, ease: "Back.easeOut",
-				onComplete: () => this.tweens.add({ targets: [fill, dim], scale: 1.25, duration: 260, ease: "Bounce.easeOut" }) });
+				onComplete: () => this.tweens.add({ targets: [fill, dim], scale: GS, duration: 260, ease: "Bounce.easeOut" }) });
 			this.tweens.add({ targets: fill, angle: 0, duration: 420, ease: "Elastic.easeOut" });
 			// golpe de cámara proporcional al nivel
 			this.shakeCam(90 + tier * 25, 0.0025 + tier * 0.0012, false);
@@ -2260,7 +2269,7 @@ export default class DigTest extends Phaser.Scene {
 				this.updateSlots();
 				if (this.tokens[free]?.color === type) {
 					if (isNew) this.discoverFx(free, type);
-					else this.tweens.add({ targets: this.slotFill[free], scale: 1.5, duration: 140, yoyo: true });
+					else this.tweens.add({ targets: this.slotFill[free], scale: GS * 1.2, duration: 140, yoyo: true });
 				}
 			}
 		});
@@ -2447,7 +2456,7 @@ export default class DigTest extends Phaser.Scene {
 					gem.destroy(); glow.destroy();
 					this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
 					this.starFx.explode(6, r.cx, r.cy);
-					this.tweens.add({ targets: this.slotFill[slot], scale: 1.5, duration: 120, yoyo: true });
+					this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
 					this.updateSlots();
 				}
 			});
@@ -2655,7 +2664,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		if (best < 0) return;
 		const s = this.slotRect(best);
-		const ghost = this.add.image(s.cx, s.cy, gemKey(this.tokens[best]!.color)).setScale(1.25).setAlpha(0).setDepth(84);
+		const ghost = this.add.image(s.cx, s.cy, gemKey(this.tokens[best]!.color)).setScale(GS).setAlpha(0).setDepth(84);
 		const hand = this.textures.exists("tapHand") ? this.add.image(s.cx, s.cy + 14, "tapHand").setOrigin(0.4, 0).setDepth(85).setAlpha(0) : null;
 		const parts = hand ? [ghost, hand] : [ghost];
 		this.tweens.add({ targets: parts, alpha: 0.85, duration: 200 });
@@ -2836,7 +2845,7 @@ export default class DigTest extends Phaser.Scene {
 		const rays2 = this.add.image(mx, my, "rays").setDepth(65).setTint(0xffffff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.1).setAlpha(0);
 		this.tweens.add({ targets: rays, angle: 220, duration: 2200 });
 		this.tweens.add({ targets: rays2, angle: -260, duration: 2200 });
-		const ghost = this.add.image(r.cx, r.cy, gemKey(FINAL_GEM)).setDepth(67).setScale(1.25).setAlpha(0);
+		const ghost = this.add.image(r.cx, r.cy, gemKey(FINAL_GEM)).setDepth(67).setScale(GS).setAlpha(0);
 		// 1) sube al centro girando (0,2–0,9 s)
 		this.tweens.add({ targets: ghost, alpha: 1, duration: 120, delay: 150 });
 		this.tweens.add({ targets: ghost, x: mx, y: my, scale: 3.2, angle: 360, duration: 700, delay: 200, ease: "Cubic.easeOut",
@@ -2877,7 +2886,7 @@ export default class DigTest extends Phaser.Scene {
 			finish(1500);
 		} else {
 			// el láser ya estaba: la gema vuelve a su casillero
-			this.tweens.add({ targets: ghost, x: r.cx, y: r.cy, scale: 1.25, alpha: 0, delay: 1350, duration: 400, ease: "Cubic.easeIn", onComplete: () => ghost.destroy() });
+			this.tweens.add({ targets: ghost, x: r.cx, y: r.cy, scale: GS, alpha: 0, delay: 1350, duration: 400, ease: "Cubic.easeIn", onComplete: () => ghost.destroy() });
 			finish(1300);
 		}
 	}
@@ -4914,14 +4923,14 @@ export default class DigTest extends Phaser.Scene {
 		const from = this.slotRect(best), to = this.slotRect(CORE);
 		this.hiddenSlots.add(CORE);
 		if (core) this.hiddenSlots.add(best);
-		const flyUp = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(1.25).setDepth(80);
+		const flyUp = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(GS).setDepth(80);
 		this.tweens.add({
 			targets: flyUp, x: to.cx, y: to.cy, duration: 380, ease: "Cubic.easeInOut",
 			onComplete: () => { flyUp.destroy(); this.hiddenSlots.delete(CORE); this.updateSlots(); this.coreEquipped(); }
 		});
 		this.tweens.add({ targets: flyUp, scale: 1.6, duration: 190, yoyo: true });
 		if (core) {
-			const flyDown = this.add.image(to.cx, to.cy, gemKey(core.color)).setScale(1.25).setDepth(79).setAlpha(0.85);
+			const flyDown = this.add.image(to.cx, to.cy, gemKey(core.color)).setScale(GS).setDepth(79).setAlpha(0.85);
 			this.tweens.add({
 				targets: flyDown, x: from.cx, y: from.cy, duration: 380, ease: "Cubic.easeInOut",
 				onComplete: () => { flyDown.destroy(); this.hiddenSlots.delete(best); this.updateSlots(); }
@@ -5078,7 +5087,7 @@ export default class DigTest extends Phaser.Scene {
 					this.tweens.add({ targets: this.slotDim[slot], scale: { from: 0.4, to: 1.25 }, duration: 260, ease: "Back.easeOut" });
 				}
 				if (t && t === tok && t.charge >= 0.999 && this.arriving[slot] < 0.001) {
-					this.tweens.add({ targets: this.slotFill[slot], scale: 1.5, duration: 120, yoyo: true });
+					this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
 				}
 			}
 		});
@@ -5324,7 +5333,8 @@ export default class DigTest extends Phaser.Scene {
 	private layoutCoinHud() {
 		const gap = 14, iw = this.coinIcon.displayWidth;
 		const total = iw + gap + this.coinText.width;
-		const x0 = W / 2 - total / 2;
+		// WL: en el costado izquierdo, centrado sobre el panel de barras (arriba al centro lo tapa el taladro, que sube)
+		const x0 = (WL ? GAUGE_PANEL.x + GAUGE_PANEL.w / 2 : W / 2) - total / 2;
 		this.coinIcon.setX(x0 + iw / 2);
 		this.coinText.setX(x0 + iw + gap);
 	}
@@ -5779,7 +5789,7 @@ export default class DigTest extends Phaser.Scene {
 		this.clearTutHand();
 		const hand = this.add.image(x0, y0 + 26, "tapHand").setOrigin(0.4, 0).setDepth(86).setAlpha(0).setScale(1.25);
 		const ring = this.add.circle(x0, y0, 30).setStrokeStyle(5, 0xfff2a8, 1).setDepth(84).setAlpha(0);
-		const ghost = gem !== undefined ? this.add.image(x0, y0, gemKey(gem)).setScale(1.25).setDepth(85).setAlpha(0) : null;
+		const ghost = gem !== undefined ? this.add.image(x0, y0, gemKey(gem)).setScale(GS).setDepth(85).setAlpha(0) : null;
 		const objs: Phaser.GameObjects.GameObject[] = ghost ? [hand, ring, ghost] : [hand, ring];
 		this.tutObjs = objs;
 		const move = { duration: 750, delay: 520, ease: "Sine.easeInOut" };
