@@ -7,7 +7,7 @@ import { tut, type TutStep } from "./Tutorial";
 import { buildSettingsPanel, SETTINGS_W, SETTINGS_H } from "./SettingsPanel";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
-// DigTest — DiggerTron en una sola pantalla vertical (720×1280).
+// DigTest — MergeTron en una sola pantalla vertical (720×1280).
 //
 // · Terreno: tilemaps reciclados por chunks; el taladro queda fijo y el mundo sube.
 // · PALANCA de potencia (tipo acelerador de avión): arrástrala para elegir 0–100 %.
