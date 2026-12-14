@@ -145,9 +145,18 @@ const START_UNLOCKED = 1;           // solo Cuarzo al empezar
 
 // ---------- Rareza (nivel 0..6): marco de color + puntos ----------
 const TIER_COLORS = [0xb4b2a9, 0x97c459, 0x378add, 0x7f77dd, 0xef9f27, 0xe24b4a, 0xed93b1];
-const TIER_NAMES = ["Común", "Poco común", "Rara", "Épica", "Legendaria", "Mítica", "Divina"];
-const tierOf = (t: number) => Math.floor(t / 3);
-const pips = (t: number) => `Lv.${tierOf(t) + 1}`;
+const tierOf = (t: number) => Math.floor(t / 3);   // solo para los modificadores (Lv.1..7 propios)
+// Nivel de gema LINEAL (Pat): cada gema de la escalera es un nivel más, Cuarzo Lv.1 … Diamante Lv.20.
+// El color del marco/brillo avanza un paso por nivel (gris → verde → azul → violeta → naranja → rojo → rosa)
+// y los efectos crecen de forma pareja con gemStep (0 en Cuarzo … 6 en Diamante, sin saltos de a 3).
+const gemStep = (t: number) => t * (TIER_COLORS.length - 1) / (GEM_TYPES.length - 1);
+const lvColor = (t: number) => {
+	const f = gemStep(t), i = Math.min(Math.floor(f), TIER_COLORS.length - 2), k = f - i;
+	const a = TIER_COLORS[i], b = TIER_COLORS[i + 1];
+	const ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - k) + ((b >> sh) & 255) * k);
+	return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+};
+const pips = (t: number) => `Lv.${t + 1}`;
 /** Íconos dibujados: lado de la textura y qué carácter reemplaza cada uno (iconPop). */
 const GLYPH_BOX = 72;
 const GLYPH_KEYS: Record<string, string> = { "★": "icoStar", "✕": "icoCross", "▲": "icoUp", "▼": "icoDown", "♨": "icoHot", "⚠": "icoWarn", "⚡": "icoBolt" };
@@ -179,7 +188,6 @@ const softCap = (s: number) => s <= FUEL_KNEE ? s : FUEL_KNEE + (FUEL_CAP - FUEL
 const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
 // multiplicador que se muestra: duración real respecto al Cuarzo de la 1.ª era
 const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
-const gemLevel = (t: number) => Math.floor(t / 3);    // 0..6
 // caja del núcleo (encima del tablero)
 const CORE_BOX = { x: 77, y: 735 + DY, w: 115, h: 160 };
 
@@ -1343,7 +1351,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Cada fusión da impulso. */
 	private addMomentum(type: number) {
 		if (this.laserDive) return;
-		this.setThrottle(Math.min(1, this.throttle + MOMENTUM_PUSH + MOMENTUM_PUSH_TIER * tierOf(type)), true);
+		this.setThrottle(Math.min(1, this.throttle + MOMENTUM_PUSH + MOMENTUM_PUSH_TIER * gemStep(type)), true);
 		this.tweens.add({ targets: this.handleIcon, scale: 1.35, duration: 110, yoyo: true });
 	}
 
@@ -1893,7 +1901,7 @@ export default class DigTest extends Phaser.Scene {
 			const t = this.tokens[i];
 			const dim = this.slotDim[i], fill = this.slotFill[i], txt = this.slotText[i], mult = this.slotMult[i];
 			if (!t) { dim.setVisible(false); fill.setVisible(false); txt.setText(""); mult.setText(""); continue; }
-			mult.setText(pips(t.color)).setColor(css(TIER_COLORS[tierOf(t.color)]));
+			mult.setText(pips(t.color)).setColor(css(lvColor(t.color)));
 			const shown = Math.max(0, t.charge - this.arriving[i]);   // la carga sube cuando la gema llega
 			const dragging = this.drag?.from === i || this.hiddenSlots.has(i);
 			// la gema siempre se ve completa (para reconocer el tipo); la carga la marca el casillero
@@ -1912,7 +1920,7 @@ export default class DigTest extends Phaser.Scene {
 			const r = this.slotRect(i);
 			const inset = 4, h = (r.h - inset * 2) * shown;
 			const full = shown >= 0.999;
-			cg.fillStyle(full ? 0x9dff6b : TIER_COLORS[tierOf(t.color)], full ? 0.45 : 0.38);
+			cg.fillStyle(full ? 0x9dff6b : lvColor(t.color), full ? 0.45 : 0.38);
 			cg.fillRoundedRect(r.x + inset, r.y + r.h - inset - h, r.w - inset * 2, h,
 				{ tl: h > r.h - 20 ? 10 : 0, tr: h > r.h - 20 ? 10 : 0, bl: 10, br: 10 });
 			// línea brillante en la superficie del "líquido"
@@ -1925,7 +1933,7 @@ export default class DigTest extends Phaser.Scene {
 			const t = this.tokens[i];
 			if (!t) continue;
 			const r = this.slotRect(i);
-			this.slotFrameG.lineStyle(4, TIER_COLORS[tierOf(t.color)], 1);
+			this.slotFrameG.lineStyle(4, lvColor(t.color), 1);
 			this.slotFrameG.strokeRoundedRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 13);
 		}
 		const core = this.tokens[CORE];
@@ -1965,14 +1973,14 @@ export default class DigTest extends Phaser.Scene {
 				glow.setFillStyle(0xffffff, 1).setAlpha(0.1 + 0.55 * blink).setScale(1.1 + 0.15 * blink);
 				continue;
 			}
-			const lvl = tierOf(t.color);
+			const lvl = gemStep(t.color);
 			const pulse = 0.6 + 0.4 * Math.sin(time / (420 - lvl * 40) + i);
-			glow.setFillStyle(TIER_COLORS[lvl], 1).setAlpha(lvl >= 1 ? (0.08 + 0.05 * lvl) * pulse : 0).setScale(0.9 + 0.08 * lvl);
+			glow.setFillStyle(lvColor(t.color), 1).setAlpha(t.color >= 1 ? (0.08 + 0.05 * lvl) * pulse : 0).setScale(0.9 + 0.08 * lvl);
 			// destellos desde "Rara" (nivel 2); más seguidos cuanto más alto
-			if (emit && lvl >= 2 && Math.random() < 0.08 * (lvl - 1)) {
+			if (emit && lvl >= 1.5 && Math.random() < 0.08 * (lvl - 1)) {
 				const r = this.slotRect(i);
-				this.sparkles.setParticleTint(TIER_COLORS[lvl]);
-				this.sparkles.explode(lvl >= 5 ? 3 : 1, r.cx + Phaser.Math.Between(-30, 30), r.cy + Phaser.Math.Between(-30, 30));
+				this.sparkles.setParticleTint(lvColor(t.color));
+				this.sparkles.explode(1 + Math.round(lvl / 3), r.cx + Phaser.Math.Between(-30, 30), r.cy + Phaser.Math.Between(-30, 30));
 			}
 		}
 	}
@@ -1990,7 +1998,7 @@ export default class DigTest extends Phaser.Scene {
 		const charge = Math.min(1, a!.charge + b!.charge);
 		this.preview.setTexture(gemKey(next)).setPosition(r.cx, r.cy).setVisible(true);   // fantasma del resultado sobre el destino
 		this.previewText.setText(`→ ${this.unlocked[next] ? tl(GEM_TYPES[next].name) : "¿?"} ${pips(next)}`)
-			.setColor(css(TIER_COLORS[tierOf(next)])).setPosition(r.cx, r.y - 6).setVisible(true);
+			.setColor(css(lvColor(next))).setPosition(r.cx, r.y - 6).setVisible(true);
 		// que no se salga de la pantalla
 		const half = this.previewText.width / 2;
 		this.previewText.setX(Phaser.Math.Clamp(r.cx, half + 6, W - half - 6));
@@ -2084,7 +2092,7 @@ export default class DigTest extends Phaser.Scene {
 			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
 			tut.mark("merge");
 			if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
-			else sfx.play("merge", tierOf(next));
+			else sfx.play("merge", gemStep(next));
 			this.mergeFx(b, next);
 			this.mergeBoost(next, b);
 			this.maybeDropMod(b, next);
@@ -2134,8 +2142,8 @@ export default class DigTest extends Phaser.Scene {
 	/** La fusión: choque, destello, onda, chispas y la gema nueva que "salta" del casillero. */
 	private mergeFx(slot: number, type: number) {
 		const r = this.slotRect(slot);
-		const tier = tierOf(type);
-		const tierCol = TIER_COLORS[tier];
+		const tier = gemStep(type);
+		const tierCol = lvColor(type);
 		const gemCol = GEM_TYPES[type].color;
 		const fill = this.slotFill[slot], dim = this.slotDim[slot];
 		const isNew = !this.unlocked[type];
@@ -2159,11 +2167,11 @@ export default class DigTest extends Phaser.Scene {
 			});
 			// chispas (color de la gema y de la rareza) y estrellas, más cuanto más alto el nivel
 			this.burstFx.setParticleTint(gemCol);
-			this.burstFx.explode(10 + tier * 4, r.cx, r.cy);
+			this.burstFx.explode(10 + Math.round(tier * 4), r.cx, r.cy);
 			this.burstFx.setParticleTint(tierCol);
-			this.burstFx.explode(6 + tier * 3, r.cx, r.cy);
+			this.burstFx.explode(6 + Math.round(tier * 3), r.cx, r.cy);
 			this.starFx.setParticleTint(0xffffff);
-			this.starFx.explode(4 + tier * 2, r.cx, r.cy);
+			this.starFx.explode(4 + Math.round(tier * 2), r.cx, r.cy);
 			// la gema salta con rebote y se acomoda girando
 			this.tweens.add({ targets: [fill, dim], scale: 1.75, duration: 170, ease: "Back.easeOut",
 				onComplete: () => this.tweens.add({ targets: [fill, dim], scale: 1.25, duration: 260, ease: "Bounce.easeOut" }) });
@@ -2216,9 +2224,9 @@ export default class DigTest extends Phaser.Scene {
 		this.arriving[free] += 1;
 		const r = this.slotRect(free);
 		const img = this.add.image(sx, sy, gemKey(type)).setDepth(40).setScale(0.3);
-		const glow = this.add.image(sx, sy, "softGlow").setTint(TIER_COLORS[tierOf(type)]).setBlendMode(Phaser.BlendModes.ADD).setDepth(39).setScale(0.3);
+		const glow = this.add.image(sx, sy, "softGlow").setTint(lvColor(type)).setBlendMode(Phaser.BlendModes.ADD).setDepth(39).setScale(0.3);
 		sfx.play("discover");
-		this.starFx.setParticleTint(TIER_COLORS[tierOf(type)]); this.starFx.explode(16, sx, sy);
+		this.starFx.setParticleTint(lvColor(type)); this.starFx.explode(16, sx, sy);
 		this.tweens.add({ targets: [img, glow], y: sy - 120, scale: 1.2, duration: 380, ease: "Back.easeOut" });
 		this.tweens.add({
 			targets: [img, glow], x: r.cx, y: r.cy, scale: 0.6, delay: 520, duration: 480, ease: "Cubic.easeIn",
@@ -2238,7 +2246,7 @@ export default class DigTest extends Phaser.Scene {
 	private discoverFx(slot: number, type: number) {
 		if (type !== FINAL_GEM) sfx.play("discover");   // la gema final ya tiene su propio sonido
 		const r = this.slotRect(slot);
-		const tierCol = TIER_COLORS[tierOf(type)];
+		const tierCol = lvColor(type);
 		// rayos girando detrás de la gema
 		const rays = this.add.image(r.cx, r.cy, "rays").setDepth(30.6).setTint(tierCol).setBlendMode(Phaser.BlendModes.ADD)
 			.setScale(0.2).setAlpha(0);
@@ -3962,12 +3970,12 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play("bugSquash");
 	}
 
-	/** Cada fusión manda una chispa del color de la gema que revienta 1 drone (2 desde Lv.4, 3 desde Lv.6). */
+	/** Cada fusión manda una chispa del color de la gema que revienta 1 drone (2 desde Lv.10, 3 desde Lv.16). */
 	private mergeZapDrones(slot: number, type: number) {
 		if (this.drones.alive <= 0) return;
-		const tier = tierOf(type);
+		const tier = gemStep(type);
 		const targets = this.drones.pick(1 + (tier >= 3 ? 1 : 0) + (tier >= 5 ? 1 : 0), true);
-		const s = this.slotRect(slot), col = TIER_COLORS[tier];
+		const s = this.slotRect(slot), col = lvColor(type);
 		targets.forEach((d, i) => {
 			const orb = this.add.image(s.cx, s.cy, "star").setTint(col).setDepth(48).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
 			const o = { t: 0 };
@@ -4163,7 +4171,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateSlots();
 		const color = GEM_TYPES[tok.color].color;
 		const bx = W / 2, by = TIP_Y - 90 + this.drill.y;
-		sfx.play("merge", tierOf(tok.color));
+		sfx.play("merge", gemStep(tok.color));
 		this.tweens.add({
 			targets: img, x: bx, y: by, scale: 0.5, alpha: 0.2, duration: 220, ease: "Cubic.easeIn",
 			onComplete: () => {
@@ -4708,7 +4716,7 @@ export default class DigTest extends Phaser.Scene {
 
 	private mergeBoost(type: number, slot = -1) {
 		this.addMomentum(type);
-		this.boostMs = Math.min(this.boostMs + MERGE_BOOST_MS + 150 * tierOf(type), 8000);   // máx. 8 s acumulados
+		this.boostMs = Math.min(this.boostMs + MERGE_BOOST_MS + 150 * gemStep(type), 8000);   // máx. 8 s acumulados
 		this.boostPeak = this.boostMs;
 		this.tweens.add({ targets: this.speedText, scale: 1.25, duration: 90, yoyo: true });
 		if (slot >= 0) this.boostBoltFly(slot);
@@ -4753,7 +4761,7 @@ export default class DigTest extends Phaser.Scene {
 	private mergeStrike(r: Rock, slot: number, type: number) {
 		const s = this.slotRect(slot);
 		const tx = r.x, ty = r.img.y + r.img.displayHeight * 0.45;
-		const col = TIER_COLORS[tierOf(type)];
+		const col = lvColor(type);
 		const orb = this.add.image(s.cx, s.cy, gemKey(type)).setDepth(48).setScale(0.8).setBlendMode(Phaser.BlendModes.ADD);
 		const trail = this.add.particles(0, 0, "star", {
 			follow: orb, lifespan: 260, speed: 20, scale: { start: 0.8, end: 0 }, tint: col, blendMode: Phaser.BlendModes.ADD, frequency: 15
@@ -4765,7 +4773,7 @@ export default class DigTest extends Phaser.Scene {
 				trail.stop();
 				this.time.delayedCall(300, () => trail.destroy());
 				if (!this.rocks.includes(r) || r.hp <= 0) return;
-				const frac = (MERGE_STRIKE + 0.02 * tierOf(type)) * (r.final ? FINAL_ARMOR : 1);
+				const frac = (MERGE_STRIKE + 0.02 * gemStep(type)) * (r.final ? FINAL_ARMOR : 1);
 				r.hp -= r.maxHp * frac;
 				const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 				this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });
@@ -4975,7 +4983,7 @@ export default class DigTest extends Phaser.Scene {
 				const t = this.tokens[slot];
 				if (opensSlot && t === tok) {
 					const rr = this.slotRect(slot);
-					const ring = this.add.circle(rr.cx, rr.cy, 26).setStrokeStyle(4, TIER_COLORS[tierOf(tok.color)], 1).setDepth(36);
+					const ring = this.add.circle(rr.cx, rr.cy, 26).setStrokeStyle(4, lvColor(tok.color), 1).setDepth(36);
 					this.tweens.add({ targets: ring, scale: 1.9, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
 					this.tweens.add({ targets: this.slotDim[slot], scale: { from: 0.4, to: 1.25 }, duration: 260, ease: "Back.easeOut" });
 				}
@@ -5001,22 +5009,25 @@ export default class DigTest extends Phaser.Scene {
 		const colX = (c: number) => -260 + c * 130;
 		const rowY = (r: number) => -230 + r * 165;
 
-		// leyenda de rarezas
-		TIER_NAMES.forEach((n, lvl) => {
-			const lt = this.add.text(-270 + lvl * 90, -338, `Lv.${lvl + 1}\n${tl(n)}`, {
-				fontFamily: LV_FONT, fontStyle: "bold", fontSize: fs(11), color: css(TIER_COLORS[lvl]), align: "center"
-			}).setOrigin(0.5);
-			children.push(lt.setScale(Math.min(1, 86 / lt.width)));   // nombres largos (otros idiomas): se achican
-		});
+		// escalera de niveles: una franja que va del color de Lv.1 al de Lv.20 (más a la derecha, más poderosa)
+		const strip = this.add.graphics();
+		GEM_TYPES.forEach((_, i) => { strip.fillStyle(lvColor(i), 1); strip.fillRect(-250 + i * 25, -346, 25, 14); });
+		strip.lineStyle(2, 0x0a0e14, 1).strokeRect(-250, -346, 500, 14);
+		children.push(strip);
+		[[0, -262], [GEM_TYPES.length - 1, 262]].forEach(([t, x]) => children.push(this.add.text(x, -339, pips(t), {
+			fontFamily: LV_FONT, fontStyle: "bold", fontSize: 13, color: css(lvColor(t)), stroke: "#0a0e14", strokeThickness: 3
+		}).setOrigin(t ? 0 : 1, 0.5)));
 
 		GEM_TYPES.forEach((g, i) => {
-			const lvl = tierOf(i);
 			const c = i % COLS_C, r = Math.floor(i / COLS_C);
 			const x = colX(c), y = rowY(r);
-			const frame = this.add.rectangle(x, y, 74, 74, SLOT).setRounded(14).setStrokeStyle(4, TIER_COLORS[lvl], 1);
+			const frame = this.add.rectangle(x, y, 74, 74, SLOT).setRounded(14).setStrokeStyle(4, lvColor(i), 1);
 			const img = this.add.image(x, y, gemKey(i)).setScale(0.95);
 			const name = this.add.text(x, y + 46, "", { fontFamily: FONT, fontSize: fs(13), color: "#ffffff", align: "center" }).setOrigin(0.5, 0);
 			children.push(frame, img, name);
+			children.push(this.add.text(x, y - 50, pips(i), {
+				fontFamily: LV_FONT, fontStyle: "bold", fontSize: 14, color: css(lvColor(i)), stroke: "#0a0e14", strokeThickness: 4
+			}).setOrigin(0.5, 0.5));
 			// flecha "2×" hacia la siguiente gema (al final de fila, baja a la siguiente)
 			if (i + 1 < GEM_TYPES.length) {
 				const end = c === COLS_C - 1;
@@ -5433,7 +5444,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Sin lugar en el tablero: la gema vuela hacia él, choca contra el borde (que se ilumina en rojo) y se rompe en esquirlas. */
 	private bounceOffFullBoard(g: WorldGem) {
-		const color = TIER_COLORS[tierOf(g.type)];
+		const color = lvColor(g.type);
 		const tx = Phaser.Math.Clamp(g.img.x, MATCH_X + 40, MATCH_X + MATCH_W - 40), ty = UI_Y - 4;
 		this.tweens.add({
 			targets: g.img, x: tx, y: ty, scale: 0.8, duration: 380, ease: "Cubic.easeIn",
