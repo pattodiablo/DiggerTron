@@ -205,6 +205,7 @@ const MERGE_BOOST_MUL = 1.6;
 const MOMENTUM_PUSH = 0.35;         // impulso por fusión (+ MOMENTUM_PUSH_TIER por nivel de la gema creada)
 const MOMENTUM_PUSH_TIER = 0.02;
 const MOMENTUM_DECAY = 0.045;       // impulso que se pierde por segundo (de lleno a parado en ~22 s)
+const MIN_SPEED_MPS = 2.5;          // y además una velocidad real mínima en m/s, sea cual sea la capa, la broca o el casco
 const MIN_MOMENTUM = 0.25;          // velocidad mínima: sin uniones baja hasta aquí pero nunca se detiene (solo lo paran los obstáculos)        // x velocidad durante el boost
 const MERGE_BOOST_MS = 1500;        // + 150 ms por nivel de la gema creada; se acumula
 const AUTO_CORE_DELAY = 650;        // ms de calma tras una fusión/cambio antes de mover al núcleo
@@ -1131,7 +1132,8 @@ export default class DigTest extends Phaser.Scene {
 			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
 			this.burnFuel(dt);
 		} else if (moving) {
-			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			// simpleversion: nunca más lento que MIN_SPEED_MPS (en capas duras o con la broca gastada parecía detenido)
+			const adv = Math.max(MIN_SPEED_MPS * T, BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
