@@ -11,7 +11,7 @@
 //   para el LADO IZQUIERDO, pegado al borde; en el lado derecho se refleja solo.
 
 import Phaser from "phaser";
-import { GAME_H, GAME_W } from "./Screen";
+import { GAME_H, GAME_W, SIDE } from "./Screen";
 
 const W = GAME_W, H = GAME_H;
 export const FG_DEPTH = 20;            // por encima del taladro (10) y por debajo del HUD (21+)
@@ -270,11 +270,12 @@ export class ForegroundDecor {
 			const out = (kind.out ?? 0) * scale;
 			// origen en el borde: izquierda → origen 0; derecha → origen 1 (reflejado)
 			img.setOrigin(side === -1 ? 0 : 1, 0);
-			x = side === -1 ? -out : W + out;
+			x = side === -1 ? -SIDE - out : W + SIDE + out;   // pantallas anchas: al borde visible
 		} else {
 			img.setOrigin(0.5, 0);
 			// izquierda: libre hasta el núcleo; derecha: entre el canal y el minimapa (se balancea ±20 px)
-			x = side === -1 ? this.rng.between(45, 110) : W - this.rng.between(180, 190);
+			x = SIDE > 0 ? (side === -1 ? -SIDE + this.rng.between(70, 170) : W + SIDE - this.rng.between(70, 170))
+				: side === -1 ? this.rng.between(45, 110) : W - this.rng.between(180, 190);
 		}
 		img.setX(x);
 		const y0 = this.bottom;

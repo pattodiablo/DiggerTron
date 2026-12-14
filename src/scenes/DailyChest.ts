@@ -10,7 +10,7 @@ import Phaser from "phaser";
 import { sfx } from "./Sfx";
 import { daily, REWARDS, RewardKind, STREAK } from "./Daily";
 import { PAINTS, missingExclusive, save } from "./Upgrades";
-import { GAME_W } from "./Screen";
+import { GAME_W, FULL_W } from "./Screen";
 
 const W = GAME_W;
 const GOLD = 0xf2c94c, CARD = 0x1a2230, EDGE = 0xa9bccf;
@@ -163,7 +163,7 @@ export function runDailyChest(h: ChestHost): Promise<Parked[]> {
 
 	return new Promise(done => {
 		h.raiseHud(true);
-		const veil = sc.add.rectangle(W / 2, sc.scale.height / 2, W, sc.scale.height, 0x05070b, 0).setDepth(VEIL_D).setInteractive();
+		const veil = sc.add.rectangle(W / 2, sc.scale.height / 2, FULL_W, sc.scale.height, 0x05070b, 0).setDepth(VEIL_D).setInteractive();
 		sc.tweens.add({ targets: veil, fillAlpha: 0.78, duration: 300 });
 		objs.push(veil);
 

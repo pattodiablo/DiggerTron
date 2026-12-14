@@ -9,7 +9,7 @@ import { progress } from "./Progress";
 import { tut } from "./Tutorial";
 import { poki } from "./Poki";
 import { FONT, fs } from "./Fonts";
-import { GAME_H, GAME_W } from "./Screen";
+import { GAME_H, GAME_W, FULL_W } from "./Screen";
 
 const W = GAME_W, H = GAME_H;
 const CARD = 0x1a2230, EDGE = 0xa9bccf;
@@ -87,7 +87,7 @@ export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, 
 		panel.add([qb, qt, qhit]);
 	}
 	// tocar fuera cierra
-	const back = scene.add.zone(W / 2, H / 2, W, H).setDepth(depth - 1).setInteractive();
+	const back = scene.add.zone(W / 2, H / 2, FULL_W, H).setDepth(depth - 1).setInteractive();
 	back.input!.enabled = false;
 	const show = (v: boolean) => {
 		onShow?.(v);   // antes del tween de apertura (el juego pausa sus tweens al abrir)
@@ -103,7 +103,7 @@ export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, 
 
 /** "¿Seguro?": Sí borra todo el progreso (monedas, tienda, partida, tutorial) y empieza de cero en el mundo 1. El sonido se conserva. */
 export function confirmReset(scene: Phaser.Scene, onNo?: () => void) {
-	const veil = scene.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.75).setDepth(300).setInteractive();
+	const veil = scene.add.rectangle(W / 2, H / 2, FULL_W, H, 0x000000, 0.75).setDepth(300).setInteractive();
 	const box = scene.add.container(W / 2, H / 2).setDepth(301);
 	const BW = 480, BH = 300;
 	const g = scene.add.graphics();

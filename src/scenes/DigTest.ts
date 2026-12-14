@@ -68,10 +68,11 @@ import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
+import { HangarSides } from "./HangarSides";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
-import { EXTRA, GAME_H, GAME_W } from "./Screen";
+import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, centerView, sideNow } from "./Screen";
 import { BossDrones, DRONE_BITE } from "./BossDrones";
 import { daily } from "./Daily";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
@@ -89,6 +90,8 @@ const CRACK_FROM = 0.01;         // solo los temblores originalmente extremos de
 const CRACK_MAX = 3, CRACK_HOLD = 900, CRACK_FADE = 1700, CRACK_DEPTH = 78;
 const T = 40, PX = 4, N = T / PX;   // tiles de 40 px con "pixeles" de 4 px (10×10)
 const COLS = 18;                    // 18 × 40 = 720
+const SIDE_COLS = Math.ceil(SIDE / 40);   // columnas extra de terreno a cada lado en pantallas anchas (Screen.ts)
+const VW = FULL_W, VX = -SIDE;      // ancho máximo visible y su borde izquierdo (en x de juego; Screen.ts)
 const ROWS = 12, NCHUNKS = Math.ceil(H / 480) + 1;   // chunks de 480 px: cubren el alto + uno de reserva
 const SHAFT_L = 6, SHAFT_R = 11;    // canal de 6 tiles = 240 px, centrado
 const TIP_Y = 690 + DY;                // punta del taladro en pantalla
@@ -562,6 +565,7 @@ export default class DigTest extends Phaser.Scene {
 	private dugRows = 0;
 	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
 	private launchBase?: Phaser.GameObjects.Image;
+	private launchSides?: HangarSides;   // pantallas anchas: el hangar sigue a los lados
 	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
 	// brazos de la base (arte/brazosAimadosBase.psd): suben y bajan por los andamios, pegados a la base
 	private launchArms: { img: Phaser.GameObjects.Image; bob: { y: number } }[] = [];
@@ -857,6 +861,7 @@ export default class DigTest extends Phaser.Scene {
 		if (resume) this.applyResume(resume);
 
 		this.cameras.main.setBackgroundColor(worldTheme(this.world).sky);
+		centerView(this, side => this.fitVignette(side));
 		this.buildTerrainTexture();
 		this.buildSpriteTextures();
 		this.buildFinalBossTexture();
@@ -867,6 +872,7 @@ export default class DigTest extends Phaser.Scene {
 		this.launchBase = this.textures.exists("launchBase")
 			? this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(1) : undefined;
 		if (this.launchBase) this.launchBase.setScale(W / this.launchBase.width);
+		this.launchSides = this.launchBase ? new HangarSides(this, this.launchBase) : undefined;
 		this.launchBaseFront = this.textures.exists("launchBaseFront")
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
@@ -884,9 +890,9 @@ export default class DigTest extends Phaser.Scene {
 
 		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
-			const map = this.make.tilemap({ width: COLS, height: ROWS, tileWidth: T, tileHeight: T });
+			const map = this.make.tilemap({ width: COLS + 2 * SIDE_COLS, height: ROWS, tileWidth: T, tileHeight: T });
 			const ts = map.addTilesetImage("terrain", "terrain", T, T, 0, 0)!;
-			const layer = map.createBlankLayer(`chunk${i}`, ts, 0, 0)!;
+			const layer = map.createBlankLayer(`chunk${i}`, ts, -SIDE_COLS * T, 0)!;
 			const chunk: Chunk = { layer, startRow: firstRow + i * ROWS };
 			this.chunks.push(chunk);
 			this.fillChunk(chunk);
@@ -903,7 +909,7 @@ export default class DigTest extends Phaser.Scene {
 
 		// líneas de velocidad para el boost (suben, como el terreno)
 		this.speedLines = this.add.particles(0, 0, "line", {
-			x: { min: 10, max: W - 10 }, y: { min: 150, max: UI_Y - 40 },
+			x: { min: VX + 10, max: VX + VW - 10 }, y: { min: 150, max: UI_Y - 40 },
 			speedY: { min: -2000, max: -1300 }, lifespan: 360,
 			alpha: { start: 0.6, end: 0 }, scaleY: { min: 0.6, max: 1.3 },
 			frequency: 22, quantity: 2, emitting: false
@@ -941,7 +947,7 @@ export default class DigTest extends Phaser.Scene {
 		// se cerró con el taladro averiado: la grúa se lo lleva apenas empieza
 		if (this.hullHp <= 0) { this.towing = true; this.time.delayedCall(900, () => this.towAway()); }
 		// iluminación: oscuridad que aumenta con la profundidad + faros del vehículo
-		this.darkness = this.add.image(0, 0, "darkness").setOrigin(0, 0).setDepth(5.5).setAlpha(0);
+		this.darkness = this.add.image(VX, 0, "darkness").setOrigin(0, 0).setDepth(5.5).setAlpha(0);
 		this.beams = [-1, 1].map(side => this.add.image(W / 2 + side * VEH_LAMP.x * DP, this.rigBase.vents, "beam")
 			.setOrigin(0.5, 1).setAngle(side * 24).setScale(0.8, 0.9).setDepth(9.6).setAlpha(0)
 			.setBlendMode(Phaser.BlendModes.ADD));
@@ -967,6 +973,7 @@ export default class DigTest extends Phaser.Scene {
 			this.add.image(0, 0, "wrenchIcon").setScale(1.25),
 		]).setDepth(12).setVisible(false);
 		this.vignette = this.add.image(W / 2, H / 2, "vignette").setDepth(28).setAlpha(0).setBlendMode(Phaser.BlendModes.NORMAL);
+		this.fitVignette(sideNow(this));
 		this.alertLevel = 0;
 		this.leverZoneG = this.add.graphics().setDepth(30.5);
 		this.buildSpeedometer();
@@ -1245,6 +1252,7 @@ export default class DigTest extends Phaser.Scene {
 			// el piso de la base tapa la fila de pasto; sube con el terreno al excavar
 			const by = -cam + LAUNCH_BASE_SINK;
 			this.launchBase.setY(by).setVisible(by > 0);
+			this.launchSides?.sync();
 			this.launchBaseFront?.setY(by).setVisible(by > 0);
 			const bs = this.launchBase.scaleY;
 			for (const a of this.launchArms) {
@@ -1444,7 +1452,7 @@ export default class DigTest extends Phaser.Scene {
 		for (let r = 0; r < ROWS; r++) {
 			const row = chunk.startRow + r;
 			if (row < 0) continue;
-			for (let c = 0; c < COLS; c++) chunk.layer.putTileAt(this.tileFor(row, c, row < this.dugRows), c, r);
+			for (let c = -SIDE_COLS; c < COLS + SIDE_COLS; c++) chunk.layer.putTileAt(this.tileFor(row, c, row < this.dugRows), c + SIDE_COLS, r);
 			this.spawnRowRock(row);
 			this.spawnRowGem(row);
 			this.spawnRowBug(row);
@@ -1475,7 +1483,7 @@ export default class DigTest extends Phaser.Scene {
 	private carveRow(row: number) {
 		const chunk = this.chunks.find(ch => row >= ch.startRow && row < ch.startRow + ROWS);
 		if (chunk) {
-			for (let c = SHAFT_L; c <= SHAFT_R; c++) chunk.layer.putTileAt(this.tileFor(row, c, true), c, row - chunk.startRow);
+			for (let c = SHAFT_L; c <= SHAFT_R; c++) chunk.layer.putTileAt(this.tileFor(row, c, true), c + SIDE_COLS, row - chunk.startRow);
 		}
 		for (const g of this.worldGems.filter(g => g.row === row)) this.collectGem(g);
 		for (const b of this.worldBugs.filter(b => b.row === row)) {
@@ -1904,8 +1912,8 @@ export default class DigTest extends Phaser.Scene {
 
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
 			if (!this.drag) return;
-			this.drag.img.setPosition(p.x, p.y);
-			this.updatePreview(p.x, p.y);
+			this.drag.img.setPosition(p.worldX, p.y);
+			this.updatePreview(p.worldX, p.y);
 		});
 		this.input.on("pointerup", (p: Phaser.Input.Pointer) => this.endDrag(p));
 		this.updateSlots();
@@ -2027,7 +2035,7 @@ export default class DigTest extends Phaser.Scene {
 
 	private startDrag(i: number, p: Phaser.Input.Pointer) {
 		if (this.drag || !this.canDrag(i)) return;
-		const img = this.add.image(p.x, p.y, gemKey(this.tokens[i]!.color)).setScale(1.5).setDepth(80);
+		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(1.5).setDepth(80);
 		this.drag = { from: i, img };
 		sfx.play("pickup");
 		this.tweens.add({ targets: img, scale: 1.65, duration: 100, yoyo: true });
@@ -2050,12 +2058,12 @@ export default class DigTest extends Phaser.Scene {
 		const { from, img } = this.drag;
 		this.drag = null;
 		this.crusherHover(false);
-		if (this.inCrusher(p.x, p.y)) { this.crushGem(from, img); return; }
-		if (this.inLaser(p.x, p.y) && this.feedLaser(from, img)) return;
-		if (this.inDrill(p.x, p.y) && this.repairBit(from, img)) return;
-		const to = this.slotAt(p.x, p.y);
+		if (this.inCrusher(p.worldX, p.y)) { this.crushGem(from, img); return; }
+		if (this.inLaser(p.worldX, p.y) && this.feedLaser(from, img)) return;
+		if (this.inDrill(p.worldX, p.y) && this.repairBit(from, img)) return;
+		const to = this.slotAt(p.worldX, p.y);
 		const cr = this.slotRect(CORE);
-		if (p.x >= cr.x && p.x <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
+		if (p.worldX >= cr.x && p.worldX <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
 			this.iconPop(cr.x + cr.w / 2, cr.y + cr.h / 2, "✕", "#ff6b5e");
 			sfx.play("nope");
 		}
@@ -2822,7 +2830,7 @@ export default class DigTest extends Phaser.Scene {
 		if (bringsLaser) this.laserComing = true;
 		const mx = W / 2, my = 500 + DY / 2;
 		const tx = LASER_BOX.x + LASER_BOX.w / 2, ty = LASER_BOX.y + LASER_BOX.h / 2;
-		const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05030a, 0).setDepth(64);
+		const dim = this.add.rectangle(W / 2, H / 2, VW, H, 0x05030a, 0).setDepth(64);
 		this.tweens.add({ targets: dim, fillAlpha: 0.55, duration: 300 });
 		const rays = this.add.image(mx, my, "rays").setDepth(65).setTint(LASER_COLOR).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
 		const rays2 = this.add.image(mx, my, "rays").setDepth(65).setTint(0xffffff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.1).setAlpha(0);
@@ -3465,6 +3473,24 @@ export default class DigTest extends Phaser.Scene {
 		return { rng, decor, rock: true, red };
 	}
 
+	/** Pantallas anchas: rocas decorativas en los costados (tirada propia, no cambia rocas ni pronóstico). */
+	private spawnSideDecor(row: number) {
+		if (SIDE_COLS <= 0 || row <= 1) return;
+		const rng = new Phaser.Math.RandomDataGenerator([`side-${row}`]);
+		for (const left of [true, false]) {
+			if (rng.frac() >= 0.09) continue;
+			const x = left ? rng.between(VX + 40, -40) : rng.between(W + 40, W - VX - 40);
+			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 1), flip = rng.frac() < 0.5;
+			const img = this.add.image(x, -300, `rock${tex}`).setOrigin(0.5, 0).setScale(scale).setFlipX(flip).setDepth(1.5);
+			this.decor.push({ img, row });
+		}
+	}
+
+	/** El borde rojo de peligro va a los bordes del lienzo actual (pantallas anchas). */
+	private fitVignette(side: number) {
+		if (this.vignette?.scene) this.vignette.setDisplaySize(W + 2 * side, H);
+	}
+
 	private spawnRowRock(row: number) {
 		if (row <= this.rockScanRow) return;
 		this.rockScanRow = row;
@@ -3477,6 +3503,7 @@ export default class DigTest extends Phaser.Scene {
 				.setFlipX(decor.flip).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
+		this.spawnSideDecor(row);
 		if (row < this.resumeFrom) return;      // al retomar: ya excavada
 		if (row === this.finalRow) { this.spawnFinalBoss(row); return; }
 		// rocas que bloquean el canal
@@ -3496,7 +3523,7 @@ export default class DigTest extends Phaser.Scene {
 		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
 		const dpsText = this.rockWarnIcons(x, -300, 22);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
-		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
+		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 	}
 
@@ -3532,7 +3559,7 @@ export default class DigTest extends Phaser.Scene {
 		const dpsText = this.rockWarnIcons(x, -900, 26);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
-		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.x, p.y));
+		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 	}
 
@@ -5290,7 +5317,7 @@ export default class DigTest extends Phaser.Scene {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffffff", stroke: "#000000", strokeThickness: 6
 		}).setOrigin(0.5).setDepth(45).setAlpha(0);
 		// degradado oscuro bajo la UI para que el tablero "flote" sobre el terreno
-		this.add.image(0, UI_Y - 140, "uiShade").setOrigin(0, 0).setDepth(29);
+		this.add.image(VX, UI_Y - 140, "uiShade").setOrigin(0, 0).setDepth(29);
 	}
 
 	/** Centra icono + número arriba de la pantalla. */
@@ -6069,13 +6096,13 @@ export default class DigTest extends Phaser.Scene {
 
 	private buildSpriteTextures() {
 		this.canvasTex("px", 5, 5, ctx => { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 5, 5); });
-		this.canvasTex("vignette", W, H, ctx => {
-			// borde rojo que se desvanece hacia el centro
-			const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.4, W / 2, H / 2, Math.hypot(W, H) * 0.5);
+		this.canvasTex("vignette", VW, H, ctx => {
+			// borde rojo que se desvanece hacia el centro (en pantallas anchas, hasta los bordes del lienzo)
+			const g = ctx.createRadialGradient(VW / 2, H / 2, Math.min(VW, H) * 0.4, VW / 2, H / 2, Math.hypot(VW, H) * 0.5);
 			g.addColorStop(0, "rgba(255,40,30,0)");
 			g.addColorStop(0.62, "rgba(255,30,20,0.3)");
 			g.addColorStop(1, "rgba(230,0,0,1)");
-			ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+			ctx.fillStyle = g; ctx.fillRect(0, 0, VW, H);
 		}, false);
 		// botón de la palanca: rojo brillante con borde claro (suave, sin pixel)
 		this.canvasTex("leverBtn", LEVER_W, HANDLE_H, ctx => {
@@ -6094,14 +6121,15 @@ export default class DigTest extends Phaser.Scene {
 			ctx.fillStyle = "rgba(0,0,0,0.18)"; rr(10, h - 26, w - 20, 14, 8); ctx.fill();
 		}, false);
 		// degradado bajo la UI
-		this.canvasTex("uiShade", W, H - UI_Y + 140, ctx => {
+		this.canvasTex("uiShade", VW, H - UI_Y + 140, ctx => {
 			const gr = ctx.createLinearGradient(0, 0, 0, H - UI_Y + 140);
 			gr.addColorStop(0, "rgba(5,8,12,0)"); gr.addColorStop(0.35, "rgba(5,8,12,0.55)"); gr.addColorStop(1, "rgba(5,8,12,0.95)");
-			ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H - UI_Y + 140);
+			ctx.fillStyle = gr; ctx.fillRect(0, 0, VW, H - UI_Y + 140);
 		}, false);
 		// oscuridad: negro con un hueco de luz alrededor del taladro y hacia abajo (lo que viene)
-		this.canvasTex("darkness", W, H, ctx => {
-			ctx.fillStyle = "rgb(4,6,10)"; ctx.fillRect(0, 0, W, H);
+		this.canvasTex("darkness", VW, H, ctx => {
+			ctx.fillStyle = "rgb(4,6,10)"; ctx.fillRect(0, 0, VW, H);
+			ctx.translate(SIDE, 0);   // los huecos van sobre el taladro (x de juego)
 			ctx.globalCompositeOperation = "destination-out";
 			const hole = (x: number, y: number, r: number, a: number) => {
 				const gr = ctx.createRadialGradient(x, y, 0, x, y, r);

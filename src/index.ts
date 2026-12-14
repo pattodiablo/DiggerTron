@@ -8,7 +8,7 @@ import Garage from "./scenes/Garage";
 import Demo from "./scenes/Demo";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
-import { GAME_H, GAME_W } from "./scenes/Screen";
+import { GAME_H, VIEW_W, WIDE, measureViewW } from "./scenes/Screen";
 
 class Boot extends Phaser.Scene {
 
@@ -33,8 +33,8 @@ window.addEventListener('load', async function () {
 	await Promise.all([loadGameFonts(), poki.init()]);
 
 	const game = new Phaser.Game({
-		// 720 de ancho fijo; el alto se estira según la pantalla (ver scenes/Screen.ts)
-		width: GAME_W,
+		// 720 de ancho de juego; el alto se estira en móviles alargados y el ancho en pantallas anchas (scenes/Screen.ts)
+		width: VIEW_W,
 		height: GAME_H,
 		backgroundColor: "#2f2f2f",
 		// Phaser mide su contenedor #game (no el body): en iOS, con el body como padre,
@@ -51,7 +51,12 @@ window.addEventListener('load', async function () {
 	game.scene.start("Boot");
 
 	// Reajustar en cuanto cambia el alto visible (barras del navegador, giro, iframe).
-	const refit = () => game.scale.refresh();
+	// En pantallas anchas el lienzo además sigue el ancho del contenedor (p. ej. pantalla completa en Poki).
+	const refit = () => {
+		const vw = WIDE ? measureViewW() : 0;
+		if (vw && vw !== game.scale.width) game.scale.setGameSize(vw, GAME_H);
+		game.scale.refresh();
+	};
 	window.visualViewport?.addEventListener("resize", refit);
 	const holder = document.getElementById("game");
 	if (holder && "ResizeObserver" in window) {
