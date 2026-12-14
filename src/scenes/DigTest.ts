@@ -193,9 +193,12 @@ const FUEL_CAP = 180;                // s: duración máxima de una gema llena (
 // multiplicador por tipo: sube parejo de x1 (Cuarzo) a x7.5 (Diamante), ~x1.11 por escalón
 const fuelMult = (t: number) => Math.pow(FUEL_TOP, t / 19);
 const softCap = (s: number) => s <= FUEL_KNEE ? s : FUEL_KNEE + (FUEL_CAP - FUEL_KNEE) * (1 - Math.exp(-(s - FUEL_KNEE) / (FUEL_CAP - FUEL_KNEE)));
-const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * eraFuel());
+// Pat (14 dic): las gemas del inicio duraban poco; las bajas rinden más (Lv.1 +50 %, va bajando hasta Lv.11, sin tocar el tope)
+const FUEL_EARLY = 0.5, FUEL_EARLY_UNTIL = 10;
+const fuelEarly = (t: number) => 1 + FUEL_EARLY * Math.max(0, 1 - t / FUEL_EARLY_UNTIL);
+const fuelSeconds = (t: number) => softCap(FUEL_BASE * fuelMult(t) * fuelEarly(t) * eraFuel());
 // multiplicador que se muestra: duración real respecto al Cuarzo de la 1.ª era
-const fmtMult = (t: number) => { const m = fuelSeconds(t) / FUEL_BASE; return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
+const fmtMult = (t: number) => { const m = fuelSeconds(t) / (FUEL_BASE * fuelEarly(0)); return m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m)); };
 // caja del núcleo (encima del tablero)
 const CORE_BOX = WL ? { x: 70, y: 725 + DY, w: 128, h: 170 } : { x: 77, y: 735 + DY, w: 115, h: 160 };
 /** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
