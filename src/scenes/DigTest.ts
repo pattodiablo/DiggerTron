@@ -4,6 +4,7 @@ import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
+import { buildSettingsPanel, SETTINGS_W, SETTINGS_H } from "./SettingsPanel";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
@@ -5174,56 +5175,13 @@ export default class DigTest extends Phaser.Scene {
 		const gear = this.add.container(bx, COIN_Y, [this.metalButtonBg(58), ic]).setDepth(21).setSize(64, 64)
 			.setInteractive({ useHandCursor: true });
 
-		const PW = 360, PH = 300;
-		const veil = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.6).setDepth(200).setInteractive().setVisible(false);
-		const panel = this.add.container(W / 2, H / 2).setDepth(201).setVisible(false);
-		const pg = this.add.graphics();
-		this.drawPanel(pg, -PW / 2, -PH / 2, PW, PH, 22);
-		const title = this.add.text(0, -PH / 2 + 40, tl("Ajustes"), {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
-		}).setOrigin(0.5);
-		panel.add([pg, title]);
-		const rows: { label: string; on: () => boolean; toggle: () => void }[] = [
-			{ label: tl("Efectos"), on: () => !sfx.muted, toggle: () => this.toggleMute() },
-			{ label: tl("Música"), on: () => !sfx.musicOff, toggle: () => this.toggleMusic() },
-		];
-		rows.forEach((r, i) => {
-			const y = -PH / 2 + 110 + i * 70;
-			const lbl = this.add.text(-PW / 2 + 34, y, r.label, {
-				fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
-			}).setOrigin(0, 0.5);
-			const sw = this.add.graphics().setPosition(PW / 2 - 70, y);
-			const draw = () => {
-				const on = r.on();
-				sw.clear();
-				sw.fillStyle(on ? 0x4cc864 : 0x3a4456, 1); sw.fillRoundedRect(-34, -18, 68, 36, 18);
-				sw.fillStyle(0xffffff, 1); sw.fillCircle(on ? 16 : -16, 0, 14);
-			};
-			draw();
-			const hit = this.add.zone(0, y, PW, 60).setInteractive({ useHandCursor: true });
-			hit.on("pointerdown", () => { r.toggle(); draw(); sfx.play("click"); });
-			panel.add([lbl, sw, hit]);
-		});
-		// seguir jugando
-		const ok = this.add.graphics().setPosition(0, PH / 2 - 50);
-		ok.fillStyle(0x2f7a2a, 1); ok.fillRoundedRect(-62, -26, 124, 56, 16);
-		ok.fillStyle(0x4cc864, 1); ok.fillRoundedRect(-62, -30, 124, 54, 16);
-		ok.lineStyle(9, 0xffffff, 1); ok.beginPath(); ok.moveTo(-18, -4); ok.lineTo(-4, 10); ok.lineTo(20, -16); ok.strokePath();
-		const okHit = this.add.zone(0, PH / 2 - 50, 140, 70).setInteractive({ useHandCursor: true });
-		panel.add([ok, okHit]);
-		const show = (v: boolean) => {
+		// mismo panel que en el taller (efectos, música y reiniciar juego); abierto, el juego queda en pausa
+		const panel = buildSettingsPanel(this, 30 + SETTINGS_W / 2, COIN_Y + 44 + SETTINGS_H / 2, 201, v => {
 			this.settingsOpen = v;
-			veil.setVisible(v); panel.setVisible(v);
-			if (v) {
-				sfx.drill(false, 0, 1, false, false, false);
-				this.tweens.pauseAll();
-				panel.setScale(0.85).setAlpha(1);
-				this.tweens.add({ targets: panel, scale: 1, duration: 140, ease: "Back.easeOut" });
-			} else this.tweens.resumeAll();
-		};
-		gear.on("pointerdown", () => { sfx.play("click"); show(!this.settingsOpen); });
-		veil.on("pointerdown", () => show(false));
-		okHit.on("pointerdown", () => { sfx.play("click"); show(false); });
+			if (v) { sfx.drill(false, 0, 1, false, false, false); this.tweens.pauseAll(); }
+			else this.tweens.resumeAll();
+		});
+		gear.on("pointerdown", () => { sfx.play("click"); panel.show(!panel.visible()); });
 	}
 
 	/** Fondo de botón cuadrado de metal (maqueta): marco gris, cara oscura y remaches. */
