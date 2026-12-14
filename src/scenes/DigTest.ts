@@ -472,7 +472,8 @@ const MOD_SCALE = 0.9;              // x daño de molienda; además no se calien
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
-const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: SPEEDO.y - (384 + DY) - 16, behind: 10, ahead: 50 };   // behind/ahead en m
+const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: UI_Y + UI_H - (384 + DY),   // simpleversion: sin velocímetro ni palanca, el minimapa ocupa toda la columna
+	 behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
 /**
@@ -1143,7 +1144,7 @@ export default class DigTest extends Phaser.Scene {
 				// (la broca diamante del modificador protege la broca mientras dura)
 				if (!buffed) this.wearBit((rock.red && !rock.green ? BIT_GRIND_RED * (1 + 2 * this.heat) : BIT_GRIND) * this.throttle * dt);
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
-				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
+				if (false as boolean) {   // simpleversion: sin control de velocidad, ir rápido ya no calienta
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
 					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
@@ -1319,14 +1320,13 @@ export default class DigTest extends Phaser.Scene {
 
 	/** simpleversion: en lugar de la palanca, un medidor de IMPULSO (solo se mira; lo llenan las uniones de gemas). */
 	private buildDrillButton() {
-		this.leverG = this.add.graphics().setDepth(30);
-		this.drawPanel(this.leverG, LEVER_X, UI_Y, LEVER_W, UI_H, 16);
-		this.momentumG = this.add.graphics().setDepth(30.4);
+		this.leverG = this.add.graphics().setDepth(30);   // simpleversion: sin palanca ni medidor; esa columna es del minimapa
+		this.momentumG = this.add.graphics().setDepth(30.4).setVisible(false);
 		// el mango ya no se ve ni se toca, pero se conserva (otras partes del juego usan su posición)
 		this.handleShadow = this.add.rectangle(LEVER_X + LEVER_W / 2 + 6, 0, LEVER_W, HANDLE_H, 0x000000, 0.35).setVisible(false);
 		this.handle = this.add.image(LEVER_X + LEVER_W / 2, 0, "leverBtn").setVisible(false);
 		this.handleText = this.add.text(LEVER_X + LEVER_W / 2, 0, "", { fontFamily: FONT, fontSize: fs(28) }).setVisible(false);
-		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, UI_Y + 44, "powerIcon").setDepth(32);
+		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, UI_Y + 44, "powerIcon").setDepth(32).setVisible(false);
 		tut.mark("power");   // no hay palanca que enseñar
 		this.setThrottle(0, true);
 	}
@@ -2268,6 +2268,9 @@ export default class DigTest extends Phaser.Scene {
 
 	/** "Cambio de marcha": la gema nueva sube la velocidad máxima; se muestra junto al velocímetro con un empujón. */
 	private gearUp(ratio: number) {
+		this.boostMs = Math.max(this.boostMs, 1200);           // empujón inmediato
+		this.shakeCam(160, 0.004);
+		if (ratio > 0) return;   // simpleversion: sin velocímetro, no se muestra el ×N
 		const { x, y, w } = SPEEDO;
 		const num = this.add.text(14, 0, `×${ratio.toFixed(1)}`, {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#7ff6ff", align: "center",
@@ -3549,8 +3552,6 @@ export default class DigTest extends Phaser.Scene {
 			r.img.setTint(0x7dff8a);
 			const ring = this.add.circle(r.x, r.img.y + r.img.displayHeight / 2, 60).setStrokeStyle(6, 0x7dff8a, 1).setDepth(7);
 			this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
-			this.iconPop(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 10, "▲", "#9dff6b", 40);
-			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 		}
 		r.crack.setTexture(f > 0.66 ? "crack1" : f > 0.33 ? "crack2" : "crack3");
 		if (r.hp <= 0 && this.rocks.includes(r)) this.breakRock(r);
@@ -4367,8 +4368,8 @@ export default class DigTest extends Phaser.Scene {
 		g.clear(); z.clear();
 		const rock = this.blockingRock();
 		const near = rock && rock.red && !rock.green && rock.row * T - this.depthPx < 260;
-		// zona segura en la palanca (0..SAFE_THROTTLE) mientras la roca sigue roja
-		if (near) {
+		// zona segura en la palanca: simpleversion no tiene palanca
+		if (near && false) {
 			const top = this.leverY(SAFE_THROTTLE) + HANDLE_H / 2, bottom = this.leverY(0) + HANDLE_H / 2;
 			z.fillStyle(0x6fd16f, 0.35 + 0.15 * Math.sin(time / 200));
 			z.fillRoundedRect(LEVER_X + 4, top, LEVER_W - 8, bottom - top, 10);
@@ -4743,10 +4744,8 @@ export default class DigTest extends Phaser.Scene {
 				this.sparkFx.explode(14, tx, TIP_Y - 10);
 				this.speedLines.explode(24);
 				this.tweens.add({ targets: bolt, scale: k * 2.4, duration: 120, yoyo: true });
-				// y sigue al velocímetro (donde queda el rayo con su anillo)
-				const bx = this.speedBolt.visible ? this.speedBolt.x : SPEEDO.x + SPEEDO.w / 2, by = this.speedText.y;
-				this.tweens.add({ targets: bolt, x: bx, y: by, scale: k, duration: 320, delay: 240, ease: "Cubic.easeInOut",
-					onComplete: () => { bolt.destroy(); this.tweens.add({ targets: this.speedBolt, scale: { from: this.speedBolt.scaleX * 1.8, to: this.speedBolt.scaleX }, duration: 220 }); } });
+				// simpleversion: sin velocímetro, el rayo se apaga en el taladro
+				this.tweens.add({ targets: bolt, scale: 0, alpha: 0, duration: 260, delay: 240, onComplete: () => bolt.destroy() });
 			}
 		});
 	}
@@ -5320,22 +5319,20 @@ export default class DigTest extends Phaser.Scene {
 
 	private buildSpeedometer() {
 		const { x, y, w, h } = SPEEDO;
-		const g = this.add.graphics().setDepth(30);
-		this.drawPanel(g, x, y, w, h, 18);
-		// ranuras oscuras de las barras
+		const g = this.add.graphics().setDepth(30).setVisible(false);   // simpleversion: el velocímetro no se muestra
 		for (let i = 0; i < 3; i++) {
 			const r = this.speedBarRect(i);
 			g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, 6);
 			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 5);
 			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 4);
 		}
-		this.speedNeedle = this.add.graphics().setDepth(31);
+		this.speedNeedle = this.add.graphics().setDepth(31).setVisible(false);
 		this.speedText = this.add.text(x + w / 2, y + 30, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", align: "center",
 			stroke: "#0a0e14", strokeThickness: 5
-		}).setOrigin(0.5).setDepth(32);
+		}).setOrigin(0.5).setDepth(32).setVisible(false);
 		this.speedBolt = this.glyph(0, 0, "icoBolt", 0xffd23f, 26).setDepth(32).setVisible(false);
-		this.boostRing = this.add.graphics().setDepth(32);
+		this.boostRing = this.add.graphics().setDepth(32).setVisible(false);
 	}
 
 	private drawSpeedometer(time: number, boosting: boolean) {
@@ -5382,7 +5379,7 @@ export default class DigTest extends Phaser.Scene {
 		this.speedText.setText(`${num} m/s`).setColor(css(color))
 			.setFontSize(fs(num.length > 3 || boosting ? 22 : 26));
 		this.speedText.setX(SPEEDO.x + SPEEDO.w / 2 - (boosting ? 10 : 0));
-		this.speedBolt.setVisible(boosting).setPosition(this.speedText.x + this.speedText.width / 2 + 11, this.speedText.y);
+		this.speedBolt.setPosition(this.speedText.x + this.speedText.width / 2 + 11, this.speedText.y);
 		// turbo: halo amarillo detrás del taladro y anillo alrededor del rayo que se vacía con el tiempo que queda
 		const left = boosting && this.boostPeak > 0 ? Phaser.Math.Clamp(this.boostMs / this.boostPeak, 0, 1) : 0;
 		this.boostAura.setAlpha(boosting ? (0.18 + 0.12 * Math.sin(time / 70)) * (0.4 + 0.6 * left) : 0)
