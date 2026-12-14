@@ -275,7 +275,9 @@ const SAFE_THROTTLE = 0.6;          // por encima de esto, la roca roja calienta
 // para ese jefe ya no interviene y para el resto espera otra vez AUTO_IDLE_MS.
 const AUTO_IDLE_MS = 9000;
 const AUTO_DANGER_GRACE = 1500;
-const AUTO_OVERHEAT_GRACE = 1500;   // sobrecalentado: tiempo para que el jugador baje la palanca antes de que lo haga sola
+const AUTO_OVERHEAT_GRACE = 1500;
+const AUTO_UP_RATE = 1.1;           // palanca/s al subir sola con la broca diamante (Pat, 14 dic)
+const AUTO_AFTER_BUFF_MS = 1000;    // al terminar la broca diamante que la subió, baja sola tras este tiempo   // sobrecalentado: tiempo para que el jugador baje la palanca antes de que lo haga sola
 const AUTO_TARGET = 0.6;            // = SAFE_THROTTLE: no calienta contra jefes rojos
 const AUTO_RATE = 0.28;             // palanca/s al bajar sola (de 100 % a 60 % ≈ 1,4 s, para que se vea)
 const AUTO_DANGER_SEC = 2.2;        // s de viaje hasta el jefe para empezar a bajar (mín. AUTO_DANGER_PX)
@@ -617,6 +619,8 @@ export default class DigTest extends Phaser.Scene {
 	private autoIgnoreRock: Rock | null = null; // jefe para el que el jugador la volvió a subir
 	private autoArrow?: Phaser.GameObjects.Image;
 	private autoGlow?: Phaser.GameObjects.Rectangle;
+	private autoUp = false;             // subiendo sola (broca diamante)
+	private buffRaised = false;         // la broca diamante la subió y el jugador no la tocó desde entonces
 	private leverG!: Phaser.GameObjects.Graphics;
 	private handle!: Phaser.GameObjects.Image;
 	private handleText!: Phaser.GameObjects.Text;
@@ -855,7 +859,7 @@ export default class DigTest extends Phaser.Scene {
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
-		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined;
+		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
 		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
@@ -1467,6 +1471,7 @@ export default class DigTest extends Phaser.Scene {
 	private userThrottle(t: number) {
 		if ((this.laserDive || this.mergeGate)) return this.setThrottle(t);
 		this.leverTouchAt = this.time.now;
+		this.buffRaised = false;
 		if (this.autoLv >= 0) this.stopAutoLever();
 		this.setThrottle(t);
 		// si ya había bajado sola por este jefe y la sube de nuevo, es su decisión: no insistir con ese jefe
@@ -1480,7 +1485,26 @@ export default class DigTest extends Phaser.Scene {
 	private updateAutoLever(dt: number) {
 		const now = this.time.now;
 		const busy = this.leverDrag || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
-		if (busy || this.throttle <= AUTO_TARGET + 0.001) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+		if (busy) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+		// broca diamante: sube sola al máximo y mientras dura no baja
+		if (this.drillBuffMs > 0) {
+			if (!this.autoUp) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+			this.autoLv = Math.min(1, this.autoLv + AUTO_UP_RATE * dt);
+			this.setThrottle(this.autoLv, true, true);
+			this.placeHandle(this.autoLv);
+			if (this.autoArrow) this.autoArrow.setY(this.handle.y - HANDLE_H / 2 - 22 - 6 * Math.sin(now / 90));
+			if (this.autoGlow) this.autoGlow.setY(this.handle.y).setAlpha(0.8 + 0.2 * Math.sin(now / 70));
+			if (this.autoLv >= 1) {
+				this.stopAutoLever();
+				sfx.play("click");
+				this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.1, scaleY: 1.1, duration: 110, yoyo: true });
+			}
+			return;
+		}
+		if (this.autoUp) this.stopAutoLever();
+		// terminó la broca diamante que la subió: baja enseguida (si el jugador no la tocó)
+		if (this.buffRaised) { this.buffRaised = false; this.leverTouchAt = Math.min(this.leverTouchAt, now - AUTO_IDLE_MS + AUTO_AFTER_BUFF_MS); }
+		if (this.throttle <= AUTO_TARGET + 0.001) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
 		if (this.autoLv < 0) {
 			const idle = now - this.leverTouchAt;
 			let start = idle >= AUTO_IDLE_MS;
@@ -1508,17 +1532,27 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
-	private startAutoLever() {
+	/** Broca diamante activada: la palanca sube sola al máximo (con el mismo marco celeste, flecha hacia arriba). */
+	private startAutoRaise() {
+		if (this.laserDive || this.mergeGate || this.exiting || this.towing || this.leverDrag) return;
+		this.buffRaised = true;
+		if (this.throttle >= 1) return;
+		this.startAutoLever(true);
+	}
+
+	private startAutoLever(up = false) {
+		this.autoUp = up;
 		this.autoLv = this.throttle;
-		sfx.play("lever", AUTO_TARGET);
+		sfx.play("lever", up ? 1 : AUTO_TARGET);
 		this.autoArrow?.destroy(); this.autoGlow?.destroy();
 		this.autoGlow = this.add.rectangle(LEVER_X + LEVER_W / 2, this.handle.y, LEVER_W + 14, HANDLE_H + 14, 0x7ff6ff, 0.22)
 			.setRounded(22).setStrokeStyle(8, 0x7ff6ff, 1).setDepth(32.5);
-		this.autoArrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y + HANDLE_H / 2 + 22, "icoDown", 0x7ff6ff, 46).setDepth(40);
+		this.autoArrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y + (up ? -1 : 1) * (HANDLE_H / 2 + 22), up ? "icoUp" : "icoDown", 0x7ff6ff, 46).setDepth(40);
 	}
 
 	private stopAutoLever() {
 		this.autoLv = -1;
+		this.autoUp = false;
 		this.autoArrow?.destroy(); this.autoArrow = undefined;
 		if (this.autoGlow) { const g = this.autoGlow; this.autoGlow = undefined;
 			this.tweens.add({ targets: g, alpha: 0, scaleX: 1.15, scaleY: 1.15, duration: 300, onComplete: () => g.destroy() }); }
@@ -3686,6 +3720,7 @@ export default class DigTest extends Phaser.Scene {
 		// Se queda en su casillero mientras dura, vaciándose con el tiempo.
 		const ms = BROCA_MS + 1000 * m.tier;
 		this.drillBuffMs += ms;
+		this.startAutoRaise();   // Pat: con la punta invulnerable la palanca sube sola al máximo
 		sfx.play("broca");
 		this.heat = 0;
 		const running = this.boardMods.findIndex(o => o?.active);
