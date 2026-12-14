@@ -1742,6 +1742,7 @@ export default class DigTest extends Phaser.Scene {
 			this.starFx.setParticleTint(0xf2c94c); this.starFx.explode(22, r.cx, r.cy);
 			this.shakeCam(180, 0.006);
 			sfx.play("rockBreak"); sfx.play("unlock");
+			this.lockGem(i, 300);
 		});
 	}
 
@@ -1792,6 +1793,34 @@ export default class DigTest extends Phaser.Scene {
 			this.starFx.explode(10, r.cx, r.cy);
 			this.shakeCam(100, 0.003);
 			sfx.play("unlock");
+			this.lockGem(i, 260);
+		});
+	}
+
+	/** Al abrir un casillero queda una gema: igual a la más baja del tablero (par para fusionar) o una básica. */
+	private lockGem(i: number, delay = 0) {
+		if (this.tokens[i]) return;
+		let type = -1;
+		for (let k = 0; k < SLOTS; k++) {
+			const t = this.tokens[k];
+			if (t && k !== i && t.color < FINAL_GEM && (type < 0 || t.color < type)) type = t.color;
+		}
+		if (type < 0) type = 0;
+		this.tokens[i] = { color: type, charge: 1 };
+		this.arriving[i] += 1;
+		const r = this.slotRect(i);
+		const glow = this.add.image(r.cx, r.cy, "softGlow").setTint(lvColor(type)).setBlendMode(Phaser.BlendModes.ADD).setDepth(39).setScale(0).setAlpha(0.9);
+		const img = this.add.image(r.cx, r.cy, gemKey(type)).setDepth(40).setScale(0);
+		this.tweens.add({ targets: glow, scale: 1.1, alpha: 0, delay, duration: 600, ease: "Cubic.easeOut", onComplete: () => glow.destroy() });
+		this.tweens.add({
+			targets: img, scale: GS * 1.35, delay, duration: 260, ease: "Back.easeOut",
+			onStart: () => { this.starFx.setParticleTint(lvColor(type)); this.starFx.explode(8, r.cx, r.cy); },
+			onComplete: () => this.tweens.add({ targets: img, scale: GS, duration: 140, onComplete: () => {
+				img.destroy();
+				this.arriving[i] = Math.max(0, this.arriving[i] - 1);
+				sfx.play("gem", type);
+				this.updateSlots();
+			} })
 		});
 	}
 
