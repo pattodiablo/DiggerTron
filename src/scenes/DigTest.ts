@@ -2461,8 +2461,11 @@ export default class DigTest extends Phaser.Scene {
 		const { from, img, x0, y0, t0 } = this.drag;
 		this.drag = null;
 		this.crusherHover(false);
+		const tapped = Math.hypot(p.worldX - x0, p.y - y0) < TAP_MOVE && this.time.now - t0 < TAP_MS;
+		// gema final: un toque la manda sola a cargar el mega láser (Pat, 14 dic)
+		if (tapped && from < SLOTS && this.tokens[from]?.color === FINAL_GEM && this.laserOn && this.feedLaser(from, img)) return;
 		// modo fácil: un toque (sin arrastrar) une la gema sola con su igual más cercana
-		if (easy.on && Math.hypot(p.worldX - x0, p.y - y0) < TAP_MOVE && this.time.now - t0 < TAP_MS) {
+		if (easy.on && tapped) {
 			const to = this.tapMergeTarget(from);
 			if (to >= 0) { this.tapMerge(from, to, img); return; }
 		}
@@ -2551,7 +2554,7 @@ export default class DigTest extends Phaser.Scene {
 			const next = ta.color + 1;
 			if (next >= GEM_TYPES.length) {   // gema final: no se fusiona, va al mega láser
 				const rb = this.slotRect(b); this.iconPop(rb.cx, rb.cy - 30, "MAX", "#ffd23f", 26); sfx.play("nope");
-				if (this.laserOn) this.time.delayedCall(400, () => this.dragHand(rb.cx, rb.cy, LASER_BOX.x + LASER_BOX.w / 2, LASER_BOX.y + LASER_BOX.h / 2, FINAL_GEM));
+				if (this.laserOn) this.time.delayedCall(400, () => this.tapHand(rb.cx, rb.cy));   // tocarla la lleva al láser
 				return false;
 			}
 			this.tokens[b] = { color: next, charge: Math.min(1, ta.charge + tb.charge) };   // las cargas se suman (máx. 100 %)
@@ -3280,6 +3283,9 @@ export default class DigTest extends Phaser.Scene {
 		this.laserZone = this.add.zone(b.x, b.y, b.w, b.h).setOrigin(0, 0).setDepth(34);
 		this.laserZone.on("pointerdown", () => this.fireLaser());
 		if (this.laserOn) this.showLaser(false);
+		// volviendo del taller/tienda (o retomando) con gemas finales en el tablero: el láser se activa solo
+		else if (this.tokens.some(t => t?.color === FINAL_GEM))   // tablero o núcleo
+			this.time.delayedCall(900, () => { if (!this.laserOn && !this.laserComing && !this.exiting) this.showLaser(true, 0); });
 	}
 
 	private inLaser(x: number, y: number) {
@@ -3305,7 +3311,7 @@ export default class DigTest extends Phaser.Scene {
 		// la primera vez: la manito lleva un Diamante al casillero
 		if (!tut.done("laser")) this.time.delayedCall(1400, () => {
 			const i = this.tokens.slice(0, SLOTS).findIndex(t => t?.color === FINAL_GEM);
-			if (i >= 0 && !this.drag) { const r = this.slotRect(i); this.dragHand(r.cx, r.cy, cx, cy, FINAL_GEM); }
+			if (i >= 0 && !this.drag) { const r = this.slotRect(i); this.tapHand(r.cx, r.cy); }   // basta con tocarla
 		});
 	}
 
