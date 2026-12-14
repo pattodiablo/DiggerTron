@@ -1,28 +1,49 @@
 name: Build and deploy to GitHub Pages
 
+# Se publica todo en un solo sitio:
+#   main           -> https://pattodiablo.github.io/DiggerTron/
+#   simpleversion  -> https://pattodiablo.github.io/DiggerTron/simpleversion/
+# Un push a cualquiera de las dos ramas vuelve a publicar ambas.
+# Solo main despliega (el entorno github-pages puede estar limitado a main):
+# un push a otra rama pide a main que vuelva a desplegar.
+
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "simpleversion" ]
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 
 concurrency:
-  group: "pages"
+  group: "pages-${{ github.ref }}"
   cancel-in-progress: true
 
 defaults:
   run:
     shell: bash
 
+env:
+  EXTRA_BRANCHES: "simpleversion"
+
 jobs:
-  build:
+  redeploy-from-main:
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Pedir a main que vuelva a publicar todo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run main.yml --repo "${{ github.repository }}" --ref main
+
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
         uses: actions/checkout@v4
 
       - name: Setup Pages
@@ -41,6 +62,19 @@ jobs:
 
       - name: Build game with webpack
         run: npm run build
+
+      - name: Build other branches into subfolders
+        run: |
+          for b in $EXTRA_BRANCHES; do
+            if ! git ls-remote --exit-code --heads origin "$b" >/dev/null; then
+              echo "La rama $b no existe, se omite"; continue
+            fi
+            rm -rf "/tmp/branch-$b"
+            git clone --depth 1 --branch "$b" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "/tmp/branch-$b"
+            (cd "/tmp/branch-$b" && npm ci && npm run build)
+            rm -rf "dist/$b"
+            cp -r "/tmp/branch-$b/dist" "dist/$b"
+          done
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
