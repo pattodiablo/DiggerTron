@@ -193,12 +193,11 @@ const rockPower = (t: number) => 1 + 0.25 * t;
 // ---------- Boost por fusión ----------
 const MERGE_BOOST_MUL = 1.6;
 // simpleversion: SIN PALANCA. La potencia (this.throttle, 0..1) es un IMPULSO que solo dan las uniones de gemas:
-// cada fusión empuja y, sin fusiones, se va gastando hasta detenerse. Si en el tablero no hay ninguna pareja
-// posible, el taladro avanza solo despacio (para que siempre pueda recoger gemas y no se quede trabado).
+// cada fusión empuja y, sin fusiones, se va gastando hasta una velocidad mínima: siempre avanza salvo contra un obstáculo.
 const MOMENTUM_PUSH = 0.35;         // impulso por fusión (+ MOMENTUM_PUSH_TIER por nivel de la gema creada)
 const MOMENTUM_PUSH_TIER = 0.02;
 const MOMENTUM_DECAY = 0.045;       // impulso que se pierde por segundo (de lleno a parado en ~22 s)
-const NO_PAIR_CRAWL = 0.2;          // avance mínimo cuando no hay ninguna pareja que unir        // x velocidad durante el boost
+const MIN_MOMENTUM = 0.25;          // velocidad mínima: sin uniones baja hasta aquí pero nunca se detiene (solo lo paran los obstáculos)        // x velocidad durante el boost
 const MERGE_BOOST_MS = 1500;        // + 150 ms por nivel de la gema creada; se acumula
 const AUTO_CORE_DELAY = 650;        // ms de calma tras una fusión/cambio antes de mover al núcleo
 
@@ -1334,7 +1333,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Cada frame: el impulso se gasta solo; sin pareja posible en el tablero, avance mínimo. */
 	private updateMomentum(dt: number) {
 		if (this.laserDive || this.exiting || this.towing) return;
-		const floor = this.hasPair() ? 0 : NO_PAIR_CRAWL;
+		const floor = MIN_MOMENTUM;
 		let t = this.throttle;
 		if (t > floor) t = Math.max(floor, t - MOMENTUM_DECAY * dt);
 		else if (t < floor) t = Math.min(floor, t + 0.4 * dt);
