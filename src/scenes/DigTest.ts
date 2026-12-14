@@ -266,6 +266,16 @@ const BOSS_JITTER = 15;
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
 const RED_GREEN_AT = 0.45;          // al bajar de este % de vida, la roca se pone verde
 const SAFE_THROTTLE = 0.6;          // por encima de esto, la roca roja calienta el taladro
+// PALANCA SEMIAUTOMÁTICA (Pat, 14 dic): quien la deja arriba y se olvida choca con los jefes y funde gemas.
+// Si nadie la toca por AUTO_IDLE_MS, baja sola y suave a AUTO_TARGET (zona segura). Si se acerca un jefe rojo,
+// baja antes (pasado AUTO_DANGER_GRACE desde el último toque). Si el jugador la vuelve a subir, se respeta:
+// para ese jefe ya no interviene y para el resto espera otra vez AUTO_IDLE_MS.
+const AUTO_IDLE_MS = 9000;
+const AUTO_DANGER_GRACE = 1500;
+const AUTO_TARGET = 0.6;            // = SAFE_THROTTLE: no calienta contra jefes rojos
+const AUTO_RATE = 0.28;             // palanca/s al bajar sola (de 100 % a 60 % ≈ 1,4 s, para que se vea)
+const AUTO_DANGER_SEC = 2.2;        // s de viaje hasta el jefe para empezar a bajar (mín. AUTO_DANGER_PX)
+const AUTO_DANGER_PX = 300;
 const HEAT_RATE = 1.6;              // calor/s por cada unidad de palanca sobre SAFE_THROTTLE
 const COOL_RATE = 0.45;             // enfriamiento/s
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
@@ -595,6 +605,12 @@ export default class DigTest extends Phaser.Scene {
 	private throttle = 0;               // 0..1
 	private lastThrottle = 1;
 	private leverDrag = false;
+	private leverTouchAt = 0;           // último movimiento de la palanca hecho por el jugador
+	private autoLv = -1;                // bajando sola: posición continua (−1 = quieta)
+	private autoRock: Rock | null = null;      // jefe por el que ya bajó sola
+	private autoIgnoreRock: Rock | null = null; // jefe para el que el jugador la volvió a subir
+	private autoArrow?: Phaser.GameObjects.Image;
+	private autoGlow?: Phaser.GameObjects.Rectangle;
 	private leverG!: Phaser.GameObjects.Graphics;
 	private handle!: Phaser.GameObjects.Image;
 	private handleText!: Phaser.GameObjects.Text;
@@ -829,6 +845,7 @@ export default class DigTest extends Phaser.Scene {
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
+		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined;
 		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
 		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
@@ -989,9 +1006,9 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
 		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); });
-		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
-		this.input.keyboard!.on("keydown-UP", () => this.setThrottle(this.throttle + 0.1));
-		this.input.keyboard!.on("keydown-DOWN", () => this.setThrottle(this.throttle - 0.1));
+		this.input.keyboard!.on("keydown-SPACE", () => this.userThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
+		this.input.keyboard!.on("keydown-UP", () => this.userThrottle(this.throttle + 0.1));
+		this.input.keyboard!.on("keydown-DOWN", () => this.userThrottle(this.throttle - 0.1));
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 		// que Espacio y las flechas no hagan scroll en la página de Poki
 		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
@@ -1340,6 +1357,7 @@ export default class DigTest extends Phaser.Scene {
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
+		this.updateAutoLever(dt);
 		this.drawHeat(time);
 		this.drawGauges(time, dt);
 		this.updateRedAlert(time, dt);
@@ -1432,10 +1450,78 @@ export default class DigTest extends Phaser.Scene {
 
 	private leverFromPointer(py: number) {
 		const t = 1 - (py - HANDLE_H / 2 - UI_Y) / (UI_H - HANDLE_H);
-		this.setThrottle(t);
+		this.userThrottle(t);
 	}
 
-	private setThrottle(t: number, auto = false) {
+	/** El jugador mueve la palanca: manda él (corta la bajada automática y reinicia la espera). */
+	private userThrottle(t: number) {
+		if ((this.laserDive || this.mergeGate)) return this.setThrottle(t);
+		this.leverTouchAt = this.time.now;
+		if (this.autoLv >= 0) this.stopAutoLever();
+		this.setThrottle(t);
+		// si ya había bajado sola por este jefe y la sube de nuevo, es su decisión: no insistir con ese jefe
+		if (this.autoRock && this.throttle > AUTO_TARGET + 0.001) this.autoIgnoreRock = this.autoRock;
+	}
+
+	/**
+	 * Palanca semiautomática: cada frame decide si baja sola a la zona segura.
+	 * Se ve bajar el mango despacio, con brillo celeste y una flecha que late; sin textos.
+	 */
+	private updateAutoLever(dt: number) {
+		const now = this.time.now;
+		const busy = this.leverDrag || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
+		if (busy || this.throttle <= AUTO_TARGET + 0.001) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+		if (this.autoLv < 0) {
+			const idle = now - this.leverTouchAt;
+			let start = idle >= AUTO_IDLE_MS;
+			// jefe rojo (todavía sin ponerse verde) adelante: bajar antes del choque
+			const r = this.blockingRock();
+			if (r && r.red && !r.green && r !== this.autoIgnoreRock && idle >= AUTO_DANGER_GRACE) {
+				const dist = r.row * T - this.depthPx;
+				if (dist < Math.max(AUTO_DANGER_PX, this.speedShown * T * AUTO_DANGER_SEC)) { start = true; this.autoRock = r; }
+			}
+			if (!start) return;
+			this.startAutoLever();
+		}
+		this.autoLv = Math.max(AUTO_TARGET, this.autoLv - AUTO_RATE * dt);
+		this.setThrottle(this.autoLv, true, true);
+		this.placeHandle(this.autoLv);   // el mango baja continuo (la potencia encaja de 5 en 5 %)
+		if (this.autoArrow) this.autoArrow.setY(this.handle.y + HANDLE_H / 2 + 22 + 6 * Math.sin(now / 90));
+		if (this.autoGlow) this.autoGlow.setY(this.handle.y).setAlpha(0.8 + 0.2 * Math.sin(now / 70));
+		if (this.autoLv <= AUTO_TARGET + 0.0001) {
+			this.stopAutoLever();
+			this.leverTouchAt = now;   // espera otra vez antes de volver a actuar
+			sfx.play("click");
+			this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.1, scaleY: 1.1, duration: 110, yoyo: true });
+		}
+	}
+
+	private startAutoLever() {
+		this.autoLv = this.throttle;
+		sfx.play("lever", AUTO_TARGET);
+		this.autoArrow?.destroy(); this.autoGlow?.destroy();
+		this.autoGlow = this.add.rectangle(LEVER_X + LEVER_W / 2, this.handle.y, LEVER_W + 14, HANDLE_H + 14, 0x7ff6ff, 0.22)
+			.setRounded(22).setStrokeStyle(8, 0x7ff6ff, 1).setDepth(32.5);
+		this.autoArrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y + HANDLE_H / 2 + 22, "icoDown", 0x7ff6ff, 46).setDepth(40);
+	}
+
+	private stopAutoLever() {
+		this.autoLv = -1;
+		this.autoArrow?.destroy(); this.autoArrow = undefined;
+		if (this.autoGlow) { const g = this.autoGlow; this.autoGlow = undefined;
+			this.tweens.add({ targets: g, alpha: 0, scaleX: 1.15, scaleY: 1.15, duration: 300, onComplete: () => g.destroy() }); }
+	}
+
+	/** Pone el mango (y su texto, ícono y sombra) a la altura de la potencia t. */
+	private placeHandle(t: number) {
+		const y = this.leverY(t) + HANDLE_H / 2;
+		this.handle.setY(y);
+		this.handleText.setY(y + 22);
+		this.handleIcon.setY(y - 30);
+		this.handleShadow.setY(y + 8);
+	}
+
+	private setThrottle(t: number, auto = false, quiet = false) {
 		if (this.laserDive && !auto) return;   // disparando el láser: la palanca se mueve sola
 		if (this.mergeGate && !auto) return;   // 1.ª partida: primero hay que unir las gemas
 		t = Phaser.Math.Clamp(Math.round(t / LEVER_STEP) * LEVER_STEP, 0, 1);
@@ -1445,17 +1531,14 @@ export default class DigTest extends Phaser.Scene {
 		if (t > 0) this.lastThrottle = t;
 		this.drilling = t > 0;
 
-		const y = this.leverY(t) + HANDLE_H / 2;
-		this.handle.setY(y);
-		this.handleText.setY(y + 22);
-		this.handleIcon.setY(y - 30).setAlpha(t === 0 ? 0.6 : 1);
-		this.handleShadow.setY(y + 8);
+		this.placeHandle(t);
+		this.handleIcon.setAlpha(t === 0 ? 0.6 : 1);
 		if (t > 0 && !auto) { this.stopLeverHint(); tut.mark("power"); }
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
 		this.handleText.setText(t === 0 ? "off" : "power")   // sin %: la altura de la palanca ya lo dice
 			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
 		if (changed && t === 0) this.shakeCam(80, 0.002);
-		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
+		if (changed && !quiet) sfx.play(t === 0 ? "leverOff" : "lever", t);
 	}
 
 	// =====================================================================
