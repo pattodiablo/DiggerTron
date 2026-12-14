@@ -744,6 +744,9 @@ export default class DigTest extends Phaser.Scene {
 	private hullSparkT = 0;
 	private hullWarned = false;
 	private towing = false;
+	private coreEnergyG!: Phaser.GameObjects.Graphics;   // energía del núcleo (la gema se convierte en energía al entrar)
+	private coreFillK = 1;          // 0→1 mientras la energía nueva llena el núcleo
+	private coreHotK = 0;           // 0..1 qué tan al rojo está la energía (sobrecalentado)
 	private coreShaking = false;   // la gema del núcleo tiembla por el calor
 	private heatG!: Phaser.GameObjects.Graphics;
 	private vignette!: Phaser.GameObjects.Image;
@@ -1283,6 +1286,7 @@ export default class DigTest extends Phaser.Scene {
 			this.coreGem.setTint(Phaser.Display.Color.GetColor(shade, shade, shade)).setAlpha(1);
 		}
 		this.shakeCoreGem(c !== null && (this.overheatMs > 0 || this.heat > HEAT_SHAKE_FROM));
+		this.drawCoreEnergy(time);
 
 		// mover terreno y reciclar chunks
 		const cam = Math.round(this.depthPx - TIP_Y);
@@ -1899,11 +1903,12 @@ export default class DigTest extends Phaser.Scene {
 		const color = GEM_TYPES[type].color;
 		this.hiddenSlots.add(CORE);   // autoCore espera a que haya terminado
 		sfx.play("coreCrack");
-		const gem = this.add.image(r.cx, r.cy, gemKey(type)).setScale(GS).setDepth(80).setTint(0x8a8a8a);
+		// el casillero ya no muestra la gema (solo energía): se apaga con un chispazo y humo
+		const gem = this.add.circle(r.cx, r.cy + r.h * 0.3, 18, lvColor(type), 0.6).setDepth(32.5).setBlendMode(Phaser.BlendModes.ADD);
 		// 1) tiembla cada vez más y se encoge un poco (se está rompiendo)
 		this.tweens.add({ targets: gem, x: { from: r.cx - 3, to: r.cx + 3 }, duration: 40, yoyo: true, repeat: 5 });
 		this.tweens.add({ targets: gem, scale: 1.1, angle: Phaser.Math.Between(-12, 12), duration: 420, ease: "Sine.easeIn" });
-		this.time.delayedCall(260, () => gem.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL));
+		this.time.delayedCall(260, () => gem.setFillStyle(0xffffff, 0.8));
 		// 2) estallido: destello, onda, esquirlas y polvo del color de la gema
 		this.time.delayedCall(440, () => {
 			gem.destroy();
@@ -1916,7 +1921,7 @@ export default class DigTest extends Phaser.Scene {
 			this.burstFx.explode(22, r.cx, r.cy);
 			this.burstFx.setParticleTint(0x4a4f5a);
 			this.burstFx.explode(10, r.cx, r.cy);   // ceniza: la gema ya no sirve
-			const n = 8;
+			const n = 0;   // sin esquirlas: en el núcleo ya no hay gema, solo energía
 			for (let k = 0; k < n; k++) {
 				const a = (k / n) * Math.PI * 2 + Phaser.Math.FloatBetween(-0.3, 0.3);
 				const d = Phaser.Math.Between(60, 110), sz = Phaser.Math.Between(8, 15);
@@ -2068,6 +2073,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 
 		this.slotFrameG = this.add.graphics().setDepth(33);
+		this.coreEnergyG = this.add.graphics().setDepth(32.4);
 		this.buildCoreGlass();
 		this.lockGlowG = this.add.graphics().setDepth(32.5);
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
@@ -2180,6 +2186,7 @@ export default class DigTest extends Phaser.Scene {
 			const t = this.tokens[i];
 			const dim = this.slotDim[i], fill = this.slotFill[i], txt = this.slotText[i], mult = this.slotMult[i];
 			if (!t) { dim.setVisible(false); fill.setVisible(false); txt.setText(""); mult.setText(""); continue; }
+			if (i === CORE) { dim.setVisible(false); fill.setVisible(false); txt.setText(""); mult.setText(""); continue; }   // núcleo: solo energía
 			mult.setText(pips(t.color)).setColor(css(lvColor(t.color)));
 			const shown = Math.max(0, t.charge - this.arriving[i]);   // la carga sube cuando la gema llega
 			const dragging = this.drag?.from === i || this.hiddenSlots.has(i);
@@ -2191,7 +2198,7 @@ export default class DigTest extends Phaser.Scene {
 		// nivel de energía: el casillero se llena de color desde abajo
 		const cg = this.slotChargeG;
 		cg.clear();
-		for (let i = 0; i <= CORE; i++) {
+		for (let i = 0; i < CORE; i++) {   // el núcleo dibuja su energía aparte (drawCoreEnergy)
 			const t = this.tokens[i];
 			if (!t || this.hiddenSlots.has(i) || this.drag?.from === i) continue;
 			const shown = Math.max(0, Math.min(1, t.charge - this.arriving[i]));
@@ -2717,7 +2724,7 @@ export default class DigTest extends Phaser.Scene {
 			targets: [gem, glow], x: r.cx, y: r.cy, duration: 900, ease: "Cubic.easeIn",
 			onComplete: () => {
 				gem.destroy(); glow.destroy();
-				if (toCore) { this.hiddenSlots.delete(CORE); this.coreEquipped(); }
+				if (toCore) { this.hiddenSlots.delete(CORE); this.gemToEnergy(0); this.coreEquipped(); }
 				else this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
 				this.starFx.explode(8, r.cx, r.cy);
 				this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
@@ -5213,11 +5220,13 @@ export default class DigTest extends Phaser.Scene {
 		const flyUp = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(GS).setDepth(80);
 		this.tweens.add({
 			targets: flyUp, x: to.cx, y: to.cy, duration: 380, ease: "Cubic.easeInOut",
-			onComplete: () => { flyUp.destroy(); this.hiddenSlots.delete(CORE); this.updateSlots(); this.coreEquipped(); }
+			onComplete: () => { flyUp.destroy(); this.hiddenSlots.delete(CORE); this.gemToEnergy(up.color); this.updateSlots(); this.coreEquipped(); }
 		});
 		this.tweens.add({ targets: flyUp, scale: 1.6, duration: 190, yoyo: true });
 		if (core) {
-			const flyDown = this.add.image(to.cx, to.cy, gemKey(core.color)).setScale(GS).setDepth(79).setAlpha(0.85);
+			// la energía que queda vuelve a ser gema al salir del núcleo
+			const flyDown = this.add.image(to.cx, to.cy, gemKey(core.color)).setScale(GS * 0.3).setDepth(79).setAlpha(0.85);
+			this.tweens.add({ targets: flyDown, scale: GS, duration: 300, ease: "Back.easeOut" });
 			this.tweens.add({
 				targets: flyDown, x: from.cx, y: from.cy, duration: 380, ease: "Cubic.easeInOut",
 				onComplete: () => { flyDown.destroy(); this.hiddenSlots.delete(best); this.updateSlots(); }
@@ -5225,6 +5234,70 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.autoCoreWait = AUTO_CORE_DELAY;
 		this.updateSlots();
+	}
+
+	/** Pat: la gema que entra al núcleo se convierte en energía. Destello del color de la gema,
+	 *  chispas que se meten al casillero y la energía sube desde abajo hasta su carga. */
+	private gemToEnergy(type: number) {
+		const r = this.slotRect(CORE), color = lvColor(type);
+		sfx.play("coreCharge", gemStep(type));
+		const flash = this.add.image(r.cx, r.cy, gemKey(type)).setScale(GS * 1.15).setDepth(80)
+			.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+		this.tweens.add({ targets: flash, scaleX: GS * 0.2, scaleY: GS * 1.6, alpha: 0, duration: 260, ease: "Cubic.easeIn", onComplete: () => flash.destroy() });
+		const glow = this.add.circle(r.cx, r.cy, 30, color, 0.8).setDepth(32.5).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: glow, scale: 1.8, alpha: 0, duration: 420, ease: "Quad.easeOut", onComplete: () => glow.destroy() });
+		// chispas en pixel que caen y se funden con el líquido
+		for (let k = 0; k < 14; k++) {
+			const px = r.cx + Phaser.Math.Between(-24, 24), py = r.cy + Phaser.Math.Between(-28, 8);
+			const sq = this.add.rectangle(px, py, 4, 4, k % 3 ? color : 0xffffff).setDepth(32.55).setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: sq, y: r.y + r.h - 12 - Phaser.Math.Between(0, 20), alpha: 0.2, duration: 260 + k * 22,
+				ease: "Quad.easeIn", onComplete: () => sq.destroy() });
+		}
+		this.coreFillK = 0;
+		this.tweens.addCounter({ from: 0, to: 1, duration: 650, delay: 120, ease: "Cubic.easeOut",
+			onUpdate: tw => { this.coreFillK = tw.getValue() ?? 1; }, onComplete: () => { this.coreFillK = 1; } });
+	}
+
+	/** Energía del núcleo (pixel art): líquido brillante del color del nivel, con oleaje y burbujas;
+	 *  la altura es la carga. Sobrecalentado se pone al rojo. */
+	private drawCoreEnergy(time: number) {
+		const g = this.coreEnergyG;
+		g.clear();
+		const t = this.tokens[CORE];
+		if (!t || this.hiddenSlots.has(CORE)) return;
+		const charge = Phaser.Math.Clamp((t.charge - this.arriving[CORE]) * this.coreFillK, 0, 1);
+		if (charge <= 0.002) return;
+		const r = this.slotRect(CORE), P = 3;
+		const x0 = r.x + 5, x1 = r.x + r.w - 5, yb = r.y + r.h - 5, top = r.y + 8;
+		const H = yb - top, lvl = yb - H * charge;
+		const c0 = lvColor(t.color), hk = this.coreHotK;
+		const mix = (sh: number, to: number) => Math.round(((c0 >> sh) & 255) * (1 - hk) + to * hk);
+		const cr = mix(16, 255), cg = mix(8, 59), cb = mix(0, 31);
+		const rgb = (k: number, add = 0) => Phaser.Display.Color.GetColor(Math.min(255, cr * k + add), Math.min(255, cg * k + add), Math.min(255, cb * k + add));
+		const base = rgb(0.85), dark = rgb(0.5), mid = rgb(1, 30), lite = rgb(1, 110);
+		const pulse = 0.85 + 0.15 * Math.sin(time / 260);
+		// cuerpo: oscuro abajo, más claro arriba, en bandas de pixel
+		for (let y = yb - P; y >= lvl - P; y -= P) {
+			const k = (y - lvl) / Math.max(1, yb - lvl);   // 0 arriba … 1 abajo
+			g.fillStyle(k > 0.7 ? dark : k > 0.3 ? base : mid, 0.95 * pulse);
+			g.fillRect(x0, Math.max(y, lvl), x1 - x0, P);
+		}
+		// superficie con oleaje
+		for (let x = x0; x < x1; x += P) {
+			const wv = Math.round(Math.sin(time / 180 + x * 0.18) * 1.5 + Math.sin(time / 95 + x * 0.07));
+			const y = Math.max(top, lvl + wv - P);
+			g.fillStyle(lite, 0.95); g.fillRect(x, y, P, P);
+			g.fillStyle(0xffffff, 0.5 * pulse); if ((x / P) % 4 < 1) g.fillRect(x, y, P, P);
+		}
+		// burbujas de energía que suben
+		for (let k = 0; k < 6; k++) {
+			const sp = 22 + k * 7, ph = (time / 1000 * sp + k * 37) % Math.max(1, H * charge);
+			const bx = x0 + 6 + ((k * 29) % Math.max(1, x1 - x0 - 12));
+			const by = Math.round((yb - ph) / P) * P;
+			if (by > lvl + 2) { g.fillStyle(lite, 0.75); g.fillRect(bx, by, P, P); }
+		}
+		// brillo vertical a la izquierda (vidrio del tanque)
+		g.fillStyle(0xffffff, 0.12); g.fillRect(x0 + P, lvl, P, yb - lvl);
 	}
 
 	private coreEquipped() {
@@ -5873,6 +5946,7 @@ export default class DigTest extends Phaser.Scene {
 	private shakeCoreGem(hot: boolean) {
 		const fill = this.slotFill[CORE], r = this.slotRect(CORE);
 		if (!hot) {
+			this.coreHotK = 0;
 			if (this.coreShaking) {
 				this.coreShaking = false;
 				fill.setPosition(r.cx, r.cy).setAngle(0).clearTint();
@@ -5887,6 +5961,7 @@ export default class DigTest extends Phaser.Scene {
 		const melt = over && c ? Phaser.Math.Clamp(1 - c.charge / this.overheatCharge, 0, 1) : 0;
 		const glow = over ? Phaser.Math.Clamp((OVERHEAT_MS - this.overheatMs) / 600, 0, 1) : 0;
 		const k = Math.max(glow * 0.6, melt);
+		this.coreHotK = over ? k : 0;
 		const red = Phaser.Display.Color.GetColor(255, Math.round(255 - 200 * k), Math.round(255 - 215 * k));
 		const a = over ? 4 + 3 * k : 1 + 2.5 * (this.heat - HEAT_SHAKE_FROM) / (1 - HEAT_SHAKE_FROM);
 		const j = () => Phaser.Math.FloatBetween(-a, a);
