@@ -4,8 +4,10 @@
 /* START OF COMPILED CODE */
 
 /* START-USER-IMPORTS */
+import { t as tl } from "./I18n";
 import { poki } from "./Poki";
 import assetPackUrl from "../../static/assets/asset-pack.json";
+import { daily } from "./Daily";
 import { progress } from "./Progress";
 import { save } from "./Upgrades";
 import { PROGRESS_LIMITS } from "./DigTest";
@@ -55,7 +57,7 @@ export default class Preload extends Phaser.Scene {
 
 	/* START-USER-CODE */
 
-	// Loader de DiggerTron: fondo negro, título y barra al centro, "by Weveana" chico abajo.
+	// Loader de DrillOTron: fondo negro, título y barra al centro, "by Weveana" chico abajo.
 	// Nota: no usa editorCreate() (ese diseño era para 1280×720); todo se arma aquí en código.
 
 	private barFill!: Phaser.GameObjects.Graphics;
@@ -126,7 +128,13 @@ export default class Preload extends Phaser.Scene {
 	private startGame() {
 		poki.loadingFinished();
 		const snap = progress.load(PROGRESS_LIMITS);
-		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins });
+		// premios por volver (Daily.ts): con cofre del día o monedas de ausencia se pasa primero por el taller
+		const sv = save.get();
+		const newPlayer = !snap && sv.coins === 0 && Object.values(sv.lv).every(v => v === 0) && sv.ownedPaints.length === 1 && sv.ownedBits.length === 1;
+		const world = snap?.stage === "garage" ? snap.carry.world : snap?.stage === "dig" ? snap.dig.world : 1;
+		const { offline } = daily.start(world, newPlayer);
+		if (snap?.stage === "garage") this.scene.start("Garage", { ...snap.carry, coins: save.get().coins, offline });
+		else if (daily.available() || offline > 0) this.scene.start("Garage", { welcome: true, resume: snap?.stage === "dig" ? snap.dig : null, offline });
 		else if (snap?.stage === "dig") this.scene.start("DigTest", { resume: snap.dig });
 		else this.scene.start("DigTest", {});
 	}
@@ -145,7 +153,7 @@ export default class Preload extends Phaser.Scene {
 			}).setOrigin(0.5, 1);
 		}
 
-		this.title = this.add.text(W / 2, 470, "DIGGERTRON", {
+		this.title = this.add.text(W / 2, 470, "DrillOTron", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#f2c94c", stroke: "#3a2a05", strokeThickness: 10
 		}).setOrigin(0.5);
 
@@ -187,7 +195,7 @@ export default class Preload extends Phaser.Scene {
 				g.fillTriangle(x, by + this.BAR_H, x + 12, by, x + 24, by);
 			}
 		}
-		this.pctText.setText(`Cargando… ${Math.round(this.shown * 100)}%`);
+		this.pctText.setText(`${tl("Cargando…")} ${Math.round(this.shown * 100)}%`);
 	}
 
 	/* END-USER-CODE */

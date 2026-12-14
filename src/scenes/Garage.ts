@@ -6,9 +6,10 @@
 // También se llega aquí remolcado si el casco llega a 0 (data.tow = la partida en curso): al salir se sigue en el mismo lugar.
 // Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
+import { t as tl, upper } from "./I18n";
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
-import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice } from "./Upgrades";
+import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice, fmtCoins } from "./Upgrades";
 import { HullSkin } from "./HullDamage";
 import { progress } from "./Progress";
 import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
@@ -17,6 +18,8 @@ import { poki } from "./Poki";
 import { tut } from "./Tutorial";
 import { EXTRA, GAME_H, GAME_W } from "./Screen";
 import { ArmorShine } from "./ArmorShine";
+import { daily } from "./Daily";
+import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
 
 const W = GAME_W, H = GAME_H;
 const DY = EXTRA;   // alto extra de esta pantalla (Screen.ts): el hangar queda arriba, lo de abajo baja
@@ -28,7 +31,7 @@ const PLANET_Y = 50, COIN_Y = 134;
 const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
-const fmt = (n: number) => n >= 1e8 ? fmtPrice(n) : String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const fmt = fmtCoins;
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });
@@ -66,20 +69,30 @@ export default class Garage extends Phaser.Scene {
 	private adUsed = false;              // el anuncio con premio ya se vio en esta visita
 	private adBusy = false;
 	private coinPill!: Phaser.GameObjects.Graphics;
+	private resume: any = null;          // partida en curso al llegar desde el arranque (bienvenida con cofre / monedas de ausencia)
+	private welcome = false;             // se llegó aquí al abrir el juego (no entre mundos)
+	private offline = 0;                 // monedas que trae el taladro "mientras no estabas"
+	private parked: Parked[] = [];       // premios del cofre que esperan al taladro
+	private raised: Phaser.GameObjects.Container[] = [];
+	private touchAt = 0;
 
 	constructor() { super("Garage"); }
 
 	create(data?: any) {
 		this.carry = data && data.world ? data : null;
 		this.tow = data && data.tow ? data.tow : null;
-		this.world = this.carry ? this.carry.world : this.tow ? this.tow.world : 1;
+		this.welcome = !!data?.welcome;
+		this.resume = data?.resume ?? null;
+		this.offline = Math.max(0, Math.floor(data?.offline ?? 0));
+		this.parked = []; this.raised = [];
+		this.world = this.carry ? this.carry.world : this.tow ? this.tow.world : this.resume ? this.resume.world : 1;
 		this.hullShown = save.hull();
 		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.landed = false; this.adUsed = false; this.adBusy = false;
 		poki.gameplayStop();
 		if (this.carry && typeof this.carry.coins === "number") save.flush(this.carry.coins);
 		// guardado: si se cierra aquí, al volver se retoma en el taller (con lo que pasa al mundo siguiente)
 		const carry = this.carry;
-		const tow = this.tow;
+		const tow = this.tow ?? this.resume;
 		progress.setSource(carry ? () => ({ stage: "garage", carry: { ...carry, coins: save.get().coins } })
 			: tow ? () => ({ stage: "dig", dig: tow }) : null);
 		progress.flush();
@@ -100,6 +113,7 @@ export default class Garage extends Phaser.Scene {
 			speed: { min: 120, max: 320 }, lifespan: 520, scale: { start: 1.2, end: 0 }, gravityY: 500, emitting: false
 		}).setDepth(50);
 
+		buildChestTextures(this);
 		this.buildEras();
 		this.buildCoins();
 		this.buildPreview();
@@ -109,9 +123,16 @@ export default class Garage extends Phaser.Scene {
 		this.buildPlay();
 		this.refresh();
 		this.cameras.main.fadeIn(300, 0, 0, 0);
-		this.dropRig();
+		// cofre diario: aparece ANTES de que caiga el taladro; al abrirlo (y cobrar) recién cae
+		if (!this.tow && daily.available()) {
+			this.rigBox.setY(-2000);
+			this.time.delayedCall(350, () => this.runChest());
+		} else this.dropRig();
 		if (process.env.NODE_ENV === "development") {
 			(window as any).__garage = this;
+			(window as any).__daily = daily;
+			// dev: Y deja el cofre listo otra vez (Mayús+Y salta al día 7) y reabre el taller
+			this.input.keyboard!.on("keydown-Y", (e: KeyboardEvent) => { daily.devReady(e.shiftKey ? 6 : undefined); this.scene.restart({ ...(data ?? {}) }); });
 			// dev: C da 500 monedas, R borra el guardado (monedas, tienda y partida)
 			this.input.keyboard!.on("keydown-C", () => { save.flush(save.get().coins + 500); this.refresh(); });
 			this.input.keyboard!.on("keydown-R", () => { save.reset(); progress.reset(); this.scene.restart(this.carry ?? undefined); });
@@ -119,6 +140,7 @@ export default class Garage extends Phaser.Scene {
 	}
 
 	update(_t: number, delta: number) {
+		if (this.time.now > this.touchAt) { this.touchAt = this.time.now + 10000; daily.touch(); }
 		this.armorShine.update(delta / 1000, save.level("tank"), { x: this.rigBox.x, y: this.rigBox.y + 202 * RIG_S * this.rigBox.scaleY, s: RIG_S * this.rigBox.scaleX }, this.landed);
 		// capa de daño del taladro de muestra: se va limpiando al reparar
 		const hull = save.hull();
@@ -140,6 +162,105 @@ export default class Garage extends Phaser.Scene {
 		this.bitPhase += delta * 0.012;
 		this.rig[0]?.setFrame(`broca_${Math.floor(this.bitPhase) % 8}`);
 		if (this.landed) this.rigBox.y = RIG_Y + Math.round(Math.sin(this.time.now / 450) * 2) * 3;
+	}
+
+	// ------------------------------------------------------------------ cofre diario y bienvenida
+
+	private runChest() {
+		const parkY = RIG_Y + 270;   // sobre el cofre, donde va a quedar el cuerpo del taladro
+		runDailyChest({
+			scene: this, world: this.world,
+			chestY: 660 + Math.round(DY / 3), stripY: 310, parkAt: { x: W / 2, y: parkY },
+			coinTarget: () => ({ x: this.coinIcon.x, y: this.coinIcon.y }),
+			addCoins: (n, x, y) => { save.flush(save.get().coins + n); sfx.play("pay"); this.flyCoins(x, y); this.refresh(); },
+			paintPill: id => {
+				const b = this.skins.find(k => k.kind === "paint" && k.id === id);
+				if (!b) return null;
+				b.box.setDepth(86); this.raised.push(b.box);
+				return { x: b.box.x, y: b.box.y };
+			},
+			onPaint: id => {
+				const b = this.skins.find(k => k.kind === "paint" && k.id === id);
+				this.buildRig(); this.refresh();
+				if (b) this.tweens.add({ targets: b.box, scale: 1.15, duration: 120, yoyo: true, repeat: 1 });
+			},
+			watchAd: async () => {
+				const ok = poki.mode === "poki" ? await poki.rewarded() : await this.fakeAd();
+				return ok;
+			},
+			adButtonBg: (w, h, r) => this.adButtonBg(w, h, r),
+			greenButton: (w, h, r) => this.greenButton(w, h, r),
+			raiseHud: on => {
+				this.coinPill.setDepth(on ? 90 : 19); this.coinIcon.setDepth(on ? 91 : 20); this.coinText.setDepth(on ? 91 : 20);
+				if (!on) { this.raised.forEach(b => b.setDepth(0)); this.raised = []; }
+			},
+		}).then(parked => {
+			if (!this.scene.isActive()) return;
+			this.parked = parked;
+			this.dropRig();
+		});
+	}
+
+	/** El taladro ya aterrizó: recoge lo que dejó el cofre y suelta las monedas de ausencia. */
+	private afterLanding() {
+		const cx = W / 2, cy = RIG_Y + 150;
+		let wait = 0;
+		this.parked.forEach((p, i) => {
+			const o = p.obj as any;
+			this.tweens.killTweensOf(o);
+			this.tweens.add({
+				targets: o, x: cx, y: cy, scale: 0.15, alpha: 0.6, delay: 120 + i * 140, duration: 380, ease: "Cubic.easeIn",
+				onComplete: () => {
+					o.destroy();
+					this.sparkle.setParticleTint(p.kind === "hull" ? 0xffd27a : 0x8ff0ff); this.sparkle.explode(20, cx, cy);
+					this.tweens.add({ targets: this.rigBox, scaleX: { from: 1.06, to: 1 }, scaleY: { from: 0.95, to: 1 }, duration: 220, ease: "Back.easeOut" });
+					if (p.kind === "hull") { save.fullHull(); sfx.play("pay"); this.refreshRepair(); this.clearRepairHint(); }
+					else sfx.play("discover");
+				}
+			});
+			wait = 120 + i * 140 + 420;
+		});
+		this.parked = [];
+		if (this.offline > 0) { const n = this.offline; this.offline = 0; this.time.delayedCall(wait + 200, () => this.spillOffline(n)); }
+	}
+
+	/** "Mientras no estabas": el taladro suelta una pila de monedas que juntó solo y vuelan al contador. */
+	private spillOffline(n: number) {
+		const cx = W / 2, cy = RIG_Y + 210, floor = HOLE_Y - 10;
+		const N = Phaser.Math.Clamp(8 + Math.round(Math.log10(Math.max(10, n)) * 4), 10, 24);
+		sfx.play("bossDrop");
+		this.tweens.add({ targets: this.rigBox, scaleX: { from: 1.08, to: 1 }, scaleY: { from: 0.92, to: 1 }, duration: 260, ease: "Back.easeOut" });
+		const coins: Phaser.GameObjects.Image[] = [];
+		for (let i = 0; i < N; i++) {
+			const side = i % 2 ? 1 : -1;
+			const tx = cx + side * Phaser.Math.Between(90, 210), ty = floor - Phaser.Math.Between(0, 26);
+			const c = this.add.image(cx + side * 30, cy, "coinHud").setScale(0.45).setDepth(30);
+			coins.push(c);
+			const peak = Math.min(cy, ty) - Phaser.Math.Between(80, 170);
+			const p = { t: 0 };
+			this.tweens.add({
+				targets: p, t: 1, delay: i * 35, duration: 520, ease: "Linear",
+				onUpdate: () => {
+					const t = p.t, x0 = cx + side * 30;
+					c.x = x0 + (tx - x0) * t;
+					c.y = (1 - t) * (1 - t) * cy + 2 * (1 - t) * t * peak + t * t * ty;
+					c.angle = t * 360 * side;
+				},
+				onComplete: () => { c.setAngle(0); if (i % 3 === 0) sfx.play("coin"); }
+			});
+		}
+		// un rato en el piso (la pila) y después todas al contador
+		const to = { x: this.coinIcon.x, y: this.coinIcon.y };
+		this.time.delayedCall(N * 35 + 1300, () => {
+			let first = true;
+			coins.forEach((c, i) => this.tweens.add({
+				targets: c, x: to.x, y: to.y, scale: 0.6, delay: i * 40, duration: 520, ease: "Cubic.easeIn",
+				onComplete: () => {
+					c.destroy(); this.bumpCoins(); sfx.play("coin");
+					if (first) { first = false; save.flush(save.get().coins + n); this.refresh(); }
+				}
+			}));
+		});
 	}
 
 	// ------------------------------------------------------------------ monedas
@@ -244,7 +365,7 @@ export default class Garage extends Phaser.Scene {
 				}
 				// nombre y los 4 mundos de la era (hechos / el siguiente)
 				const laps = era - LAST_ERA;   // después de Cake se repite: CAKE 2, CAKE 3…
-				const name = info.name.toUpperCase() + (laps > 0 ? ` ${laps + 1}` : "");
+				const name = upper(tl(info.name)) + (laps > 0 ? ` ${laps + 1}` : "");
 				this.add.text(x, y + r + 6, name, txt(15, css(info.planet[2]))).setOrigin(0.5, 0).setDepth(21);
 				const k = (world - 1) % ERA_WORLDS;
 				const pips = this.add.graphics().setDepth(21);
@@ -326,7 +447,7 @@ export default class Garage extends Phaser.Scene {
 						this.rigBox.setScale(1).setY(RIG_Y);
 						this.tweens.add({
 							targets: this.rigBox, y: RIG_Y - 18, duration: 130, yoyo: true, ease: "Quad.easeOut",
-							onComplete: () => { this.rigBox.setY(RIG_Y); this.landed = true; }
+							onComplete: () => { this.rigBox.setY(RIG_Y); this.landed = true; this.afterLanding(); }
 						});
 					}
 				});
@@ -503,7 +624,7 @@ export default class Garage extends Phaser.Scene {
 			bg.lineStyle(3, COPPER, 1); bg.strokeRoundedRect(L + 16, T + 12, 66, CH - 24, 22);
 			const icon = this.add.graphics().setPosition(L + 49, 0).setScale(0.78);
 			this.drawUpgIcon(icon, u.id, u.color);
-			const name = this.add.text(L + 96, T + 12, u.name, txt(24, "#ffffff")).setOrigin(0, 0);
+			const name = this.add.text(L + 96, T + 12, tl(u.name), txt(24, "#ffffff")).setOrigin(0, 0);
 			const eff = this.add.text(-L - 16, T + 12, "", txt(24, "#ffffff")).setOrigin(1, 0);
 			const pips = this.add.graphics().setPosition(L + 98, T + 56);
 			const coin = this.add.image(L + 112, T + 100, "coinHud").setScale(0.5);
@@ -579,7 +700,8 @@ export default class Garage extends Phaser.Scene {
 	private buildSkins() {
 		// PINTURAS: dos columnas a los lados del taladro. Cada una es una píldora con el precio y una "tapa" del color
 		// hacia el taladro (izquierda: precio | color · derecha: color | precio).
-		const PW = 176, PH = 50, GAP = 56, Y0 = 186, CAP = 64;
+		// 8 filas (12 a la venta + 4 exclusivas del cofre diario, que van al final)
+		const PW = 176, PH = 42, GAP = 44, Y0 = 180, CAP = 58;
 		PAINTS.forEach((it, k) => {
 			const right = k % 2 === 1, line = Math.floor(k / 2);
 			const x = right ? W - 30 - PW / 2 : 30 + PW / 2, y = Y0 + line * GAP;
@@ -588,19 +710,28 @@ export default class Garage extends Phaser.Scene {
 			bg.fillStyle(CARD, 0.96); bg.fillRoundedRect(-PW / 2, -PH / 2, PW, PH, PH / 2);
 			const cx = right ? -PW / 2 + CAP / 2 : PW / 2 - CAP / 2;   // centro de la tapa de color
 			bg.fillStyle(it.swatch, 1); bg.fillRoundedRect(cx - CAP / 2, -PH / 2, CAP, PH, PH / 2);
+			if (it.exclusive) this.exclusiveCap(bg, it.id, cx, CAP, PH);
 			bg.fillStyle(0xffffff, 0.22); bg.fillRoundedRect(cx - CAP / 2 + 8, -PH / 2 + 5, CAP - 16, 10, 5);
 			bg.lineStyle(3, 0xdfe6ee, 0.9); bg.strokeRoundedRect(cx - CAP / 2, -PH / 2, CAP, PH, PH / 2);
 			// pincel en la tapa
 			bg.fillStyle(0xffffff, 0.95);
-			bg.fillRect(cx - 3, -15, 6, 10); bg.fillRect(cx - 9, -6, 18, 5); bg.fillRect(cx - 9, -1, 18, 12);
-			bg.fillStyle(it.swatch, 1); bg.fillRect(cx - 4, 4, 2, 7); bg.fillRect(cx + 2, 4, 2, 7);
+			bg.fillRect(cx - 3, -14, 6, 9); bg.fillRect(cx - 9, -6, 18, 5); bg.fillRect(cx - 9, -1, 18, 11);
+			bg.fillStyle(it.swatch, 1); bg.fillRect(cx - 4, 3, 2, 7); bg.fillRect(cx + 2, 3, 2, 7);
 			const tx = right ? -PW / 2 + CAP + 12 : -PW / 2 + 16;   // zona del precio
 			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
 			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
 			const check = this.add.image(tx + 46, 0, "checkIcon").setScale(1.35);
 			const lock = this.add.graphics();   // las pinturas no se bloquean: queda vacío
 			const ring = this.add.graphics();
-			const box = this.add.container(x, y, [bg, coin, price, check, lock, ring]).setSize(PW, PH).setInteractive({ useHandCursor: true });
+			const parts: Phaser.GameObjects.GameObject[] = [bg, coin, price, check, lock, ring];
+			if (it.exclusive) {
+				// exclusiva: en vez de precio, un cofrecito (solo sale del cofre diario)
+				const cb = this.add.image(tx + 30, 9, "chestBody").setOrigin(0.5, 1).setScale(1.5);
+				const cl = this.add.image(tx + 30, -18, "chestLid").setOrigin(0.5, 0).setScale(1.5);
+				parts.push(cb, cl);
+				(lock as any).chest = [cb, cl];
+			}
+			const box = this.add.container(x, y, parts).setSize(PW, PH).setInteractive({ useHandCursor: true });
 			const btn: SkinBtn = { kind: "paint", id: it.id, box, ring, price, coin, check, lock, w: PW, h: PH };
 			box.on("pointerdown", () => this.pickSkin(btn));
 			this.skins.push(btn);
@@ -639,8 +770,33 @@ export default class Garage extends Phaser.Scene {
 		});
 	}
 
+	/** Tapa de color de una pintura exclusiva: con su dibujo (arcoíris, rayas, luna, estrellas). */
+	private exclusiveCap(g: Phaser.GameObjects.Graphics, id: string, cx: number, CAP: number, PH: number) {
+		const L = cx - CAP / 2 + 6, w = CAP - 12, T = -PH / 2 + 4, h = PH - 8;
+		if (id === "arcoiris") {
+			const C = [0xff4a4a, 0xff9a2a, 0xffe03a, 0x4ad84a, 0x3a9aff, 0x9a5aff];
+			C.forEach((c, i) => { g.fillStyle(c, 1); g.fillRect(L + i * w / 6, T, w / 6 + 0.5, h); });
+		} else if (id === "tigre") {
+			g.fillStyle(0x1a0c04, 1);
+			for (let k = 0; k < 3; k++) g.fillTriangle(L + 4 + k * 16, T, L + 12 + k * 16, T, L + 2 + k * 16, T + h);
+		} else if (id === "galaxia") {
+			g.fillStyle(0xffffff, 1);
+			for (const [x, y] of [[0.2, 0.25], [0.7, 0.2], [0.45, 0.6], [0.85, 0.75], [0.12, 0.8]]) g.fillCircle(L + x * w, T + y * h, 1.8);
+		} else if (id === "medianoche") {
+			g.fillStyle(0xf2e6a0, 1); g.fillCircle(L + w * 0.75, T + h * 0.32, 6);
+			g.fillStyle(0x2a3a8e, 1); g.fillCircle(L + w * 0.75 + 3, T + h * 0.32 - 2, 5);
+		}
+	}
+
 	private pickSkin(b: SkinBtn) {
 		if (save.equipped(b.kind) === b.id) return;
+		const ex = b.kind === "paint" && PAINTS.find(p => p.id === b.id)?.exclusive;
+		if (ex && !save.owns("paint", b.id)) {
+			// exclusiva sin ganar: el cofrecito salta (se gana con la racha del cofre diario)
+			const ch = (b.lock as any).chest as Phaser.GameObjects.Image[];
+			this.tweens.add({ targets: ch, y: "-=8", duration: 110, yoyo: true, repeat: 1 });
+			return this.deny(b.box, null);
+		}
 		const had = save.owns(b.kind, b.id);
 		if (!had && !save.unlocked(b.kind, b.id)) return this.deny(b.box, b.price);
 		if (!save.buyOrEquip(b.kind, b.id)) return this.deny(b.box, b.price);
@@ -678,7 +834,7 @@ export default class Garage extends Phaser.Scene {
 	private buildPlay() {
 		const BW = 330, BH = 122, x = 120 + BW / 2, y = 1112 + DY;
 		const bg = this.greenButton(BW, BH, 30);
-		const label = this.carry || this.tow ? `Mundo ${this.world}` : "Excavar";
+		const label = this.carry || this.tow || (this.resume && this.world > 1) ? tl("Mundo {0}", this.world) : tl("Excavar");
 		const t = this.add.text(0, -8, label, txt(54, "#ffffff", "#163a0e")).setOrigin(0.5);
 		const box = this.add.container(x, y, [bg, t]).setSize(BW, BH).setInteractive({ useHandCursor: true }).setDepth(10);
 		this.tweens.add({ targets: box, scale: 1.03, duration: 650, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
@@ -687,10 +843,11 @@ export default class Garage extends Phaser.Scene {
 			sfx.play("lever");
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
 			if (this.tow && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
-			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : undefined;
-			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera
+			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : this.resume ? { resume: this.resume } : undefined;
+			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera.
+			// Al abrir el juego (bienvenida) todavía no se jugó nada: sin corte.
 			this.input.enabled = false;
-			poki.commercialBreak().then(() => {
+			(this.welcome ? Promise.resolve() : poki.commercialBreak()).then(() => {
 				if (!this.scene.isActive()) return;
 				this.cameras.main.fadeOut(260, 0, 0, 0);
 				this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start("DigTest", next ?? {}));
@@ -770,7 +927,7 @@ export default class Garage extends Phaser.Scene {
 	/** Monedas que vuelan del botón al contador. */
 	private flyCoins(x: number, y: number) {
 		for (let i = 0; i < 10; i++) {
-			const c = this.add.image(x, y, "coinHud").setScale(0.4).setDepth(60);
+			const c = this.add.image(x, y, "coinHud").setScale(0.4).setDepth(95);
 			this.tweens.add({
 				targets: c, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, delay: i * 45, duration: 520,
 				ease: "Cubic.easeIn", onComplete: () => { c.destroy(); this.bumpCoins(); sfx.play("coin"); }
@@ -803,12 +960,13 @@ export default class Garage extends Phaser.Scene {
 		pg.lineStyle(3, EDGE, 0.8); pg.strokeRoundedRect(-PW / 2, -PH / 2, PW, PH, 20);
 		panel.add(pg);
 		const rows: { label: string; on: () => boolean; toggle: () => void }[] = [
-			{ label: "Efectos", on: () => !sfx.muted, toggle: () => sfx.toggleMute() },
-			{ label: "Música", on: () => !sfx.musicOff, toggle: () => sfx.toggleMusic() },
+			{ label: tl("Efectos"), on: () => !sfx.muted, toggle: () => sfx.toggleMute() },
+			{ label: tl("Música"), on: () => !sfx.musicOff, toggle: () => sfx.toggleMusic() },
 		];
 		rows.forEach((r, i) => {
 			const y = -PH / 2 + 42 + i * 66;
 			const lbl = this.add.text(-PW / 2 + 22, y, r.label, txt(26)).setOrigin(0, 0.5);
+			lbl.setScale(Math.min(1, 130 / lbl.width));   // que no pise el interruptor en otros idiomas
 			const sw = this.add.graphics().setPosition(PW / 2 - 56, y);
 			const draw = () => {
 				const on = r.on();
@@ -827,7 +985,8 @@ export default class Garage extends Phaser.Scene {
 		rb.fillStyle(0x7a1c1c, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
 		rb.fillStyle(0xd23a3a, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 42, 14);
 		rb.lineStyle(3, 0x3a0a0a, 1); rb.strokeRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
-		const rt = this.add.text(0, ry - 3, "Reiniciar juego", txt(24)).setOrigin(0.5);
+		const rt = this.add.text(0, ry - 3, tl("Reiniciar juego"), txt(24)).setOrigin(0.5);
+		rt.setScale(Math.min(1, 200 / rt.width));
 		const rhit = this.add.zone(0, ry, RW, 48).setInteractive({ useHandCursor: true });
 		rhit.on("pointerdown", () => { sfx.play("click"); show(false); this.confirmReset(); });
 		panel.add([rb, rt, rhit]);
@@ -851,8 +1010,8 @@ export default class Garage extends Phaser.Scene {
 		g.fillStyle(0x000000, 0.5); g.fillRoundedRect(-BW / 2 + 5, -BH / 2 + 8, BW, BH, 26);
 		g.fillStyle(CARD, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
 		g.lineStyle(4, 0xd23a3a, 1); g.strokeRoundedRect(-BW / 2, -BH / 2, BW, BH, 26);
-		const t1 = this.add.text(0, -92, "¿Seguro?", txt(48)).setOrigin(0.5);
-		const t2 = this.add.text(0, -26, "Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos.", txt(22, "#cfd9e6")).setOrigin(0.5).setAlign("center");
+		const t1 = this.add.text(0, -92, tl("¿Seguro?"), txt(48)).setOrigin(0.5);
+		const t2 = this.add.text(0, -26, tl("Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos."), txt(22, "#cfd9e6")).setOrigin(0.5).setAlign("center");
 		box.add([g, t1, t2]);
 		const close = () => { veil.destroy(); box.destroy(); };
 		const btn = (x: number, label: string, face: number, lip: number, cb: () => void) => {
@@ -865,8 +1024,8 @@ export default class Garage extends Phaser.Scene {
 			c.on("pointerdown", cb);
 			box.add(c);
 		};
-		btn(-110, "No", 0x4a5568, 0x2a3240, () => { sfx.play("click"); close(); });
-		btn(110, "Sí", 0xd23a3a, 0x7a1c1c, () => {
+		btn(-110, tl("No"), 0x4a5568, 0x2a3240, () => { sfx.play("click"); close(); });
+		btn(110, tl("Sí"), 0xd23a3a, 0x7a1c1c, () => {
 			sfx.play("nope");
 			progress.setSource(null);
 			save.reset(); progress.reset(); tut.reset();
@@ -907,10 +1066,12 @@ export default class Garage extends Phaser.Scene {
 			const item = (b.kind === "bit" ? BITS : PAINTS).find(x => x.id === b.id)!;
 			const locked = !owned && !save.unlocked(b.kind, b.id);
 			b.lock.setVisible(locked);
-			b.coin.setVisible(!owned && !locked); b.price.setVisible(!owned && !locked);
+			const ex = b.kind === "paint" && !!(item as { exclusive?: boolean }).exclusive;
+			b.coin.setVisible(!owned && !locked && !ex); b.price.setVisible(!owned && !locked && !ex);
+			if (ex) ((b.lock as any).chest as Phaser.GameObjects.Image[])?.forEach(o => o.setVisible(!owned));
 			b.price.setText(fmtPrice(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
 			// pintura ya comprada pero no puesta: su nombre en gris, en lugar del precio
-			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(item.name).setColor("#9aa7b8").setX(b.coin.x - 12);
+			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(tl(item.name)).setColor("#9aa7b8").setX(b.coin.x - 12);
 			else if (b.kind === "paint") b.price.setX(b.coin.x + 16);
 			b.check.setVisible(on);
 			const r = b.kind === "paint" ? b.h / 2 : 22;

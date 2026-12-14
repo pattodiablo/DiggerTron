@@ -14,6 +14,7 @@
 
 import Phaser from "phaser";
 import { store } from "./Store";
+import { LANG } from "./I18n";
 
 const SAVE_KEY = "diggertron.save.v1";
 
@@ -36,13 +37,38 @@ export const adReward = (world: number) => {
 	return Math.round(n / e) * e;
 };
 
-/** Precio corto para botones: 9.500 · 12,5K · 340K · 2,5M · 1,2B. */
+/** Redondea a 2 cifras significativas (precios limpios: 60.446 → 60.000). */
+export const round2 = (n: number) => {
+	if (n < 100) return Math.round(n);
+	const e = Math.pow(10, Math.floor(Math.log10(n)) - 1);
+	return Math.round(n / e) * e;
+};
+
+// separadores del idioma del jugador (es/de/…: 9.500 y 2,5M · en: 9,500 y 2.5M)
+const NUM = new Intl.NumberFormat(LANG, { maximumFractionDigits: 1 });
+// fr/ru/pl agrupan con espacios finos que la fuente pixel no tiene: espacio normal
+const num = (n: number) => NUM.format(n).replace(/[\u00a0\u202f]/g, " ");
+/** Número entero con separador de miles del idioma: 9.500 / 9,500. */
+export const fmtInt = (n: number) => num(Math.floor(n));
+
+/** Precio corto para botones: 9.500 · 12,5K · 340K · 2,5M · 1,2B (sin ",0" de sobra). */
 export function fmtPrice(n: number) {
 	n = Math.floor(n);
-	if (n < 10000) return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : [1e9, "B"];
+	if (n < 10000) return fmtInt(n);
+	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : n < 1e12 ? [1e9, "B"] : [1e12, "T"];
 	const v = n / d;
-	return (v < 100 ? (Math.round(v * 10) / 10) : Math.round(v)).toString().replace(".", ",") + u;
+	return num(v < 100 ? Math.round(v * 10) / 10 : Math.round(v)) + u;
+}
+
+/** Contador de monedas (HUD y taller): entero hasta 9.999 y desde ahí corto con 3 cifras para que se vea moverse: 12,3K · 456K · 1,23M · 11,4M. */
+export function fmtCoins(n: number) {
+	n = Math.floor(n);
+	if (n < 10000) return fmtInt(n);
+	const [d, u] = n < 1e6 ? [1e3, "K"] : n < 1e9 ? [1e6, "M"] : n < 1e12 ? [1e9, "B"] : [1e12, "T"];
+	const v = n / d;
+	const dec = v < 10 ? 2 : v < 100 ? 1 : 0;
+	const f = Math.pow(10, dec);
+	return new Intl.NumberFormat(LANG, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Math.floor(v * f) / f) + u;
 }
 
 export const UPGRADES: UpgDef[] = [
@@ -69,7 +95,9 @@ export const BITS: (Cosmetic & { ramp: number[] | null; wear: number; dmg?: numb
 ];
 
 /** Pinturas: giran el tono de los píxeles amarillos/naranjas de la carrocería (hue en grados). */
-export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
+/** exclusive: solo se gana con la racha del cofre diario (Daily.ts), no se compra. fx: dibujo extra (arcoíris, rayas, estrellas). val: × brillo. */
+export type PaintFx = "rainbow" | "stripes" | "stars";
+export const PAINTS: (Cosmetic & { hue: number | null; sat?: number; val?: number; exclusive?: boolean; fx?: PaintFx })[] = [
 	{ id: "amarillo", name: "Amarillo", price: 0, swatch: 0xf2ce34, hue: null },
 	{ id: "rojo", name: "Rojo", price: 40, swatch: 0xe0443a, hue: -42 },
 	{ id: "naranja", name: "Naranja", price: 100, swatch: 0xf08a24, hue: -20 },
@@ -82,7 +110,14 @@ export const PAINTS: (Cosmetic & { hue: number | null; sat?: number })[] = [
 	{ id: "turquesa", name: "Turquesa", price: 65000, swatch: 0x2fc9a6, hue: 115 },
 	{ id: "plata", name: "Plata", price: 160000, swatch: 0xb8bec8, hue: 0, sat: 0.06 },
 	{ id: "magenta", name: "Magenta", price: 400000, swatch: 0xd23aa8, hue: -100 },
+	// exclusivas del cofre diario (día 7 de cada racha, en este orden)
+	{ id: "arcoiris", name: "Arcoíris", price: 0, swatch: 0xff5a8a, hue: 0, exclusive: true, fx: "rainbow" },
+	{ id: "tigre", name: "Tigre", price: 0, swatch: 0xf08a24, hue: -18, sat: 1.1, exclusive: true, fx: "stripes" },
+	{ id: "medianoche", name: "Medianoche", price: 0, swatch: 0x2a3a8e, hue: 190, val: 0.62, exclusive: true },
+	{ id: "galaxia", name: "Galaxia", price: 0, swatch: 0x5a2a9a, hue: -112, val: 0.7, exclusive: true, fx: "stars" },
 ];
+/** Pinturas exclusivas que el jugador aún no tiene (la próxima del cofre es la primera). */
+export const missingExclusive = () => PAINTS.filter(p => p.exclusive && !save.owns("paint", p.id));
 
 /** Reparación del casco en el taller: cada toque del botón repara este tramo. */
 export const HULL_REPAIR_STEP = 0.1;
@@ -183,6 +218,7 @@ export const save = {
 		const item = list.find(x => x.id === id);
 		if (!item) return false;
 		if (!owned.includes(id)) {
+			if ((item as { exclusive?: boolean }).exclusive) return false;   // solo con el cofre diario
 			if (!save.unlocked(kind, id) || data.coins < item.price) return false;
 			data.coins -= item.price; owned.push(id);
 		}
@@ -190,6 +226,14 @@ export const save = {
 		write();
 		return true;
 	},
+	/** Premio del cofre diario: la pintura pasa a ser tuya y se pone. */
+	grantPaint(id: string) {
+		if (!PAINTS.some(p => p.id === id)) return;
+		if (!data.ownedPaints.includes(id)) data.ownedPaints.push(id);
+		data.paint = id; write();
+	},
+	/** Premio del cofre diario: casco nuevo. */
+	fullHull() { data.hull = 1; write(); },
 	reset() { data = fresh(); write(); },
 };
 
@@ -256,8 +300,15 @@ export function vehicleKey(scene: Phaser.Scene, bitId = data.bit, paintId = data
 				col.setTo(r, g, b);
 				const h = col.h * 360, s = col.s;
 				if (h < 8 || h > 62 || s < 0.38) continue;
-				const nh = ((h + paint.hue) % 360 + 360) % 360;
-				const out = Phaser.Display.Color.HSVToRGB(nh / 360, Math.min(1, s * (paint.sat ?? 1)), col.v) as Phaser.Types.Display.ColorObject;
+				const lx = x % 80, ly = y % LAYER_H;   // posición dentro del cuadro (igual en todos los cuadros de la animación)
+				let nh = ((h + paint.hue) % 360 + 360) % 360, v = Math.min(1, col.v * (paint.val ?? 1)), ns = Math.min(1, s * (paint.sat ?? 1));
+				if (paint.fx === "rainbow") { nh = (Math.floor(ly / 6) * 40) % 360; ns = Math.max(ns, 0.75); }
+				else if (paint.fx === "stripes" && Math.floor((ly + lx * 0.6) / 7) % 3 === 0) v *= 0.22;
+				else if (paint.fx === "stars") {
+					const hsh = Math.abs(Math.sin(lx * 12.9898 + ly * 78.233) * 43758.5453) % 1;
+					if (hsh < 0.05) { ns = 0.05; v = 1; }
+				}
+				const out = Phaser.Display.Color.HSVToRGB(nh / 360, ns, v) as Phaser.Types.Display.ColorObject;
 				px[i] = out.r; px[i + 1] = out.g; px[i + 2] = out.b;
 			}
 		}
