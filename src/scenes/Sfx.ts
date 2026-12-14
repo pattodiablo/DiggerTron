@@ -1,4 +1,4 @@
-// Sfx — efectos de sonido de DiggerTron, sintetizados en el momento con Web Audio (estilo retro, 0 KB de archivos).
+// Sfx — efectos de sonido de MergeTron, sintetizados en el momento con Web Audio (estilo retro, 0 KB de archivos).
 //
 // · Usa el AudioContext del SoundManager de Phaser: Phaser lo desbloquea en la primera interacción
 //   (toque / clic / tecla) y lo pausa cuando la pestaña pierde el foco. Antes de eso no suena nada.
