@@ -6,7 +6,7 @@
 // guarda las que ya vio ("demo_<id>").
 
 import Phaser from "phaser";
-import { GAME_W, GAME_H } from "./Screen";
+import { GAME_W, GAME_H, SIDE, FULL_W, centerView } from "./Screen";
 import { sfx } from "./Sfx";
 
 export const DEMO_IDS = ["power", "merge", "rock", "heat", "lock", "repair", "bug"] as const;
@@ -40,7 +40,8 @@ export default class Demo extends Phaser.Scene {
 	create() {
 		const cx = GAME_W / 2, cy = Math.round(GAME_H * 0.44);
 		this.shownAt = this.time.now;
-		const dim = this.add.rectangle(0, 0, GAME_W, GAME_H, 0x05080d, 0.72).setOrigin(0).setInteractive();
+		centerView(this);
+		const dim = this.add.rectangle(-SIDE, 0, FULL_W, GAME_H, 0x05080d, 0.72).setOrigin(0).setInteractive();
 		dim.on("pointerdown", () => { if (this.time.now - this.shownAt > 1400) this.close(); });
 
 		// marco metálico del televisor

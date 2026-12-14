@@ -17,7 +17,8 @@ import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
 import { tut } from "./Tutorial";
 import { buildSettingsPanel, SETTINGS_W, SETTINGS_H } from "./SettingsPanel";
-import { EXTRA, GAME_H, GAME_W } from "./Screen";
+import { EXTRA, GAME_H, GAME_W, SIDE, FULL_W, centerView } from "./Screen";
+import { HangarSides } from "./HangarSides";
 import { ArmorShine } from "./ArmorShine";
 import { daily } from "./Daily";
 import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
@@ -103,11 +104,12 @@ export default class Garage extends Phaser.Scene {
 		sfx.attach(this);
 
 		this.cameras.main.setBackgroundColor(0x15171c);
-		if (this.textures.exists("loaderTile")) this.add.tileSprite(0, 0, W, H, "loaderTile").setOrigin(0, 0).setAlpha(0.18).setDepth(-3);
+		centerView(this);
+		if (this.textures.exists("loaderTile")) this.add.tileSprite(-SIDE, 0, FULL_W, H, "loaderTile").setOrigin(0, 0).setAlpha(0.18).setDepth(-3);
 		this.buildHangar();
 		const fade = this.add.graphics().setDepth(-1.4);
 		fade.fillGradientStyle(0x15171c, 0x15171c, 0x15171c, 0x15171c, 0, 0, 0.9, 0.9);
-		fade.fillRect(0, 600, W, H - 600);
+		fade.fillRect(-SIDE, 600, FULL_W, H - 600);
 
 		if (!this.textures.exists("gpx")) {
 			const g = this.make.graphics({}, false); g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 6, 6); g.generateTexture("gpx", 6, 6); g.destroy();
@@ -313,10 +315,11 @@ export default class Garage extends Phaser.Scene {
 		const img = this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(-2);
 		const s = W / img.width;
 		img.setScale(s).setY(HOLE_Y + (BASE_ROWS - HOLE_ROW) * s);
+		new HangarSides(this, img, true);   // pantallas anchas: más andamios a los lados
 		// los planetas y las monedas van encima: una sombra suave arriba para que se lean
 		const top = this.add.graphics().setDepth(-1.8);
 		top.fillGradientStyle(0x0b0e14, 0x0b0e14, 0x0b0e14, 0x0b0e14, 0.75, 0.75, 0, 0);
-		top.fillRect(0, 0, W, 190);
+		top.fillRect(-SIDE, 0, FULL_W, 190);
 	}
 
 	// ------------------------------------------------------------------ eras (planetas)
@@ -499,7 +502,7 @@ export default class Garage extends Phaser.Scene {
 	private buildRepair() {
 		// zona tocable: el cuerpo del taladro de muestra (sin la punta, que tapa el borde del agujero)
 		const zone = this.add.zone(W / 2, RIG_Y + 8 + 128, 150, 256).setDepth(14).setInteractive({ useHandCursor: true });
-		zone.on("pointerdown", (p: Phaser.Input.Pointer) => this.repairOnce(p.x, p.y));
+		zone.on("pointerdown", (p: Phaser.Input.Pointer) => this.repairOnce(p.worldX, p.y));
 		// placa al costado derecho, entre el taladro y la columna de pinturas
 		const { x, y, r } = REPAIR;
 		const bg = this.add.graphics();
@@ -913,7 +916,7 @@ export default class Garage extends Phaser.Scene {
 	private fakeAd(): Promise<boolean> {
 		return new Promise(done => {
 			sfx.pauseForAd(true);
-			const veil = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.88).setDepth(200);
+			const veil = this.add.rectangle(W / 2, H / 2, FULL_W, H, 0x000000, 0.88).setDepth(200);
 			const t = this.add.text(W / 2, H / 2 - 30, "ANUNCIO DE PRUEBA", txt(40, "#ffffff")).setOrigin(0.5).setDepth(201);
 			const s = this.add.text(W / 2, H / 2 + 30, "(en Poki aquí sale el anuncio real)", txt(22, "#9aa7b8")).setOrigin(0.5).setDepth(201);
 			const n = this.add.text(W / 2, H / 2 + 110, "3", txt(64, "#ffe066")).setOrigin(0.5).setDepth(201);
