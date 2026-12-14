@@ -5,6 +5,7 @@ import preloadAssetPackUrl from "../static/assets/preload-asset-pack.json";
 import Preload from "./scenes/Preload";
 import DigTest from "./scenes/DigTest";
 import Garage from "./scenes/Garage";
+import Demo from "./scenes/Demo";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
 import { GAME_H, GAME_W } from "./scenes/Screen";
@@ -44,7 +45,7 @@ window.addEventListener('load', async function () {
 			mode: Phaser.Scale.ScaleModes.FIT,
 			autoCenter: Phaser.Scale.Center.CENTER_BOTH
 		},
-		scene: [Boot, Preload, Level, Garage, DigTest]
+		scene: [Boot, Preload, Level, Garage, DigTest, Demo]
 	});
 
 	game.scene.start("Boot");

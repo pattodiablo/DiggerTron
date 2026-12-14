@@ -3,7 +3,8 @@ import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
-import { tut } from "./Tutorial";
+import { tut, type TutStep } from "./Tutorial";
+import { DEMO_IDS, type DemoId } from "./Demo";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — DiggerTron en una sola pantalla vertical (720×1280).
 //
@@ -638,7 +639,8 @@ export default class DigTest extends Phaser.Scene {
 	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
 	private pairSince = 0;
 	private tutPrefer = -1;
-	private tutLast = "";             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
+	private tutLast = "";
+	private demoAt = 0;               // no mostrar otra tarjeta animada antes de este instante             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
 	private boostPeak = 0;            // boostMs al empezar/recargar el turbo (para el anillo que se vacía)
 	private boostAura!: Phaser.GameObjects.Ellipse;
 	private boostRing!: Phaser.GameObjects.Graphics;
@@ -808,7 +810,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.demoAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -1234,6 +1236,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 		this.updateTapHelp(time);
 		this.updateTutorial();
+		this.updateDemos(time);
 		this.rocks = this.rocks.filter(r => {
 			if (r.row * T - cam > -200) return true;
 			r.img.destroy(); r.crack.destroy(); r.bar.destroy(); r.dpsText.destroy();
@@ -5521,6 +5524,49 @@ export default class DigTest extends Phaser.Scene {
 		this.tutHintAt = now + 1900;
 		const r = this.slotRect(lock);
 		this.tapHand(r.cx, r.cy);
+	}
+
+	// =====================================================================
+	// TARJETAS ANIMADAS (Demo.ts): la 1.ª vez que una mecánica entra en juego, se pausa y se muestra en loop
+	// =====================================================================
+
+	/** Cada frame: ¿toca mostrar alguna tarjeta? (una a la vez, separadas por unos segundos). */
+	private updateDemos(time: number) {
+		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || time < this.demoAt) return;
+		if (time - this.tutStart < 250) return;   // al empezar: antes de que pueda mover nada
+		const need = (id: DemoId, learned?: boolean) => !tut.done(`demo_${id}` as TutStep) && !learned;
+		// al empezar: palanca y después unir gemas (si ya lo sabe, no)
+		if (need("power", tut.done("power"))) return this.showDemo("power");
+		if (need("merge", tut.done("merge"))) return this.showDemo("merge");   // enseguida después, sin esperar
+		if (time - this.lastInputAt < 250) return;   // no interrumpir un toque
+		if (need("rock", tut.done("rock")) && this.grinding) return this.showDemo("rock");
+		const rock = this.grinding ? this.blockingRock() : null;
+		if (need("heat") && rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE) return this.showDemo("heat");
+		if (need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready)) return this.showDemo("bug");
+		if (need("lock") && this.cheapestAffordableLock() >= 0) return this.showDemo("lock");
+		if (need("repair") && this.bitHp < 0.6) return this.showDemo("repair");
+	}
+
+	/** Pausa la excavación y muestra la tarjeta `id`; al cerrarla sigue todo igual. */
+	private showDemo(id: DemoId) {
+		if (this.scene.isActive("Demo")) return;
+		this.clearTutHand();
+		this.leverDrag = false;
+		sfx.drill(false, 0, 1, false, false, false);
+		this.scene.launch("Demo", {
+			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1)],
+			onClose: (skipAll: boolean) => {
+				tut.mark(`demo_${id}` as TutStep);
+				if (skipAll) for (const d of DEMO_IDS) tut.mark(`demo_${d}` as TutStep);   // "saltar": no mostrar más tarjetas
+				this.scene.resume();
+				const now = this.time.now;
+				this.demoAt = id === "power" ? now : now + 2500;   // palanca → unir gemas seguidas al comienzo
+				this.lastInputAt = now;                       // la manito de ayuda espera un poco tras la tarjeta
+				this.tutHintAt = Math.max(this.tutHintAt, now + 400 - TUT_MERGE_GAP);
+			},
+		});
+		this.scene.bringToTop("Demo");
+		this.scene.pause();
 	}
 
 	/** Casillero bloqueado más barato que ya se puede pagar (o -1). */
