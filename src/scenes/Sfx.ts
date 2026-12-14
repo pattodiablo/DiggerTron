@@ -17,7 +17,7 @@
 import { store } from "./Store";
 
 export type SfxName =
-	| "lever" | "leverOff" | "click" | "nope" | "glassTink" | "pickup" | "drop"
+	| "lever" | "leverOff" | "click" | "nope" | "glassTink" | "coreCharge" | "pickup" | "drop"
 	| "rockHit" | "rockSmash" | "rockBreak" | "bigBreak" | "grindTick" | "tapRock" | "weakSpawn" | "weakHit"
 	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
 	| "bugLand" | "bugHit" | "bugSquash"
@@ -390,6 +390,7 @@ class Sfx {
 		leverOff: () => { this.tone("square", 260, 70, 0.22, 0.09); this.noise(0.15, 0.08, "lowpass", 600, 150); },
 		click: () => this.tone("square", 880, 1320, 0.05, 0.06),
 		nope: () => { this.tone("square", 180, 140, 0.09, 0.08); this.tone("square", 150, 110, 0.11, 0.08, 0.09); },
+		coreCharge: v => { this.tone("sine", 220 + v * 30, 880 + v * 120, 0.32, 0.07); this.tone("triangle", 440, 1760 + v * 200, 0.28, 0.04, 0.05); this.noise(0.25, 0.04, "bandpass", 1200, 4000, 3); },
 		glassTink: () => { this.tone("sine", 2637, 2600, 0.18, 0.09); this.tone("sine", 3951, 3900, 0.12, 0.05, 0.005); this.tone("triangle", 5274, 5200, 0.05, 0.03); },
 		pickup: () => this.tone("triangle", 500, 900, 0.07, 0.1),
 		drop: () => this.tone("triangle", 700, 420, 0.07, 0.1),
