@@ -68,7 +68,7 @@ import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
-import { HangarSides } from "./HangarSides";
+import { buildRockSides } from "./RockSides";
 import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
@@ -574,7 +574,7 @@ export default class DigTest extends Phaser.Scene {
 	private dugRows = 0;
 	// base de lanzamiento (arte "launchBase"): fondo en la superficie, el taladro sale por el agujero del piso
 	private launchBase?: Phaser.GameObjects.Image;
-	private launchSides?: HangarSides;   // pantallas anchas: el hangar sigue a los lados
+	private launchSides: Phaser.GameObjects.Image[] = [];   // pantallas anchas: capas de roca a los lados de la base (Pat)
 	private launchBaseFront?: Phaser.GameObjects.Image;   // borde delantero del agujero: va encima del taladro
 	// brazos de la base (arte/brazosAimadosBase.psd): suben y bajan por los andamios, pegados a la base
 	private launchArms: { img: Phaser.GameObjects.Image; bob: { y: number } }[] = [];
@@ -881,7 +881,8 @@ export default class DigTest extends Phaser.Scene {
 		this.launchBase = this.textures.exists("launchBase")
 			? this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(1) : undefined;
 		if (this.launchBase) this.launchBase.setScale(W / this.launchBase.width);
-		this.launchSides = this.launchBase ? new HangarSides(this, this.launchBase) : undefined;
+		// el borde de abajo de las rocas va al piso de la base (tapa el cielo y el pasto de los costados)
+		this.launchSides = this.launchBase ? buildRockSides(this, H, 1).map(img => img.setOrigin(img.originX, 1)) : [];
 		this.launchBaseFront = this.textures.exists("launchBaseFront")
 			? this.add.image(W / 2, 0, "launchBaseFront").setOrigin(0.5, 1).setDepth(10.5) : undefined;
 		if (this.launchBaseFront) this.launchBaseFront.setScale(W / this.launchBaseFront.width);
@@ -1261,7 +1262,7 @@ export default class DigTest extends Phaser.Scene {
 			// el piso de la base tapa la fila de pasto; sube con el terreno al excavar
 			const by = -cam + LAUNCH_BASE_SINK;
 			this.launchBase.setY(by).setVisible(by > 0);
-			this.launchSides?.sync();
+			for (const img of this.launchSides) img.setY(-cam + T).setVisible(-cam + T > 0);   // tapan la fila de pasto; debajo sigue el terreno
 			this.launchBaseFront?.setY(by).setVisible(by > 0);
 			const bs = this.launchBase.scaleY;
 			for (const a of this.launchArms) {
