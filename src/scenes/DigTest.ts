@@ -638,6 +638,9 @@ export default class DigTest extends Phaser.Scene {
 	private preview!: Phaser.GameObjects.Image;
 	private previewText!: Phaser.GameObjects.Text;
 	private coreLabel!: Phaser.GameObjects.Text;
+	private coreGlass!: Phaser.GameObjects.Graphics;      // vidrio sobre la gema del núcleo (no se toca)
+	private coreGlassShine!: Phaser.GameObjects.Graphics; // destello del vidrio (tink / al pasar una gema)
+	private coreGlassHover = false;
 	private gemsWithoutPair = 0;
 	private unlocked: boolean[] = [];
 	private unlockRow: number[] = [];    // fila (m) en que se descubrió cada gema
@@ -1961,6 +1964,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 
 		this.slotFrameG = this.add.graphics().setDepth(33);
+		this.buildCoreGlass();
 		this.lockGlowG = this.add.graphics().setDepth(32.5);
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
 		this.sparkles = this.add.particles(0, 0, "px", {
@@ -1989,6 +1993,82 @@ export default class DigTest extends Phaser.Scene {
 		this.input.on("pointerup", (p: Phaser.Input.Pointer) => this.endDrag(p));
 		this.updateSlots();
 		this.buildMergeGate();
+	}
+
+	/** Vidrio del núcleo (Pat, Playtest Poki: la gente intentaba fusionar con la gema del núcleo).
+	 *  Ventana de vidrio pixel art con reflejo diagonal y un marco con remaches: se ve la gema y su
+	 *  nivel, pero se entiende que está cerrada. Soltar una gema encima → "tink" y la gema vuelve. */
+	private buildCoreGlass() {
+		const r = this.slotRect(CORE);
+		const P = 3;   // tamaño del "píxel"
+		const x0 = r.x + 4, y0 = r.y + 6, x1 = r.x + r.w - 4, y1 = r.y + r.h - 4;
+		const g = this.add.graphics().setDepth(32.6);
+		// tinte azulado del vidrio
+		g.fillStyle(0xbfe6ff, 0.14); g.fillRect(x0, y0, x1 - x0, y1 - y0);
+		// reflejos diagonales escalonados (de abajo-izq. a arriba-der.)
+		const stripe = (off: number, wid: number, a: number) => {
+			for (let y = y0; y < y1; y += P) {
+				const sx = x0 + off + (y1 - y) - (x1 - x0) * 0.35;
+				const a0 = Math.max(x0, Math.round((sx - x0) / P) * P + x0), b0 = Math.min(x1, sx + wid);
+				if (b0 > a0) { g.fillStyle(0xffffff, a); g.fillRect(a0, y, b0 - a0, P); }
+			}
+		};
+		stripe(0, 12, 0.34);
+		stripe(21, 6, 0.22);
+		// brillo en la esquina de arriba a la izquierda y filo de luz arriba
+		g.fillStyle(0xffffff, 0.5); g.fillRect(x0 + 2, y0 + 2, P * 3, P); g.fillRect(x0 + 2, y0 + 2 + P, P, P * 2);
+		g.fillStyle(0xffffff, 0.12); g.fillRect(x0, y0, x1 - x0, 2);
+		// sombra abajo (el vidrio tiene grosor)
+		g.fillStyle(0x0b0d10, 0.25); g.fillRect(x0, y1 - 2, x1 - x0, 2);
+		// marco de metal alrededor del casillero, con remaches
+		const fx = r.x - 5, fy = r.y - 5, fw = r.w + 10, fh = r.h + 10, t = 5;
+		const bar = (x: number, y: number, w: number, h: number) => {
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 1, y - 1, w + 2, h + 2);
+			g.fillStyle(0x7a828b, 1); g.fillRect(x, y, w, h);
+			g.fillStyle(0xd3d8dd, 1); g.fillRect(x, y, w, 1);
+			g.fillStyle(0x3b4149, 1); g.fillRect(x, y + h - 1, w, 1);
+		};
+		bar(fx, fy, fw, t); bar(fx, fy + fh - t, fw, t);
+		bar(fx, fy + t, t, fh - t * 2); bar(fx + fw - t, fy + t, t, fh - t * 2);
+		const rivet = (x: number, y: number) => {
+			g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(x - 2, y - 2, 5, 5);
+			g.fillStyle(0xd6dbe0, 1); g.fillRect(x - 1, y - 1, 3, 3);
+			g.fillStyle(0xffffff, 1); g.fillRect(x - 1, y - 1, 1, 1);
+		};
+		for (const [rx, ry] of [[fx + 2, fy + 2], [fx + fw - 3, fy + 2], [fx + 2, fy + fh - 3], [fx + fw - 3, fy + fh - 3],
+			[fx + fw / 2, fy + 2], [fx + fw / 2, fy + fh - 3], [fx + 2, fy + fh / 2], [fx + fw - 3, fy + fh / 2]]) rivet(Math.round(rx), Math.round(ry));
+		this.coreGlass = g;
+		// destello (se dibuja encima y se apaga con alpha)
+		const s = this.add.graphics().setDepth(32.7).setAlpha(0);
+		s.fillStyle(0xffffff, 0.35); s.fillRect(x0, y0, x1 - x0, y1 - y0);
+		for (let y = y0; y < y1; y += P) {
+			const sx = x0 + (y1 - y) - (x1 - x0) * 0.1;
+			const a0 = Math.max(x0, sx), b0 = Math.min(x1, sx + 18);
+			if (b0 > a0) { s.fillStyle(0xffffff, 0.6); s.fillRect(a0, y, b0 - a0, P); }
+		}
+		this.coreGlassShine = s;
+	}
+
+	/** ¿El puntero está sobre el vidrio del núcleo? */
+	private inCoreGlass(x: number, y: number) {
+		const r = this.slotRect(CORE);
+		return x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6;
+	}
+
+	/** Gema soltada sobre el núcleo: el vidrio la rechaza con un "tink" (sin ✕ ni texto). */
+	private tinkCoreGlass() {
+		sfx.play("glassTink");
+		const s = this.coreGlassShine;
+		this.tweens.killTweensOf(s);
+		s.setAlpha(1);
+		this.tweens.add({ targets: s, alpha: 0, duration: 380, ease: "Quad.easeOut" });
+		const g = this.coreGlass;
+		this.tweens.killTweensOf(g);
+		g.setX(0);
+		this.tweens.add({ targets: [g, s], x: { from: -2, to: 0 }, duration: 45, yoyo: true, repeat: 2, onComplete: () => { g.setX(0); s.setX(0); } });
+		const r = this.slotRect(CORE);
+		this.sparkles.setParticleTint(0xdff4ff);
+		this.sparkles.explode(6, r.cx + 10, r.cy - 12);
 	}
 
 	private updateSlots() {
@@ -2087,9 +2167,14 @@ export default class DigTest extends Phaser.Scene {
 
 	private updatePreview(x: number, y: number) {
 		this.crusherHover(this.inCrusher(x, y));
+		const overGlass = this.inCoreGlass(x, y);
+		if (overGlass !== this.coreGlassHover) {
+			this.coreGlassHover = overGlass;
+			if (!this.tweens.isTweening(this.coreGlassShine)) this.coreGlassShine.setAlpha(overGlass ? 0.35 : 0);
+		}
 		this.laserBox.setScale(this.inLaser(x, y) && this.tokens[this.drag!.from]?.color === FINAL_GEM ? 1.1 : 1);
 		const from = this.drag!.from;
-		const to = this.dropTarget(x, y, from);
+		const to = overGlass ? -1 : this.dropTarget(x, y, from);   // sobre el vidrio no hay imán
 		this.magnetTo = to >= 0 && this.canMergeInto(from, to) ? to : -1;
 		const a = this.tokens[from], b = to >= 0 ? this.tokens[to] : null;
 		const canMerge = a && b && to !== from && a.color === b.color && a.color + 1 < GEM_TYPES.length && this.arriving[to] < 0.001;
@@ -2168,12 +2253,9 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCrusher(p.worldX, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.worldX, p.y) && this.feedLaser(from, img)) return;
 		if (this.inDrill(p.worldX, p.y) && this.repairBit(from, img)) return;
-		const to = this.dropTarget(p.worldX, p.y, from);
-		const cr = this.slotRect(CORE);
-		if (p.worldX >= cr.x && p.worldX <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
-			this.iconPop(cr.x + cr.w / 2, cr.y + cr.h / 2, "✕", "#ff6b5e");
-			sfx.play("nope");
-		}
+		const to = this.inCoreGlass(p.worldX, p.y) ? -1 : this.dropTarget(p.worldX, p.y, from);
+		if (this.coreGlassHover) { this.coreGlassHover = false; this.coreGlassShine.setAlpha(0); }
+		if (this.inCoreGlass(p.worldX, p.y)) this.tinkCoreGlass();   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
 		if (!this.mergedNow && !tut.done("merge")) {
