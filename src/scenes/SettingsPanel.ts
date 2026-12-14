@@ -128,6 +128,7 @@ export function confirmReset(scene: Phaser.Scene, onNo?: () => void) {
 	btn(110, tl("Sí"), 0xd23a3a, 0x7a1c1c, () => {
 		sfx.play("nope");
 		progress.setSource(null);
+		poki.measure("settings", "restart", "interact");
 		save.reset(); progress.reset(); tut.reset();
 		scene.input.enabled = false;
 		poki.commercialBreak().then(() => {

@@ -8,6 +8,7 @@
 // Dev: tut.reset() desde la consola (window.__tut) vuelve a mostrar todo.
 
 import { store } from "./Store";
+import { poki } from "./Poki";
 
 const KEY = "diggertron.tutorial.v1";
 
@@ -29,7 +30,12 @@ function write() {
 
 export const tut = {
 	done: (s: TutStep) => done.has(s),
-	mark(s: TutStep) { if (done.has(s)) return; done.add(s); write(); },
+	mark(s: TutStep) {
+		if (done.has(s)) return;
+		done.add(s); write();
+		// Poki: cada paso aprendido por 1.ª vez ("merge" = primera fusión). Las tarjetas (demo_*) se miden aparte.
+		if (!String(s).startsWith("demo_")) poki.measure("tutorial", s, "complete");
+	},
 	reset() { done = new Set(); write(); },
 };
 
