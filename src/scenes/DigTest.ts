@@ -244,6 +244,11 @@ const TAP_LEARNED = 10;
 const LASER_HAND_FIRST = 5000;     // láser cargado sin usar: primera manito…
 const LASER_HAND_EVERY = 25000;    // …y luego cada tanto
 const PAIR_HINT_MS = 9000;        // un par fusionable sin fusionar durante este tiempo → las dos gemas titilan
+// fusión de ejemplo: si hay un par fusionable y el jugador no fusiona, el juego une uno solo para que vea qué hacer
+const AUTO_MERGE_WAIT = 14000;      // par disponible (y sin fusiones propias) durante este tiempo → fusión de ejemplo
+const AUTO_MERGE_WAIT_PRO = 40000;  // …cuando ya fusionó solo varias veces en esta partida, espera mucho más
+const AUTO_MERGE_PRO = 6;           // fusiones propias para considerarlo "aprendido"
+const AUTO_MERGE_GAP = 25000;       // mínimo entre dos fusiones de ejemplo
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
@@ -694,6 +699,12 @@ export default class DigTest extends Phaser.Scene {
 	private pairKey = "";              // par fusionable actual ("a,b") y desde cuándo está disponible sin fusionar
 	private pairSince = 0;
 	private tutPrefer = -1;
+	// fusión de ejemplo (la hace el juego si el jugador no fusiona)
+	private autoMerge: { a: number; b: number; objs: Phaser.GameObjects.GameObject[] } | null = null;
+	private autoPairSince = 0;         // desde cuándo hay algún par fusionable sin interrupción (0 = no hay)
+	private lastOwnMergeAt = 0;        // última fusión hecha por el jugador
+	private lastAutoMergeAt = 0;
+	private ownMerges = 0;             // fusiones propias en esta partida
 	private tutLast = "";
 	private firstLaunchAt = -1;       // cuándo despegó tras la 1.ª fusión (0 si ya venía aprendido)
 	private demoAt = 0;
@@ -872,7 +883,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -1317,6 +1328,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 		this.updateTapHelp(time);
 		this.updateTutorial();
+		this.updateAutoMerge(time);
 		this.updateDemos(time);
 		this.rocks = this.rocks.filter(r => {
 			if (r.row * T - cam > -200) return true;
@@ -2301,6 +2313,7 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- arrastre ----------
 
 	private startDrag(i: number, p: Phaser.Input.Pointer) {
+		if (this.autoMerge) this.cancelAutoMerge();   // el jugador toma el control: se corta la fusión de ejemplo
 		if (this.drag || !this.canDrag(i)) return;
 		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(GS * 1.2).setDepth(80);
 		this.drag = { from: i, img, px: p.worldX, py: p.y };
@@ -2362,6 +2375,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCoreGlass(p.worldX, p.y)) this.tinkCoreGlass();   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
+		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; }
 		if (!this.mergedNow && !tut.done("merge")) {
 			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
 			this.tutPrefer = landed ? to : from;
@@ -6113,6 +6127,75 @@ export default class DigTest extends Phaser.Scene {
 			}
 		}
 		return null;
+	}
+
+	// =====================================================================
+	// FUSIÓN DE EJEMPLO: si hay dos gemas iguales y el jugador no las une, el juego une un par solo (con la manito)
+	// =====================================================================
+
+	/** Cada frame: ¿toca hacer una fusión de ejemplo? */
+	private updateAutoMerge(time: number) {
+		if (this.autoMerge) return;
+		const pair = tut.done("merge") && !this.mergeGate ? this.tutMergePair(-1) : null;
+		if (!pair) { this.autoPairSince = 0; return; }
+		if (this.autoPairSince === 0) this.autoPairSince = time;
+		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.hiddenSlots.size) return;
+		if (this.alertLevel > 0.2 || this.scene.isActive("Demo")) return;   // con jefe cerca o tarjeta abierta, no
+		if (time - this.lastInputAt < 1500 || time < this.tutHintAt) return;   // no pisar un toque ni otra manito
+		const wait = this.ownMerges >= AUTO_MERGE_PRO ? AUTO_MERGE_WAIT_PRO : AUTO_MERGE_WAIT;
+		const since = Math.max(this.autoPairSince, this.lastOwnMergeAt, this.tutStart);
+		if (time - since < wait || (this.lastAutoMergeAt > 0 && time - this.lastAutoMergeAt < AUTO_MERGE_GAP)) return;
+		this.startAutoMerge(pair[0], pair[1]);
+	}
+
+	/** La manito levanta la gema real de `a`, la lleva hasta `b` y las fusiona (con todo el festejo y el impulso). */
+	private startAutoMerge(a: number, b: number) {
+		const t = this.tokens[a];
+		if (!t) return;
+		this.clearTutHand();
+		const ra = this.slotRect(a), rb = this.slotRect(b);
+		this.hiddenSlots.add(a);
+		this.updateSlots();
+		const gem = this.add.image(ra.cx, ra.cy, gemKey(t.color)).setScale(GS).setDepth(80);
+		const hand = this.add.image(ra.cx, ra.cy + 30, "tapHand").setOrigin(0.4, 0).setDepth(86).setAlpha(0).setScale(1.25);
+		const ring = this.add.circle(rb.cx, rb.cy, 34).setStrokeStyle(5, 0x9dff6b, 1).setDepth(84).setAlpha(0);
+		const objs: Phaser.GameObjects.GameObject[] = [gem, hand, ring];
+		this.autoMerge = { a, b, objs };
+		this.tutHintAt = this.time.now + 2000;   // que la manito del tutorial no se cruce
+		sfx.play("pickup");
+		// la manito aparece y aprieta la gema; la gema se levanta
+		this.tweens.add({ targets: hand, alpha: 1, y: ra.cy + 6, duration: 260, ease: "Cubic.easeOut" });
+		this.tweens.add({ targets: hand, scale: 1.08, duration: 120, delay: 320 });
+		this.tweens.add({ targets: gem, scale: GS * 1.32, duration: 140, delay: 340, yoyo: true, hold: 60 });
+		this.tweens.add({ targets: ring, alpha: { from: 0, to: 1 }, scale: { from: 1.7, to: 1 }, duration: 300, delay: 420 });
+		// la lleva hasta la igual
+		const move = { duration: 800, delay: 560, ease: "Sine.easeInOut" };
+		this.tweens.add({ targets: gem, x: rb.cx, y: rb.cy, ...move });
+		this.tweens.add({ targets: hand, x: rb.cx, y: rb.cy + 6, ...move });
+		this.time.delayedCall(560 + 800, () => {
+			if (this.autoMerge?.objs !== objs) return;   // cancelada
+			this.autoMerge = null;
+			this.hiddenSlots.delete(a);
+			gem.destroy(); ring.destroy();
+			if (this.canMergeInto(a, b)) {
+				this.drop(a, b);
+				this.mergedNow = false;
+				this.lastAutoMergeAt = this.time.now;
+			}
+			this.updateSlots();
+			this.tweens.add({ targets: hand, scale: 1.25, alpha: 0, duration: 260, delay: 120, onComplete: () => hand.destroy() });
+		});
+	}
+
+	/** El jugador tocó una gema en medio de la fusión de ejemplo: todo vuelve a su lugar. */
+	private cancelAutoMerge() {
+		const m = this.autoMerge;
+		if (!m) return;
+		this.autoMerge = null;
+		m.objs.forEach(o => { this.tweens.killTweensOf(o); o.destroy(); });
+		this.hiddenSlots.delete(m.a);
+		this.lastAutoMergeAt = this.time.now;
+		this.updateSlots();
 	}
 
 	/** Manito que toca (paso de tutorial `step`). */
