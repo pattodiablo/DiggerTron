@@ -1,4 +1,4 @@
-// RockSides — en pantallas anchas, a los lados de la tienda (taller) solo se ven capas de roca pixeladas
+// RockSides — en pantallas anchas, a los lados de la tienda (taller) y de la base de salida solo se ven capas de roca pixeladas
 // (pedido de Pat, 14 dic: el hangar queda del ancho de la zona de compra, sin estirarlo a los lados).
 // Pixel art de 8 px: estratos horizontales ondulados, piedritas y grietas, más oscuro hacia afuera y con
 // una sombra junto a la tienda. Un solo dibujo para el lado izquierdo; el derecho es el mismo reflejado.
@@ -16,8 +16,9 @@ const shade = (c: number, f: number) => {
 };
 const css = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
 
-export function buildRockSides(scene: Phaser.Scene, height: number, depth: number) {
-	if (SIDE <= 0) return;
+/** Devuelve las dos imágenes (izquierda, derecha), con el borde de arriba en y = 0. */
+export function buildRockSides(scene: Phaser.Scene, height: number, depth: number): Phaser.GameObjects.Image[] {
+	if (SIDE <= 0) return [];
 	const key = `rockSides_${height}`;
 	if (!scene.textures.exists(key)) {
 		const cols = Math.ceil(SIDE / PX), rows = Math.ceil(height / PX);
@@ -60,6 +61,8 @@ export function buildRockSides(scene: Phaser.Scene, height: number, depth: numbe
 		tex.refresh();
 		tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
 	}
-	scene.add.image(0, 0, key).setOrigin(1, 0).setDepth(depth);
-	scene.add.image(GAME_W, 0, key).setOrigin(0, 0).setFlipX(true).setDepth(depth);
+	return [
+		scene.add.image(0, 0, key).setOrigin(1, 0).setDepth(depth),
+		scene.add.image(GAME_W, 0, key).setOrigin(0, 0).setFlipX(true).setDepth(depth),
+	];
 }
