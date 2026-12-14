@@ -630,7 +630,8 @@ export default class DigTest extends Phaser.Scene {
 	private darkLevel = 0;
 	private tokens: (Token | null)[] = [];
 	private arriving: number[] = [];
-	private drag: { from: number; img: Phaser.GameObjects.Image } | null = null;
+	private drag: { from: number; img: Phaser.GameObjects.Image; px: number; py: number } | null = null;
+	private magnetTo = -1;   // arrastrando: gema igual cercana hacia la que "tira" el imán
 	private slotDim: Phaser.GameObjects.Image[] = [];
 	private slotFill: Phaser.GameObjects.Image[] = [];
 	private slotText: Phaser.GameObjects.Text[] = [];
@@ -852,7 +853,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined;
-		this.drag = null; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
+		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
 		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
@@ -2046,8 +2047,14 @@ export default class DigTest extends Phaser.Scene {
 
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
 			if (!this.drag) return;
-			this.drag.img.setPosition(p.worldX, p.y);
+			this.drag.px = p.worldX; this.drag.py = p.y;
 			this.updatePreview(p.worldX, p.y);
+			// imán: con una gema igual cerca, la gema arrastrada se acerca a ella
+			const m = this.magnetTo;
+			if (m >= 0) {
+				const r = this.slotRect(m);
+				this.drag.img.setPosition(p.worldX + (r.cx - p.worldX) * 0.35, p.y + (r.cy - p.y) * 0.35);
+			} else this.drag.img.setPosition(p.worldX, p.y);
 		});
 		this.input.on("pointerup", (p: Phaser.Input.Pointer) => this.endDrag(p));
 		this.updateSlots();
@@ -2121,6 +2128,11 @@ export default class DigTest extends Phaser.Scene {
 			const t = this.tokens[i];
 			const glow = this.slotGlow[i];
 			if (!t || this.drag?.from === i) { glow.setAlpha(0); continue; }
+			if (i === this.magnetTo) {
+				const beat = 0.5 + 0.5 * Math.sin(time / 70);
+				glow.setFillStyle(0x9dff6b, 1).setAlpha(0.85 + 0.15 * beat).setScale(1.45 + 0.15 * beat);
+				continue;
+			}
 			if (dragColor >= 0 && i < SLOTS && t.color === dragColor && dragColor + 1 < GEM_TYPES.length && this.slotOpen[i] && !this.slotBlocked(i)) {
 				const beat = 0.5 + 0.5 * Math.sin(time / 110);
 				glow.setFillStyle(0x9dff6b, 1).setAlpha(0.35 + 0.45 * beat).setScale(1.12 + 0.12 * beat);
@@ -2146,8 +2158,9 @@ export default class DigTest extends Phaser.Scene {
 	private updatePreview(x: number, y: number) {
 		this.crusherHover(this.inCrusher(x, y));
 		this.laserBox.setScale(this.inLaser(x, y) && this.tokens[this.drag!.from]?.color === FINAL_GEM ? 1.1 : 1);
-		const to = this.slotAt(x, y);
 		const from = this.drag!.from;
+		const to = this.dropTarget(x, y, from);
+		this.magnetTo = to >= 0 && this.canMergeInto(from, to) ? to : -1;
 		const a = this.tokens[from], b = to >= 0 ? this.tokens[to] : null;
 		const canMerge = a && b && to !== from && a.color === b.color && a.color + 1 < GEM_TYPES.length && this.arriving[to] < 0.001;
 		if (!canMerge) { this.preview.setVisible(false); this.previewText.setVisible(false); return; }
@@ -2171,7 +2184,8 @@ export default class DigTest extends Phaser.Scene {
 	private startDrag(i: number, p: Phaser.Input.Pointer) {
 		if (this.drag || !this.canDrag(i)) return;
 		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(GS * 1.2).setDepth(80);
-		this.drag = { from: i, img };
+		this.drag = { from: i, img, px: p.worldX, py: p.y };
+		this.magnetTo = -1;
 		sfx.play("pickup");
 		this.tweens.add({ targets: img, scale: GS * 1.32, duration: 100, yoyo: true });
 		this.updateSlots();
@@ -2186,8 +2200,36 @@ export default class DigTest extends Phaser.Scene {
 		return -1;
 	}
 
+	/** ¿Soltar la gema de `from` en `to` la fusiona? */
+	private canMergeInto(from: number, to: number) {
+		const a = this.tokens[from], b = this.tokens[to];
+		return !!a && !!b && to !== from && to < SLOTS && this.slotOpen[to] && !this.slotBlocked(to)
+			&& a.color === b.color && a.color + 1 < GEM_TYPES.length && this.arriving[to] < 0.001;
+	}
+
+	/**
+	 * Destino tolerante al soltar (Playtest: la gente soltaba la gema un poco al lado de la igual y abandonaba).
+	 * Distancias medidas en casillas desde el centro (0,5 = borde de la casilla).
+	 * 1) Soltada bien en el medio de una casilla: esa (respeta mover/intercambiar a propósito).
+	 * 2) Imán: la gema igual fusionable más cercana, hasta casi una casilla del centro, si está más cerca que su propia casilla.
+	 * 3) Dentro de una casilla, o entre casillas: la casilla abierta más cercana.
+	 */
+	private dropTarget(x: number, y: number, from: number) {
+		const d = (i: number) => { const r = this.slotRect(i); return Math.hypot((x - r.cx) / r.w, (y - r.cy) / r.h); };
+		const exact = this.slotAt(x, y);
+		if (exact >= 0 && d(exact) < 0.3) return exact;
+		let best = -1, bd = 0.95;
+		for (let i = 0; i < SLOTS; i++) if (this.canMergeInto(from, i) && d(i) < bd) { best = i; bd = d(i); }
+		if (best >= 0 && (from >= SLOTS || bd < d(from))) return best;
+		if (exact >= 0) return exact;
+		let near = -1, nd = 0.75;
+		for (let i = 0; i < SLOTS; i++) if (this.slotOpen[i] && d(i) < nd) { near = i; nd = d(i); }
+		return near;
+	}
+
 	private endDrag(p: Phaser.Input.Pointer) {
 		if (!this.drag) return;
+		this.magnetTo = -1;
 		this.preview.setVisible(false);
 		this.previewText.setVisible(false);
 		const { from, img } = this.drag;
@@ -2196,7 +2238,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCrusher(p.worldX, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.worldX, p.y) && this.feedLaser(from, img)) return;
 		if (this.inDrill(p.worldX, p.y) && this.repairBit(from, img)) return;
-		const to = this.slotAt(p.worldX, p.y);
+		const to = this.dropTarget(p.worldX, p.y, from);
 		const cr = this.slotRect(CORE);
 		if (p.worldX >= cr.x && p.worldX <= cr.x + cr.w && p.y >= cr.y && p.y <= cr.y + cr.h) {
 			this.iconPop(cr.x + cr.w / 2, cr.y + cr.h / 2, "✕", "#ff6b5e");
@@ -4129,7 +4171,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// arrastrando una gema con la broca dañada: aro verde que late sobre la broca (soltarla ahí la repara)
 		if (this.drag && this.bitHp < 0.98 && !this.exiting) {
-			const over = this.inDrill(this.drag.img.x, this.drag.img.y);
+			const over = this.inDrill(this.drag.px, this.drag.py);
 			g.lineStyle(over ? 7 : 4, 0x9dff6b, over ? 1 : 0.5 + 0.3 * Math.sin(time / 150));
 			g.strokeCircle(W / 2, TIP_Y - 110 + this.drill.y, over ? 104 : 96);
 		}
@@ -4379,7 +4421,9 @@ export default class DigTest extends Phaser.Scene {
 		if (this.exiting || this.towing) return false;
 		const r = DRILL_DROP, ry = r.y + this.drill.y;
 		const c = { x: BIT_BAR.x - 17, y: GAUGE_PANEL.y, w: GAUGE_COL, h: GAUGE_PANEL.h };
-		return (x >= r.x && x <= r.x + r.w && y >= ry && y <= ry + r.h) || (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
+		const m = 40, mc = 16;   // margen: soltar cerca de la broca o de su columna también vale
+		return (x >= r.x - m && x <= r.x + r.w + m && y >= ry - m && y <= ry + r.h + m)
+			|| (x >= c.x - mc && x <= c.x + c.w + mc && y >= c.y - mc && y <= c.y + c.h + mc);
 	}
 
 	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema: Cuarzo 20 % … Diamante 100 %). */
