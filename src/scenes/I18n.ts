@@ -32,6 +32,7 @@ const DICT: Record<string, string[]> = {
 	"Sí": ["Yes", "Sim", "Oui", "Ja", "Sì", "Evet", "Tak", "Ja", "Да"],
 	"Ajustes": ["Settings", "Configurações", "Réglages", "Einstellungen", "Impostazioni", "Ayarlar", "Ustawienia", "Instellingen", "Настройки"],
 	"Efectos": ["Sounds", "Efeitos", "Effets", "Effekte", "Effetti", "Efektler", "Efekty", "Effecten", "Звуки"],
+	"Salir": ["Quit", "Sair", "Quitter", "Beenden", "Esci", "Çık", "Wyjdź", "Stoppen", "Выйти"],
 	"Música": ["Music", "Música", "Musique", "Musik", "Musica", "Müzik", "Muzyka", "Muziek", "Музыка"],
 	"Potencia": ["Power", "Potência", "Puissance", "Kraft", "Potenza", "Güç", "Moc", "Kracht", "Мощность"],
 	"Blindaje": ["Armor", "Blindagem", "Blindage", "Panzerung", "Corazza", "Zırh", "Pancerz", "Pantser", "Броня"],

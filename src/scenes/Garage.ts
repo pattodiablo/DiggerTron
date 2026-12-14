@@ -43,6 +43,7 @@ interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.C
 export default class Garage extends Phaser.Scene {
 
 	private carry: any = null;           // datos del mundo siguiente (si venimos de un jefe final)
+	private quit = false;                // llegó desde "Salir" en los ajustes del juego (no por casco roto)
 	private tow: any = null;             // partida en curso (DigSnapshot) si llegamos remolcados por casco roto
 	private world = 1;
 	private hullSkin: HullSkin | null = null;
@@ -82,6 +83,7 @@ export default class Garage extends Phaser.Scene {
 	create(data?: any) {
 		this.carry = data && data.world ? data : null;
 		this.tow = data && data.tow ? data.tow : null;
+		this.quit = !!data?.quit;
 		this.welcome = !!data?.welcome;
 		this.resume = data?.resume ?? null;
 		this.offline = Math.max(0, Math.floor(data?.offline ?? 0));
@@ -125,7 +127,7 @@ export default class Garage extends Phaser.Scene {
 		this.refresh();
 		this.cameras.main.fadeIn(300, 0, 0, 0);
 		// cofre diario: aparece ANTES de que caiga el taladro; al abrirlo (y cobrar) recién cae
-		if (!this.tow && daily.available()) {
+		if ((!this.tow || this.quit) && daily.available()) {
 			this.rigBox.setY(-2000);
 			this.time.delayedCall(350, () => this.runChest());
 		} else this.dropRig();
@@ -843,7 +845,7 @@ export default class Garage extends Phaser.Scene {
 			box.disableInteractive();
 			sfx.play("lever");
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
-			if (this.tow && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
+			if (this.tow && !this.quit && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : this.resume ? { resume: this.resume } : undefined;
 			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera.
 			// Al abrir el juego (bienvenida) todavía no se jugó nada: sin corte.

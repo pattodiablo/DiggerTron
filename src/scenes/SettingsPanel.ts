@@ -1,4 +1,5 @@
-// SettingsPanel — panel de ajustes (efectos, música y reiniciar juego) compartido por el taller y el juego.
+// SettingsPanel — panel de ajustes (efectos, música, reiniciar juego y, dentro del juego, salir al taller)
+// compartido por el taller y el juego.
 
 import Phaser from "phaser";
 import { t as tl } from "./I18n";
@@ -17,13 +18,18 @@ const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 });
 
 export const SETTINGS_W = 250, SETTINGS_H = 222;
+const QUIT_H = 62;   // alto extra del panel con el botón Salir
+
+/** Alto del panel (más alto si lleva Salir). */
+export const settingsH = (withQuit: boolean) => SETTINGS_H + (withQuit ? QUIT_H : 0);
 
 /**
  * Crea el panel (oculto) centrado en (px, py). Devuelve show(v). Tocar fuera lo cierra.
  * onShow(v) avisa al abrir/cerrar (el juego lo usa para pausar).
+ * onQuit: si se pasa, agrega el botón "Salir" debajo de Reiniciar (el juego lo usa para volver al taller).
  */
-export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, depth = 40, onShow?: (v: boolean) => void) {
-	const PW = SETTINGS_W, PH = SETTINGS_H;
+export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, depth = 40, onShow?: (v: boolean) => void, onQuit?: () => void) {
+	const PW = SETTINGS_W, PH = settingsH(!!onQuit);
 	const panel = scene.add.container(px, py).setDepth(depth).setVisible(false);
 	const pg = scene.add.graphics();
 	pg.fillStyle(0x000000, 0.5); pg.fillRoundedRect(-PW / 2 + 4, -PH / 2 + 6, PW, PH, 20);
@@ -52,7 +58,7 @@ export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, 
 		panel.add([lbl, sw, hit]);
 	});
 	// reiniciar todo el juego (pide confirmación)
-	const ry = PH / 2 - 42, RW = PW - 36;
+	const ry = SETTINGS_H / 2 - 42 - (PH - SETTINGS_H) / 2, RW = PW - 36;
 	const rb = scene.add.graphics();
 	rb.fillStyle(0x7a1c1c, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 48, 14);
 	rb.fillStyle(0xd23a3a, 1); rb.fillRoundedRect(-RW / 2, ry - 24, RW, 42, 14);
@@ -62,6 +68,24 @@ export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, 
 	const rhit = scene.add.zone(0, ry, RW, 48).setInteractive({ useHandCursor: true });
 	rhit.on("pointerdown", () => { sfx.play("click"); confirmReset(scene, () => show(false)); });
 	panel.add([rb, rt, rhit]);
+	// salir de la partida al taller (queda guardada para seguir donde estaba)
+	if (onQuit) {
+		const qy = PH / 2 - 42;
+		const qb = scene.add.graphics();
+		qb.fillStyle(0x2a3240, 1); qb.fillRoundedRect(-RW / 2, qy - 24, RW, 48, 14);
+		qb.fillStyle(0x4a5568, 1); qb.fillRoundedRect(-RW / 2, qy - 24, RW, 42, 14);
+		qb.lineStyle(3, 0x0a0e14, 1); qb.strokeRoundedRect(-RW / 2, qy - 24, RW, 48, 14);
+		// puerta dibujada con flecha hacia afuera
+		const ix = -RW / 2 + 30, iy = qy - 3;
+		qb.lineStyle(4, 0xffffff, 1); qb.strokeRect(ix - 10, iy - 14, 16, 28);
+		qb.fillStyle(0xffffff, 1); qb.fillRect(ix + 2, iy - 2, 16, 5);
+		qb.fillTriangle(ix + 24, iy + 0.5, ix + 14, iy - 8, ix + 14, iy + 9);
+		const qt = scene.add.text(12, qy - 3, tl("Salir"), txt(24)).setOrigin(0.5);
+		qt.setScale(Math.min(1, 150 / qt.width));
+		const qhit = scene.add.zone(0, qy, RW, 48).setInteractive({ useHandCursor: true });
+		qhit.on("pointerdown", () => { sfx.play("click"); onQuit(); });
+		panel.add([qb, qt, qhit]);
+	}
 	// tocar fuera cierra
 	const back = scene.add.zone(W / 2, H / 2, W, H).setDepth(depth - 1).setInteractive();
 	back.input!.enabled = false;

@@ -4,7 +4,7 @@ import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
-import { buildSettingsPanel, SETTINGS_W, SETTINGS_H } from "./SettingsPanel";
+import { buildSettingsPanel, SETTINGS_W, settingsH } from "./SettingsPanel";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
 // DigTest — MergeTron en una sola pantalla vertical (720×1280).
@@ -798,7 +798,7 @@ export default class DigTest extends Phaser.Scene {
 
 	create(data?: Partial<WorldCarry> & { resume?: DigSnapshot }) {
 		// Poki: gameplayStart con el primer toque o tecla (no al cargar); gameplayStop al salir de la escena
-		const startPlay = () => poki.gameplayStart();
+		const startPlay = () => { if (!this.settingsOpen) poki.gameplayStart(); };   // el 1.er toque puede ser el engranaje (abre ajustes = pausa)
 		this.input.once("pointerdown", startPlay);
 		this.input.keyboard?.once("keydown", startPlay);
 		this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => poki.gameplayStop());
@@ -831,6 +831,7 @@ export default class DigTest extends Phaser.Scene {
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
+		this.settingsOpen = false; this.time.paused = false;   // por si se reinició con los ajustes abiertos
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
@@ -5176,12 +5177,33 @@ export default class DigTest extends Phaser.Scene {
 			.setInteractive({ useHandCursor: true });
 
 		// mismo panel que en el taller (efectos, música y reiniciar juego); abierto, el juego queda en pausa
-		const panel = buildSettingsPanel(this, 30 + SETTINGS_W / 2, COIN_Y + 44 + SETTINGS_H / 2, 201, v => {
+		const panel = buildSettingsPanel(this, 30 + SETTINGS_W / 2, COIN_Y + 44 + settingsH(true) / 2, 201, v => {
+			if (v === this.settingsOpen) return;
 			this.settingsOpen = v;
-			if (v) { sfx.drill(false, 0, 1, false, false, false); this.tweens.pauseAll(); }
-			else this.tweens.resumeAll();
+			if (v) { sfx.drill(false, 0, 1, false, false, false); this.tweens.pauseAll(); this.time.paused = true; poki.gameplayStop(); }
+			else { this.tweens.resumeAll(); this.time.paused = false; poki.gameplayStart(); }
+		}, () => this.quitToGarage());
+		gear.on("pointerdown", () => {
+			if (this.exiting || this.towing) return;
+			sfx.play("click"); panel.show(!panel.visible());
 		});
-		gear.on("pointerdown", () => { sfx.play("click"); panel.show(!panel.visible()); });
+	}
+
+	/** Salir (ajustes): guarda la partida y va al taller; desde ahí "Excavar" sigue en el mismo lugar. */
+	private quitToGarage() {
+		if (this.towing || this.exiting) return;
+		this.towing = true;
+		this.input.enabled = false;
+		this.tweens.resumeAll();
+		this.time.paused = false;
+		sfx.drill(false, 0, 1, false, false, false);
+		const snap = this.snapshot();
+		save.flush(this.coins);
+		progress.flush();
+		this.cameras.main.fadeOut(300, 0, 0, 0);
+		this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+			this.scene.start("Garage", { tow: snap && snap.stage === "dig" ? snap.dig : null, quit: true });
+		});
 	}
 
 	/** Fondo de botón cuadrado de metal (maqueta): marco gris, cara oscura y remaches. */
@@ -5672,6 +5694,7 @@ export default class DigTest extends Phaser.Scene {
 			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1)],
 			onClose: (skipAll: boolean) => {
 				tut.mark(`demo_${id}` as TutStep);
+				poki.gameplayStart();   // se cerró con un toque del jugador
 				if (skipAll) for (const d of DEMO_IDS) tut.mark(`demo_${d}` as TutStep);   // "saltar": no mostrar más tarjetas
 				this.scene.resume();
 				const now = this.time.now;
@@ -5682,6 +5705,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 		this.scene.bringToTop("Demo");
 		this.scene.pause();
+		poki.gameplayStop();   // tarjeta = pausa para Poki
 	}
 
 	/** Casillero bloqueado más barato que ya se puede pagar (o -1). */
