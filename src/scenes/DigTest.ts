@@ -191,7 +191,14 @@ const corePower = (t: number) => Math.pow(CORE_SPEED_GROWTH, t);
 const rockPower = (t: number) => 1 + 0.25 * t;
 
 // ---------- Boost por fusión ----------
-const MERGE_BOOST_MUL = 1.6;        // x velocidad durante el boost
+const MERGE_BOOST_MUL = 1.6;
+// simpleversion: SIN PALANCA. La potencia (this.throttle, 0..1) es un IMPULSO que solo dan las uniones de gemas:
+// cada fusión empuja y, sin fusiones, se va gastando hasta detenerse. Si en el tablero no hay ninguna pareja
+// posible, el taladro avanza solo despacio (para que siempre pueda recoger gemas y no se quede trabado).
+const MOMENTUM_PUSH = 0.35;         // impulso por fusión (+ MOMENTUM_PUSH_TIER por nivel de la gema creada)
+const MOMENTUM_PUSH_TIER = 0.02;
+const MOMENTUM_DECAY = 0.045;       // impulso que se pierde por segundo (de lleno a parado en ~22 s)
+const NO_PAIR_CRAWL = 0.2;          // avance mínimo cuando no hay ninguna pareja que unir        // x velocidad durante el boost
 const MERGE_BOOST_MS = 1500;        // + 150 ms por nivel de la gema creada; se acumula
 const AUTO_CORE_DELAY = 650;        // ms de calma tras una fusión/cambio antes de mover al núcleo
 
@@ -691,6 +698,7 @@ export default class DigTest extends Phaser.Scene {
 	private vignette!: Phaser.GameObjects.Image;
 	private alertLevel = 0;            // 0..1 suavizado
 	private leverZoneG!: Phaser.GameObjects.Graphics;
+	private momentumG!: Phaser.GameObjects.Graphics;
 	private steamFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private hullSmokeFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // humo negro del casco dañado
 	private chunkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -954,9 +962,6 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
 		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); });
-		this.input.keyboard!.on("keydown-SPACE", () => this.setThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
-		this.input.keyboard!.on("keydown-UP", () => this.setThrottle(this.throttle + 0.1));
-		this.input.keyboard!.on("keydown-DOWN", () => this.setThrottle(this.throttle - 0.1));
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 		// que Espacio y las flechas no hagan scroll en la página de Poki
 		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
@@ -1087,6 +1092,7 @@ export default class DigTest extends Phaser.Scene {
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
+		this.updateMomentum(dt);
 		const moving = this.drilling && core !== null && !this.exiting && !this.towing;      // sin combustible no avanza
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
@@ -1291,6 +1297,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
 		this.drawHeat(time);
+		this.drawMomentum(time);
 		this.drawGauges(time, dt);
 		this.updateRedAlert(time, dt);
 
@@ -1310,45 +1317,51 @@ export default class DigTest extends Phaser.Scene {
 	// Palanca de potencia (acelerador)
 	// =====================================================================
 
+	/** simpleversion: en lugar de la palanca, un medidor de IMPULSO (solo se mira; lo llenan las uniones de gemas). */
 	private buildDrillButton() {
 		this.leverG = this.add.graphics().setDepth(30);
-		// rieles
-		this.drawPanel(this.leverG, LEVER_X, UI_Y, RAIL_W, UI_H, 16);
-		this.drawPanel(this.leverG, LEVER_X + LEVER_W - RAIL_W, UI_Y, RAIL_W, UI_H, 16);
-		// ranura de cada riel
-		for (const rx of [LEVER_X + RAIL_W / 2, LEVER_X + LEVER_W - RAIL_W / 2]) {
-			this.leverG.fillStyle(UI_EDGE_DARK, 1);
-			this.leverG.fillRoundedRect(rx - 5, UI_Y + 18, 10, UI_H - 36, 5);
+		this.drawPanel(this.leverG, LEVER_X, UI_Y, LEVER_W, UI_H, 16);
+		this.momentumG = this.add.graphics().setDepth(30.4);
+		// el mango ya no se ve ni se toca, pero se conserva (otras partes del juego usan su posición)
+		this.handleShadow = this.add.rectangle(LEVER_X + LEVER_W / 2 + 6, 0, LEVER_W, HANDLE_H, 0x000000, 0.35).setVisible(false);
+		this.handle = this.add.image(LEVER_X + LEVER_W / 2, 0, "leverBtn").setVisible(false);
+		this.handleText = this.add.text(LEVER_X + LEVER_W / 2, 0, "", { fontFamily: FONT, fontSize: fs(28) }).setVisible(false);
+		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, UI_Y + 44, "powerIcon").setDepth(32);
+		tut.mark("power");   // no hay palanca que enseñar
+		this.setThrottle(0, true);
+	}
+
+	/** Cada frame: el impulso se gasta solo; sin pareja posible en el tablero, avance mínimo. */
+	private updateMomentum(dt: number) {
+		if (this.laserDive || this.exiting || this.towing) return;
+		const floor = this.hasPair() ? 0 : NO_PAIR_CRAWL;
+		let t = this.throttle;
+		if (t > floor) t = Math.max(floor, t - MOMENTUM_DECAY * dt);
+		else if (t < floor) t = Math.min(floor, t + 0.4 * dt);
+		if (t !== this.throttle) this.setThrottle(t, true);
+	}
+
+	/** Cada fusión da impulso. */
+	private addMomentum(type: number) {
+		if (this.laserDive) return;
+		this.setThrottle(Math.min(1, this.throttle + MOMENTUM_PUSH + MOMENTUM_PUSH_TIER * tierOf(type)), true);
+		this.tweens.add({ targets: this.handleIcon, scale: 1.35, duration: 110, yoyo: true });
+	}
+
+	/** Dibuja el medidor de impulso (la barra sube con las uniones y baja sola). */
+	private drawMomentum(time: number) {
+		const g = this.momentumG; g.clear();
+		const x = LEVER_X + 18, w = LEVER_W - 36, top = UI_Y + 84, bottom = UI_Y + UI_H - 18, h = bottom - top;
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, top, w, h, 12);
+		const t = this.throttle;
+		if (t > 0.01) {
+			const fh = Math.max(14, h * t);
+			const low = t < 0.25 && this.hasPair();
+			const col = low ? (Math.floor(time / 220) % 2 ? 0xff6a50 : 0xffa060) : t >= 0.8 ? 0xffe066 : 0xffc23a;
+			g.fillStyle(col, 1); g.fillRoundedRect(x + 4, bottom - fh, w - 8, fh - 4, 10);
+			g.fillStyle(0xffffff, 0.25); g.fillRoundedRect(x + 8, bottom - fh + 4, 10, Math.max(4, fh - 14), 5);
 		}
-		// marcas de potencia entre los rieles
-		const gapX = LEVER_X + RAIL_W, gapW = LEVER_W - RAIL_W * 2;
-		for (let k = 0; k <= 4; k++) {
-			const y = this.leverY(k / 4) + HANDLE_H / 2;
-			this.leverG.fillStyle(UI_EDGE, k === 0 ? 0.35 : 0.7);
-			this.leverG.fillRect(gapX + 4, y - 2, gapW - 8, 4);
-		}
-
-		// sombra del mango (para que se lea como una pieza que se empuja)
-		this.handleShadow = this.add.rectangle(LEVER_X + LEVER_W / 2 + 6, 0, LEVER_W, HANDLE_H, 0x000000, 0.35)
-			.setRounded(18).setDepth(30.9);
-
-		// mango
-		this.handle = this.add.image(LEVER_X + LEVER_W / 2, 0, "leverBtn").setDepth(31);
-		this.handleText = this.add.text(LEVER_X + LEVER_W / 2, 0, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", align: "center", lineSpacing: 2,
-			stroke: "#5c120c", strokeThickness: 5
-		}).setOrigin(0.5).setDepth(32);
-		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, 0, "powerIcon").setDepth(32);
-
-		// toda la zona de la palanca responde: tocar o arrastrar
-		const zone = this.add.zone(LEVER_X, UI_Y - 20, LEVER_W, UI_H + 40).setOrigin(0, 0).setDepth(33)
-			.setInteractive({ useHandCursor: true });
-		zone.on("pointerdown", (p: Phaser.Input.Pointer) => { this.leverDrag = true; this.leverFromPointer(p.y); });
-		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
-		this.input.on("pointerup", () => { this.leverDrag = false; });
-
-		this.setThrottle(0);
-		this.startLeverHint();
+		this.handleIcon.setAlpha(t > 0.01 ? 1 : 0.5);
 	}
 
 	/** Al inicio, hasta que el jugador la mueva: el mango late, un "fantasma" sube y flechas ▲▲ */
@@ -1387,8 +1400,8 @@ export default class DigTest extends Phaser.Scene {
 
 	private setThrottle(t: number, auto = false) {
 		if (this.laserDive && !auto) return;   // disparando el láser: la palanca se mueve sola
-		t = Phaser.Math.Clamp(Math.round(t / LEVER_STEP) * LEVER_STEP, 0, 1);
-		if (t < 0.08) t = 0;
+		t = Phaser.Math.Clamp(t, 0, 1);
+		if (t < 0.02) t = 0;
 		const changed = t !== this.throttle;
 		this.throttle = t;
 		if (t > 0) this.lastThrottle = t;
@@ -1397,14 +1410,8 @@ export default class DigTest extends Phaser.Scene {
 		const y = this.leverY(t) + HANDLE_H / 2;
 		this.handle.setY(y);
 		this.handleText.setY(y + 22);
-		this.handleIcon.setY(y - 30).setAlpha(t === 0 ? 0.6 : 1);
 		this.handleShadow.setY(y + 8);
-		if (t > 0) { this.stopLeverHint(); tut.mark("power"); }
-		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
-		this.handleText.setText(t === 0 ? "off" : "power")   // sin %: la altura de la palanca ya lo dice
-			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
-		if (changed && t === 0) this.shakeCam(80, 0.002);
-		if (changed) sfx.play(t === 0 ? "leverOff" : "lever", t);
+		if (changed && t === 0 && !auto) this.shakeCam(80, 0.002);
 	}
 
 	// =====================================================================
@@ -2281,10 +2288,9 @@ export default class DigTest extends Phaser.Scene {
 		if (!core || core.color === this.lastCoreType) return;
 		const k = corePower(this.lastCoreType) / corePower(core.color);
 		this.lastCoreType = core.color;
-		if (this.throttle <= 0) return;
-		this.setThrottle(this.throttle * k);
 		if (k < 1) {
 			this.gearUp(1 / k);
+			return;   // simpleversion: sin palanca que reajustar
 			// más potente: la palanca baja y se invita a subirla
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			const arrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0x7ff6ff, 38).setDepth(40);
@@ -4701,6 +4707,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private mergeBoost(type: number, slot = -1) {
+		this.addMomentum(type);
 		this.boostMs = Math.min(this.boostMs + MERGE_BOOST_MS + 150 * tierOf(type), 8000);   // máx. 8 s acumulados
 		this.boostPeak = this.boostMs;
 		this.tweens.add({ targets: this.speedText, scale: 1.25, duration: 90, yoyo: true });
@@ -5536,12 +5543,10 @@ export default class DigTest extends Phaser.Scene {
 		if (time - this.tutStart < 250) return;   // al empezar: antes de que pueda mover nada
 		const need = (id: DemoId, learned?: boolean) => !tut.done(`demo_${id}` as TutStep) && !learned;
 		// al empezar: palanca y después unir gemas (si ya lo sabe, no)
-		if (need("power", tut.done("power"))) return this.showDemo("power");
 		if (need("merge", tut.done("merge"))) return this.showDemo("merge");   // enseguida después, sin esperar
 		if (time - this.lastInputAt < 250) return;   // no interrumpir un toque
 		if (need("rock", tut.done("rock")) && this.grinding) return this.showDemo("rock");
 		const rock = this.grinding ? this.blockingRock() : null;
-		if (need("heat") && rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE) return this.showDemo("heat");
 		if (need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready)) return this.showDemo("bug");
 		if (need("lock") && this.cheapestAffordableLock() >= 0) return this.showDemo("lock");
 		if (need("repair") && this.bitHp < 0.6) return this.showDemo("repair");
