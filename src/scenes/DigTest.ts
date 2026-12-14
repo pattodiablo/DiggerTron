@@ -205,6 +205,11 @@ const MERGE_BOOST_MUL = 1.6;
 const MOMENTUM_PUSH = 0.35;         // impulso por fusión (+ MOMENTUM_PUSH_TIER por nivel de la gema creada)
 const MOMENTUM_PUSH_TIER = 0.02;
 const MOMENTUM_DECAY = 0.045;       // impulso que se pierde por segundo (de lleno a parado en ~22 s)
+// simpleversion: si la broca o el casco están en peligro y el jugador no repara, una gema del tablero (la de menor nivel)
+// vuela sola al taladro y lo repara.
+const AUTO_REPAIR_BELOW = 0.35;     // umbral de peligro (igual que el aviso de la manito)
+const AUTO_REPAIR_WAIT = 4000;      // ms que se espera al jugador antes de reparar solo
+const AUTO_REPAIR_GAP = 2500;       // ms entre reparaciones automáticas seguidas
 const MIN_SPEED_MPS = 2.5;          // y además una velocidad real mínima en m/s, sea cual sea la capa, la broca o el casco
 const MIN_MOMENTUM = 0.25;          // velocidad mínima: sin uniones baja hasta aquí pero nunca se detiene (solo lo paran los obstáculos)        // x velocidad durante el boost
 const MERGE_BOOST_MS = 1500;        // + 150 ms por nivel de la gema creada; se acumula
@@ -685,6 +690,7 @@ export default class DigTest extends Phaser.Scene {
 	private bitG!: Phaser.GameObjects.Graphics;        // aro de "suelta aquí" sobre la broca
 	private gaugeG!: Phaser.GameObjects.Graphics;      // panel de indicadores: rellenos y avisos (lo fijo va en buildGauges)
 	private gaugeIcons: Phaser.GameObjects.Image[] = [];
+	private autoRepairAt = 0;
 	private gaugeFlash = [0, 0, 0];                    // ms de destello blanco por columna (al recibir daño / repararse)
 	private gaugeLast = [1, 1, 0];
 	private bitHinted = false;                         // ya mostró la manito de arrastrar una gema a la broca
@@ -1091,6 +1097,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	update(time: number, delta: number) {
+		if (this.settingsOpen) return;   // simpleversion: ajustes abiertos = juego en pausa
 		const dt = delta / 1000;
 		save.syncCoins(this.coins);
 		if (time - this.lastSaveAt > SAVE_EVERY) { this.lastSaveAt = time; progress.flush(); daily.touch(); }
@@ -1143,7 +1150,8 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? FINAL_ARMOR : 1);
+				rock.dps = rockDps(1, core!.color, boostMul)   // simpleversion: contra rocas siempre a toda potencia (con el impulso mínimo tardaba siglos y parecía detenido)
+					 * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? FINAL_ARMOR : 1);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -1305,6 +1313,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateBit(time, dt, moving && !stalled);
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
 		this.updateHull(time, dt, moving);
+		this.updateAutoRepair(time);
 		this.updateDrones(time, dt);
 		this.drawHeat(time);
 		this.drawMomentum(time);
@@ -4161,6 +4170,54 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Gema soltada sobre la broca: se funde en ella y la repara (más cuanto mejor es la gema: Cuarzo 20 % … Diamante 100 %). */
+	/** simpleversion: cada frame, si hace falta reparar y el jugador no lo hace, se gasta sola la gema de menor nivel. */
+	private updateAutoRepair(time: number) {
+		if (this.drag || this.exiting || this.towing || this.laserDive) return;
+		const bitNeed = this.bitHp < AUTO_REPAIR_BELOW, hullNeed = this.hullHp < AUTO_REPAIR_BELOW;
+		if (!bitNeed && !hullNeed) { this.autoRepairAt = 0; return; }
+		if (!this.autoRepairAt) { this.autoRepairAt = time + AUTO_REPAIR_WAIT; return; }
+		if (time < this.autoRepairAt) return;
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			if (!this.canDrag(i)) continue;
+			if (best < 0 || this.tokens[i]!.color < this.tokens[best]!.color) best = i;
+		}
+		if (best < 0) return;   // sin gemas en el tablero: se vuelve a mirar en el próximo frame
+		this.autoRepairAt = time + AUTO_REPAIR_GAP;
+		const r = this.slotRect(best);
+		const img = this.add.image(r.cx, r.cy, gemKey(this.tokens[best]!.color)).setScale(1.5).setDepth(80);
+		this.tweens.add({ targets: img, scale: 1.9, duration: 120, yoyo: true });
+		if (bitNeed && (!hullNeed || this.bitHp <= this.hullHp)) this.repairBit(best, img);
+		else this.repairHullWithGem(best, img);
+	}
+
+	/** simpleversion: una gema del tablero repara el casco (lo mismo que repararía la broca). */
+	private repairHullWithGem(from: number, img: Phaser.GameObjects.Image) {
+		const tok = this.tokens[from];
+		if (!tok) { img.destroy(); return; }
+		this.tokens[from] = null;
+		this.updateSlots();
+		const color = GEM_TYPES[tok.color].color;
+		const bx = W / 2, by = TIP_Y - 200 + this.drill.y;
+		sfx.play("merge", gemStep(tok.color));
+		this.tweens.add({
+			targets: img, x: bx, y: by, scale: 0.5, alpha: 0.2, duration: 320, delay: 150, ease: "Cubic.easeIn",
+			onComplete: () => {
+				img.destroy();
+				this.hullHp = Math.min(1, this.hullHp + bitRepair(tok.color));
+				save.setHull(this.hullHp);
+				this.gaugeFlash[0] = 350;
+				const ring = this.add.circle(bx, by, 50).setStrokeStyle(6, color, 1).setDepth(12);
+				this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
+				this.starFx.setParticleTint(color);
+				this.starFx.explode(16, bx, by);
+				const gb = gaugeBar(0);
+				this.iconPop(gb.x + gb.w / 2, gb.y - 70, "▲", "#9dff6b", 34);
+				this.kickCabin(30);
+			}
+		});
+	}
+
 	private repairBit(from: number, img: Phaser.GameObjects.Image): boolean {
 		const tok = this.tokens[from];
 		if (!tok) return false;
@@ -5081,6 +5138,73 @@ export default class DigTest extends Phaser.Scene {
 			.setInteractive({ useHandCursor: true });
 		this.musicBtn.on("pointerdown", () => this.toggleMusic());
 		this.drawMusicIcon();
+		this.buildSettingsButton(bx);
+	}
+
+	private settingsOpen = false;
+
+	/** simpleversion: un solo botón de ajustes (engranaje) en lugar de los de sonido y música; abre un panel y pausa el juego. */
+	private buildSettingsButton(bx: number) {
+		this.muteBtn.setVisible(false).disableInteractive();
+		this.musicBtn.setVisible(false).disableInteractive();
+		const ic = this.add.graphics();
+		ic.fillStyle(0xdfe4ea, 1);
+		for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; ic.fillCircle(Math.cos(a) * 14, Math.sin(a) * 14, 5); }
+		ic.fillCircle(0, 0, 14);
+		ic.fillStyle(PANEL, 1); ic.fillCircle(0, 0, 6);
+		const gear = this.add.container(bx, COIN_Y, [this.metalButtonBg(58), ic]).setDepth(21).setSize(64, 64)
+			.setInteractive({ useHandCursor: true });
+
+		const PW = 360, PH = 300;
+		const veil = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.6).setDepth(200).setInteractive().setVisible(false);
+		const panel = this.add.container(W / 2, H / 2).setDepth(201).setVisible(false);
+		const pg = this.add.graphics();
+		this.drawPanel(pg, -PW / 2, -PH / 2, PW, PH, 22);
+		const title = this.add.text(0, -PH / 2 + 40, tl("Ajustes"), {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
+		}).setOrigin(0.5);
+		panel.add([pg, title]);
+		const rows: { label: string; on: () => boolean; toggle: () => void }[] = [
+			{ label: tl("Efectos"), on: () => !sfx.muted, toggle: () => this.toggleMute() },
+			{ label: tl("Música"), on: () => !sfx.musicOff, toggle: () => this.toggleMusic() },
+		];
+		rows.forEach((r, i) => {
+			const y = -PH / 2 + 110 + i * 70;
+			const lbl = this.add.text(-PW / 2 + 34, y, r.label, {
+				fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
+			}).setOrigin(0, 0.5);
+			const sw = this.add.graphics().setPosition(PW / 2 - 70, y);
+			const draw = () => {
+				const on = r.on();
+				sw.clear();
+				sw.fillStyle(on ? 0x4cc864 : 0x3a4456, 1); sw.fillRoundedRect(-34, -18, 68, 36, 18);
+				sw.fillStyle(0xffffff, 1); sw.fillCircle(on ? 16 : -16, 0, 14);
+			};
+			draw();
+			const hit = this.add.zone(0, y, PW, 60).setInteractive({ useHandCursor: true });
+			hit.on("pointerdown", () => { r.toggle(); draw(); sfx.play("click"); });
+			panel.add([lbl, sw, hit]);
+		});
+		// seguir jugando
+		const ok = this.add.graphics().setPosition(0, PH / 2 - 50);
+		ok.fillStyle(0x2f7a2a, 1); ok.fillRoundedRect(-62, -26, 124, 56, 16);
+		ok.fillStyle(0x4cc864, 1); ok.fillRoundedRect(-62, -30, 124, 54, 16);
+		ok.lineStyle(9, 0xffffff, 1); ok.beginPath(); ok.moveTo(-18, -4); ok.lineTo(-4, 10); ok.lineTo(20, -16); ok.strokePath();
+		const okHit = this.add.zone(0, PH / 2 - 50, 140, 70).setInteractive({ useHandCursor: true });
+		panel.add([ok, okHit]);
+		const show = (v: boolean) => {
+			this.settingsOpen = v;
+			veil.setVisible(v); panel.setVisible(v);
+			if (v) {
+				sfx.drill(false, 0, 1, false, false, false);
+				this.tweens.pauseAll();
+				panel.setScale(0.85).setAlpha(1);
+				this.tweens.add({ targets: panel, scale: 1, duration: 140, ease: "Back.easeOut" });
+			} else this.tweens.resumeAll();
+		};
+		gear.on("pointerdown", () => { sfx.play("click"); show(!this.settingsOpen); });
+		veil.on("pointerdown", () => show(false));
+		okHit.on("pointerdown", () => { sfx.play("click"); show(false); });
 	}
 
 	/** Fondo de botón cuadrado de metal (maqueta): marco gris, cara oscura y remaches. */

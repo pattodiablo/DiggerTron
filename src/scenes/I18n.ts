@@ -30,6 +30,7 @@ const DICT: Record<string, string[]> = {
 	"Se borra todo: monedas, mejoras,\nbrocas, pinturas y mundos.": ["Everything will be erased: coins,\nupgrades, drills, paints and worlds.", "Tudo será apagado: moedas, melhorias,\nbrocas, pinturas e mundos.", "Tout sera effacé : pièces, améliorations,\nforets, peintures et mondes.", "Alles wird gelöscht: Münzen, Upgrades,\nBohrer, Lackierungen und Welten.", "Verrà cancellato tutto: monete,\npotenziamenti, punte, vernici e mondi.", "Her şey silinecek: altınlar, geliştirmeler,\nmatkaplar, boyalar ve dünyalar.", "Wszystko zostanie usunięte: monety,\nulepszenia, wiertła, lakiery i światy.", "Alles wordt gewist: munten, upgrades,\nboren, verf en werelden.", "Всё будет удалено: монеты, улучшения,\nбуры, краски и миры."],
 	"No": ["No", "Não", "Non", "Nein", "No", "Hayır", "Nie", "Nee", "Нет"],
 	"Sí": ["Yes", "Sim", "Oui", "Ja", "Sì", "Evet", "Tak", "Ja", "Да"],
+	"Ajustes": ["Settings", "Configurações", "Réglages", "Einstellungen", "Impostazioni", "Ayarlar", "Ustawienia", "Instellingen", "Настройки"],
 	"Efectos": ["Sounds", "Efeitos", "Effets", "Effekte", "Effetti", "Efektler", "Efekty", "Effecten", "Звуки"],
 	"Música": ["Music", "Música", "Musique", "Musik", "Musica", "Müzik", "Muzyka", "Muziek", "Музыка"],
 	"Potencia": ["Power", "Potência", "Puissance", "Kraft", "Potenza", "Güç", "Moc", "Kracht", "Мощность"],
