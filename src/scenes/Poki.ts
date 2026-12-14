@@ -6,6 +6,8 @@
 //   el anuncio con una pantalla de prueba de 3 s y da la recompensa, para poder probar el flujo.
 // · Si en Poki el SDK no carga (bloqueador de anuncios), rewarded() devuelve false: sin anuncio no hay premio.
 // · Durante un anuncio se silencia todo el audio del juego (requisito de Poki).
+// · Eventos de juego (Poki "Game Events", se ven en P4D): poki.measure(categoría, qué, acción).
+//   Fuera de Poki no se envía nada; con ?pokilog=1 en la URL se escriben en la consola para probar.
 
 import { sfx } from "./Sfx";
 
@@ -14,6 +16,8 @@ declare global { interface Window { PokiSDK?: any } }
 const SDK_URL = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js";
 const onPoki = typeof location !== "undefined" &&
 	(/(^|\.)poki(-gdn)?\.(com|dev|io)$/i.test(location.hostname) || /[?&]poki=1\b/.test(location.search));
+
+const logEvents = typeof location !== "undefined" && /[?&]pokilog=1\b/.test(location.search);
 
 let sdk: any = null;
 let loadingDone = false, playing = false, inAd = false;
@@ -67,6 +71,14 @@ export const poki = {
 		if (!playing || inAd) return;
 		playing = false;
 		try { sdk?.gameplayStop(); } catch { /* */ }
+	},
+
+	/** Evento de juego para Poki (Game Events en P4D). Acciones con significado especial:
+	 *  start / complete / fail (progreso) y visible / interact (interacción); cualquier otra es un evento propio.
+	 *  Los valores deben ser estables entre versiones para poder comparar. Nunca falla. */
+	measure(category: string, what: string | number, action: string) {
+		if (logEvents) console.log("[poki.measure]", category, String(what), action);
+		try { sdk?.measure?.(category, String(what), action); } catch { /* */ }
 	},
 
 	/** Anuncio con recompensa en Poki. true = el jugador lo vio entero (dar el premio). */

@@ -8,6 +8,7 @@
 
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
+import { poki } from "./Poki";
 import { daily, REWARDS, RewardKind, STREAK } from "./Daily";
 import { PAINTS, missingExclusive, save } from "./Upgrades";
 import { GAME_W, FULL_W } from "./Screen";
@@ -291,6 +292,7 @@ export function runDailyChest(h: ChestHost): Promise<Parked[]> {
 					sc.tweens.add({ targets: rays, alpha: 1, duration: 300 });
 					sc.tweens.add({ targets: rays, angle: 360, duration: 14000, repeat: -1 });
 					burst(W / 2, cy - 20, 0xffe27a, 40);
+					poki.measure("daily", `day${daily.pos() + 1}`, "open");   // Poki: cofre diario abierto (día de la racha)
 					daily.claim();
 					markToday();
 					reveal(false);

@@ -93,6 +93,8 @@ export default class Garage extends Phaser.Scene {
 		this.hullShown = save.hull();
 		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.landed = false; this.adUsed = false; this.adBusy = false;
 		poki.gameplayStop();
+		// Poki: llegó al taller y por qué (mundo superado, remolcado, salió desde ajustes, al abrir el juego)
+		poki.measure("garage", this.carry ? "world" : this.tow ? (this.quit ? "quit" : "tow") : this.welcome ? "welcome" : "other", "visit");
 		if (this.carry && typeof this.carry.coins === "number") save.flush(this.carry.coins);
 		// guardado: si se cierra aquí, al volver se retoma en el taller (con lo que pasa al mundo siguiente)
 		const carry = this.carry;
@@ -692,6 +694,7 @@ export default class Garage extends Phaser.Scene {
 		const p = save.nextPrice(card.id);
 		if (p < 0) return;
 		if (!save.buyLevel(card.id)) return this.deny(card.box, card.price);
+		poki.measure("upgrade", card.id, "buy");
 		sfx.play("merge");
 		this.bumpCoins();
 		const u = UPGRADES.find(x => x.id === card.id)!;
@@ -847,6 +850,7 @@ export default class Garage extends Phaser.Scene {
 		box.on("pointerdown", () => {
 			box.disableInteractive();
 			sfx.play("lever");
+			poki.measure("garage", "dig", "interact");   // Poki: volvió a excavar desde el taller
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
 			if (this.tow && !this.quit && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : this.resume ? { resume: this.resume } : undefined;

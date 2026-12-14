@@ -269,6 +269,10 @@ const WEAK_DMG_FINAL = 0.02;
 const WEAK_COOL = 0.35;             // además enfría el taladro
 // rocas rojas
 const RED_FROM = 60;                // m: primer jefe
+/** Poki: metros que se registran como hito de profundidad (25, 50, 100, 150, 200, 300, 400, 500, luego cada 250). */
+function isDepthMilestone(m: number) {
+	return [25, 50, 100, 150, 200, 300, 400].includes(m) || (m >= 500 && m % 250 === 0);
+}
 const BOSS_EVERY = 120;             // m entre jefes (± BOSS_JITTER)
 const BOSS_JITTER = 15;
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
@@ -870,6 +874,7 @@ export default class DigTest extends Phaser.Scene {
 		const carry = !resume && data && data.world ? data as WorldCarry : null;
 		this.world = resume ? resume.world : carry ? carry.world : 1;
 		gemEra = eraOf(this.world);   // engarce de las gemas de este mundo
+		if (!resume) poki.measure("world", this.world, "start");   // Poki: empezó el mundo N (partida nueva o mundo siguiente)
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
 		this.tweens.timeScale = 1;
 		this.applyWorldTheme();
@@ -1705,6 +1710,7 @@ export default class DigTest extends Phaser.Scene {
 		while (this.dugRows < newDug) {
 			this.carveRow(this.dugRows);
 			this.dugRows++;
+			if (isDepthMilestone(this.dugRows)) poki.measure("depth", `w${this.world}-${this.dugRows}m`, "reached");
 		}
 	}
 
@@ -1888,6 +1894,7 @@ export default class DigTest extends Phaser.Scene {
 		this.coins -= price;
 		this.slotOpen[i] = true;
 		tut.mark("lock");
+		poki.measure("lock", `w${this.world}-${i}`, "buy");
 		sfx.play("pay");
 		const r = this.slotRect(i);
 		// las monedas "pagan": vuelan del HUD al candado
@@ -4253,6 +4260,7 @@ export default class DigTest extends Phaser.Scene {
 		if (danger && !danger.warned) {
 			danger.warned = true;
 			this.bossBanner(!!danger.final);
+			poki.measure("boss", this.bossId(danger), "start");
 		}
 		const target = danger ? 1 : 0;
 		this.alertLevel += (target - this.alertLevel) * Math.min(1, dt * 4);
@@ -4834,6 +4842,7 @@ export default class DigTest extends Phaser.Scene {
 	private breakdown() {
 		if (this.towing) return;
 		this.towing = true;
+		poki.measure("hull", `w${this.world}-${Math.floor(this.depthPx / T)}m`, "breakdown");
 		this.drones.killAll(0xffffff);
 		this.grinding = false;
 		sfx.play("coreShatter"); sfx.play("rockSmash");
@@ -5028,6 +5037,11 @@ export default class DigTest extends Phaser.Scene {
 		if (this.overheatMs > 0 && grindingThis) { r.dpsText.setPosition(r.x, by + bh + 6).setVisible(true); this.setRockWarn(r, true); }
 	}
 
+	/** Nombre estable de un jefe para Poki: "w1-boss1", "w1-boss2"… o "w1-guardian". */
+	private bossId(r: Rock) {
+		return r.final ? `w${this.world}-guardian` : `w${this.world}-boss${Math.max(1, Math.round((r.row - RED_FROM) / BOSS_EVERY) + 1)}`;
+	}
+
 	private breakRock(r: Rock) {
 		const cx = r.x, cy = Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80);
 		this.bossFx.shatter(r.img, UI_Y);
@@ -5036,6 +5050,7 @@ export default class DigTest extends Phaser.Scene {
 		r.img.destroy(); r.crack.destroy(); r.bar.destroy(); r.dpsText.destroy();
 		this.rocks = this.rocks.filter(x => x !== r);
 		sfx.play(r.final ? "finalBreak" : r.red ? "bigBreak" : "rockBreak");
+		if (r.red) poki.measure("boss", this.bossId(r), "complete");
 		// estallido
 		this.chunkFx.explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
@@ -5144,6 +5159,7 @@ export default class DigTest extends Phaser.Scene {
 	private worldExit(bottomPx: number) {
 		if (this.exiting) return;
 		this.exiting = true;
+		poki.measure("world", this.world, "complete");
 		this.drones.killAll(0xffffff);
 		this.heat = 0; this.overheatMs = 0;
 		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
@@ -5734,6 +5750,7 @@ export default class DigTest extends Phaser.Scene {
 	 *  poki.gameplayStop ya se llamó al abrir los ajustes (y el taller lo vuelve a llamar). */
 	private quitToGarage() {
 		if (this.towing || this.exiting) return;
+		poki.measure("settings", "quit", "interact");
 		this.towing = true;   // nada más del juego reacciona mientras se va
 		this.input.enabled = false;
 		this.tweens.resumeAll();
@@ -6252,6 +6269,7 @@ export default class DigTest extends Phaser.Scene {
 		this.scene.launch("Demo", {
 			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1)],
 			onClose: (skipAll: boolean) => {
+				poki.measure("card", id, skipAll ? "skip" : "interact");
 				tut.mark(`demo_${id}` as TutStep);
 				poki.gameplayStart();   // se cerró con un toque del jugador
 				if (skipAll) for (const d of DEMO_IDS) tut.mark(`demo_${d}` as TutStep);   // "saltar": no mostrar más tarjetas
@@ -6263,6 +6281,7 @@ export default class DigTest extends Phaser.Scene {
 			},
 		});
 		this.scene.bringToTop("Demo");
+		poki.measure("card", id, "visible");
 		this.scene.pause();
 		poki.gameplayStop();   // tarjeta = pausa para Poki
 	}
