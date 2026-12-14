@@ -503,6 +503,11 @@ const BOMBA_BUGS = 2;               // bomba: bichos que revienta (los más duro
 const MOD_SLOTS = MOD_SLOTS_N;       // casilleros de modificadores junto al núcleo
 const MOD_BOX = { x: 243, y: 838 + DY, w: 62, h: 62, gap: 14 };
 const MOD_SCALE = 0.9;              // x daño de molienda; además no se calienta con jefes
+const MOD_CALL_EVERY = 1800;        // ms entre "llamados" de un modificador listo (salto + onda + chispas) para que se note que se toca
+const MOD_HINT_FIRST = 7000;        // ms con un modificador útil sin usar antes de que la manito lo señale
+const MOD_HINT_NEWBIE = 12000;      // manito cada tanto mientras no haya usado MOD_HINT_LEARNED modificadores
+const MOD_HINT_EVERY = 28000;       // después, más espaciada
+const MOD_HINT_LEARNED = 3;
 
 // ---------- Velocímetro ----------
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
@@ -571,7 +576,7 @@ interface Rock {
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
 }
-interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; }
+interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; glow: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; nextCall?: number; }
 interface Decor { img: Phaser.GameObjects.Image; row: number; }
 interface Token { color: number; charge: number; }   // color = índice en GEM_TYPES; charge 0..1
 interface TileIds { grass: number; solid: number[][]; trans: number[]; tunC: number[]; tunL: number[][]; tunR: number[][]; }
@@ -672,6 +677,8 @@ export default class DigTest extends Phaser.Scene {
 	// modificadores
 	private boardMods: (BoardMod | null)[] = [];
 	private modTipShown = false;
+	private modHintAt = 0;            // próxima vez que la manito puede señalar un modificador listo
+	private modUses = 0;              // modificadores usados en esta partida (la manito se espacia al aprender)
 	private drillBuffMs = 0;
 	// ayuda contra rocas: mano que enseña a tocar y grietas de punto débil en los jefes
 	private weak: { img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Graphics; r: Rock; ox: number; oy: number; born: number; life: number; scale: number } | null = null;
@@ -878,7 +885,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -1138,11 +1145,12 @@ export default class DigTest extends Phaser.Scene {
 	private restoreMod(k: number, kind: ModKind, tier: number) {
 		const r = this.modRect(k), info = MOD_INFO[kind];
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5);
+		const glow = this.modGlow(r.cx, r.cy, info.color);
 		const img = this.add.image(r.cx, r.cy, info.tex).setDepth(35).setScale(MOD_SCALE);
 		const label = this.add.text(r.cx, r.y + 3, `Lv.${tier + 1}`, {
 			fontFamily: LV_FONT, fontStyle: "bold", fontSize: 11, color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36);
-		this.boardMods[k] = { kind, tier, img, ring, label, ready: true, active: false, total: 0 };
+		this.boardMods[k] = { kind, tier, img, ring, glow, label, ready: true, active: false, total: 0 };
 		this.modTipShown = true;
 	}
 
@@ -3489,11 +3497,12 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.modRect(k), f = this.slotRect(fromSlot);
 		const info = MOD_INFO[kind];
 		const ring = this.add.circle(r.cx, r.cy, 27).setStrokeStyle(4, info.color, 1).setDepth(34.5).setAlpha(0);
+		const glow = this.modGlow(r.cx, r.cy, info.color).setAlpha(0);
 		const img = this.add.image(f.cx, f.cy, info.tex).setDepth(35).setScale(0);
 		const label = this.add.text(r.cx, r.y + 3, `Lv.${tier + 1}`, {
 			fontFamily: LV_FONT, fontStyle: "bold", fontSize: 11, color: css(TIER_COLORS[tier]), stroke: "#0a0e14", strokeThickness: 3
 		}).setOrigin(0.5, 0).setDepth(36).setAlpha(0);
-		const mod: BoardMod = { kind, tier, img, ring, label, ready: false, active: false, total: 0 };
+		const mod: BoardMod = { kind, tier, img, ring, glow, label, ready: false, active: false, total: 0 };
 		this.boardMods[k] = mod;
 		this.tweens.add({
 			targets: img, x: r.cx, y: r.cy, scale: MOD_SCALE, angle: 360, duration: 520, delay: 260, ease: "Back.easeOut",
@@ -3501,7 +3510,9 @@ export default class DigTest extends Phaser.Scene {
 				if (this.boardMods[k] !== mod) return;
 				mod.ready = true;
 				img.setAngle(0);
-				ring.setAlpha(1); label.setAlpha(1);
+				ring.setAlpha(1); label.setAlpha(1); glow.setAlpha(1);
+				mod.nextCall = this.time.now + 700;
+				if (this.modHintAt === 0 || this.modHintAt > this.time.now + MOD_HINT_FIRST) this.modHintAt = this.time.now + MOD_HINT_FIRST;
 				const burst = this.add.circle(r.cx, r.cy, 24).setStrokeStyle(5, info.color, 1).setDepth(36);
 				this.tweens.add({ targets: burst, scale: 2, alpha: 0, duration: 320, onComplete: () => burst.destroy() });
 				this.starFx.setParticleTint(info.color);
@@ -3533,13 +3544,57 @@ export default class DigTest extends Phaser.Scene {
 				g.fillStyle(MOD_INFO[m.kind].color, 0.35);
 				g.fillRoundedRect(r.x + inset, r.y + r.h - inset - h, r.w - inset * 2, h, 8);
 				m.img.setPosition(r.cx, r.cy).setAngle(Math.sin(time / 40) * 4);
+				m.glow.setAlpha(0.35 + 0.15 * Math.sin(time / 120)).setScale(1.4);
 				m.ring.setScale(1).setAlpha(left < 1500 && Math.floor(time / 150) % 2 ? 0.2 : 1);
 				m.label.setText(`${Math.ceil(left / 1000)}s`).setColor("#ffffff").setFontSize(fs(13)).setY(r.y + r.h - 18);
 				return;
 			}
-			m.img.setPosition(r.cx, r.cy + Math.sin(t * 3) * 3).setAngle(Math.sin(t * 2) * 6);
-			m.ring.setScale(1 + 0.08 * Math.sin(t * 5)).setAlpha(0.55 + 0.4 * Math.sin(t * 5));
+			// listo para tocar: halo de color que respira detrás, marco del casillero encendido y, cada tanto,
+			// un "llamado" (salta, suelta una onda y chispas) para que se note que es un botón
+			const info = MOD_INFO[m.kind];
+			const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+			const useful = this.modUseful(m);
+			m.glow.setVisible(true).setAlpha(useful ? 0.7 + 0.3 * pulse : 0.3).setScale((useful ? 1.9 : 1.4) + 0.25 * pulse);
+			g.lineStyle(5, info.color, useful ? 0.6 + 0.4 * pulse : 0.35);
+			g.strokeRoundedRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 10);
+			if (useful) {
+				g.fillStyle(info.color, 0.18 + 0.22 * pulse);   // el casillero se enciende del color del modificador
+				g.fillRoundedRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 6);
+				g.lineStyle(2, 0xffffff, 0.35 * pulse);
+				g.strokeRoundedRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, 6);
+			}
+			m.ring.setScale(1 + 0.1 * Math.sin(t * 5)).setAlpha(0.6 + 0.4 * Math.sin(t * 5));
+			if (!this.tweens.isTweening(m.img)) m.img.setPosition(r.cx, r.cy + Math.sin(t * 3) * 3).setAngle(Math.sin(t * 2) * 6);
+			if (useful && time >= (m.nextCall ?? 0)) {
+				m.nextCall = time + MOD_CALL_EVERY;
+				this.modCall(r.cx, r.cy, m, info.color);
+			}
 		});
+	}
+
+	/** Halo suave de color detrás de un modificador listo. */
+	private modGlow(x: number, y: number, color: number) {
+		return this.add.image(x, y, "softGlow").setDepth(34.3).setTint(color).setBlendMode(Phaser.BlendModes.ADD).setScale(1.5);
+	}
+
+	/** ¿Tocarlo ahora hace algo? (el rayo y la bomba necesitan bichos o una roca a la vista; la broca, siempre). */
+	private modUseful(m: BoardMod) {
+		if (m.kind === "broca") return true;
+		return this.boardBugs.some(b => b) || !!this.rockInView();
+	}
+
+	/** "¡Tócame!": el modificador da un saltito y suelta una onda de su color con unas chispas. */
+	private modCall(x: number, y: number, m: BoardMod, color: number) {
+		this.tweens.add({ targets: m.img, scale: MOD_SCALE * 1.28, y: y - 6, angle: 0, duration: 130, yoyo: true, repeat: 1, ease: "Sine.easeOut",
+			onComplete: () => { if (m.img.active) m.img.setScale(MOD_SCALE); } });
+		[0, 160].forEach(d => {
+			const wave = this.add.circle(x, y, 28).setStrokeStyle(5, d ? 0xffffff : color, 1).setDepth(34.6);
+			this.tweens.add({ targets: wave, scale: 2.3, alpha: 0, duration: 700, delay: d, ease: "Cubic.easeOut", onComplete: () => wave.destroy() });
+		});
+		const flash = this.add.image(x, y, "softGlow").setDepth(35.5).setTint(0xffffff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.6).setAlpha(0.9);
+		this.tweens.add({ targets: flash, scale: 1.6, alpha: 0, duration: 320, onComplete: () => flash.destroy() });
+		this.starFx.setParticleTint(color);
+		this.starFx.explode(6, x, y);
 	}
 
 	private removeMod(k: number) {
@@ -3547,7 +3602,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!m) return;
 		this.boardMods[k] = null;
 		this.tweens.killTweensOf(m.img);
-		m.ring.destroy(); m.label.destroy();
+		m.ring.destroy(); m.label.destroy(); m.glow.destroy();
 		return m;
 	}
 
@@ -3562,6 +3617,7 @@ export default class DigTest extends Phaser.Scene {
 		const m = this.boardMods[k];
 		if (!m || !m.ready || m.active) return;
 		tut.mark("mod");
+		if (this.modUseful(m)) { this.modUses++; this.modHintAt = this.time.now + MOD_HINT_EVERY; }
 		const s = this.modRect(k);
 		const info = MOD_INFO[m.kind];
 		const nope = () => {
@@ -6019,6 +6075,16 @@ export default class DigTest extends Phaser.Scene {
 		if (!tut.done("mod")) {
 			const k = this.boardMods.findIndex(m => m && m.ready && !m.active);
 			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); return; }
+		}
+		// modificador listo y útil sin usar: la manito lo señala de vez en cuando hasta que aprende a usarlos
+		const mk = this.boardMods.findIndex(m => m && m.ready && !m.active && this.modUseful(m));
+		if (mk >= 0 && this.modHintAt === 0) this.modHintAt = now + MOD_HINT_FIRST;
+		if (mk >= 0 && now >= this.modHintAt && now - this.lastInputAt >= 1500) {
+			this.modHintAt = now + (this.modUses < MOD_HINT_LEARNED ? MOD_HINT_NEWBIE : MOD_HINT_EVERY);
+			this.tutHintAt = now + 1900;
+			const r = this.modRect(mk);
+			this.tapHand(r.cx, r.cy);
+			return;
 		}
 		// candado: si alcanza para el más barato, la manito lo señala de vez en cuando (no siempre)
 		const lock = this.cheapestAffordableLock();
