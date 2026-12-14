@@ -916,7 +916,8 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false;  this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -6455,7 +6456,7 @@ export default class DigTest extends Phaser.Scene {
 			gems: [gemKey(0), gemKey(1)],
 			onClose: (yes: boolean) => {
 				poki.measure("easy_mode", reason, yes ? "accept" : "decline");
-				if (yes) easy.set(true);
+				easy.set(yes);
 				poki.gameplayStart();
 				this.scene.resume();
 				this.lastInputAt = this.time.now - 1000;

@@ -8,11 +8,17 @@
 
 import { store } from "./Store";
 
+/** PRUEBA (Pat, 14 dic): el modo fácil viene PRENDIDO para quien nunca lo tocó (no se muestra la oferta).
+ *  Para volver a "apagado + oferta cuando no fusiona", poner false. Quien lo cambió en ajustes conserva su elección. */
+export const EASY_DEFAULT = true;
+
 const ON_KEY = "diggertron.easy";
 const ASKED_KEY = "diggertron.easyAsked";
 
 export const easy = {
-	get on() { return store.get(ON_KEY) === "1"; },
+	get on() { const v = store.get(ON_KEY); return v === null ? EASY_DEFAULT : v === "1"; },
+	/** true si el valor viene del defecto (el jugador nunca lo cambió ni respondió la oferta). */
+	get isDefault() { return store.get(ON_KEY) === null; },
 	set(v: boolean) { store.set(ON_KEY, v ? "1" : "0"); },
 	toggle() { this.set(!this.on); },
 	/** Ya se le ofreció (aceptara o no): no se vuelve a preguntar. */
