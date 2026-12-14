@@ -702,6 +702,7 @@ export default class DigTest extends Phaser.Scene {
 	// fusión de ejemplo (la hace el juego si el jugador no fusiona)
 	private autoMerge: { a: number; b: number; objs: Phaser.GameObjects.GameObject[] } | null = null;
 	private autoPairSince = 0;         // desde cuándo hay algún par fusionable sin interrupción (0 = no hay)
+	private autoPairSeen = 0;          // última vez que hubo un par
 	private lastOwnMergeAt = 0;        // última fusión hecha por el jugador
 	private lastAutoMergeAt = 0;
 	private ownMerges = 0;             // fusiones propias en esta partida
@@ -883,7 +884,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -6137,7 +6138,9 @@ export default class DigTest extends Phaser.Scene {
 	private updateAutoMerge(time: number) {
 		if (this.autoMerge) return;
 		const pair = tut.done("merge") && !this.mergeGate ? this.tutMergePair(-1) : null;
-		if (!pair) { this.autoPairSince = 0; return; }
+		// sin par: se reinicia la espera solo si falta un rato (una gema en vuelo o que llega no cuenta)
+		if (!pair) { if (time - this.autoPairSeen > 3000) this.autoPairSince = 0; return; }
+		this.autoPairSeen = time;
 		if (this.autoPairSince === 0) this.autoPairSince = time;
 		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.hiddenSlots.size) return;
 		if (this.alertLevel > 0.2 || this.scene.isActive("Demo")) return;   // con jefe cerca o tarjeta abierta, no
