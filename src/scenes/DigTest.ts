@@ -451,7 +451,9 @@ const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100)); 
 const BUG_COINS = 2;
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
-const RESCUE_DELAY = 2500;          // ms parado sin combustible antes de que llegue el bicho
+const RESCUE_DELAY = 2500;          // ms sin combustible antes de que caiga una gema básica (Cuarzo)
+const NO_FUEL_MPS = 1.2;            // sin gema en el núcleo el taladro sigue avanzando despacio (m/s); solo lo paran rocas y jefes
+const FREE_GEM_CHARGE = 1;          // carga de la gema básica que cae sola sin combustible
 const RESCUE_BUG_HP = 3;            // toques del bicho de rescate
 const RESCUE_GEMS = 2;              // gemas que suelta
 const RESCUE_CHARGE = 0.5;          // carga de cada una (50 %)
@@ -1115,7 +1117,9 @@ export default class DigTest extends Phaser.Scene {
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
-		const moving = this.drilling && core !== null && !this.exiting && !this.towing;      // sin combustible no avanza
+		const moving = this.drilling && core !== null && !this.exiting && !this.towing;
+		// sin combustible no muele, pero avanza despacio hasta la próxima roca (nunca se queda parado del todo)
+		const creeping = this.drilling && core === null && !this.exiting && !this.towing && !this.laserDive && !this.blockingRockTouching();
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
@@ -1144,6 +1148,17 @@ export default class DigTest extends Phaser.Scene {
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
 			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
 			this.burnFuel(dt);
+		} else if (creeping) {
+			// sin combustible (Pat): sigue avanzando despacio; contra una roca o un jefe se queda apoyado sin molerlo
+			const rock = this.blockingRock();
+			const limit = rock ? rock.row * T + 14 : Infinity;
+			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + NO_FUEL_MPS * T * this.hullMul() * dt, limit));
+			this.heat = Math.max(0, this.heat - COOL_RATE * dt);
+			this.digRows();
+			this.dustTimer += delta;
+			if (this.dustTimer > 90) { this.dustTimer = 0; this.emitters[bandIdx].explode(2, W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - 8); }
+			this.drill.x = W / 2 + Phaser.Math.Between(-1, 1);
+			this.drill.y = this.dropY;
 		} else if (moving) {
 			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
@@ -1314,7 +1329,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!moving) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 		if (!stalled && this.heat < 0.6) this.rigTint(null);
 		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
-		this.animateRig(time, dt, (moving || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
+		this.animateRig(time, dt, (moving || creeping || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
 		this.updateHull(time, dt, moving);
@@ -1327,7 +1342,7 @@ export default class DigTest extends Phaser.Scene {
 		this.drawMinimap(time);
 		const noFuel = this.drilling && !c && !this.exiting;
 		if (noFuel && !this.noFuelOn) sfx.play("noFuel");   // sin texto (Pat): solo el sonido
-		sfx.drill(moving || this.exiting, this.exiting ? 1 : this.throttle, core ? corePower(core.color) * boostMul : 1, this.grinding, boosting, stalled);
+		sfx.drill(moving || creeping || this.exiting, this.exiting ? 1 : this.throttle, core ? corePower(core.color) * boostMul : 1, this.grinding, boosting, stalled);
 		this.noFuelOn = noFuel;
 		// con el tablero completamente desbloqueado, el guardián queda fijado más abajo (solo)
 		if (this.finalRow < 0 && !this.exiting && this.slotOpen.every(o => o)) this.summonFinal();
@@ -2381,14 +2396,59 @@ export default class DigTest extends Phaser.Scene {
 		return n <= LOW_FUEL_BOARD_GEMS;
 	}
 
+	/** ¿La punta ya está apoyada en una roca? (sin combustible ahí se queda quieto) */
+	private blockingRockTouching() {
+		const rock = this.blockingRock();
+		return !!rock && this.depthPx >= rock.row * T + 14 - 0.5;
+	}
+
+	/**
+	 * Sin combustible (Pat: que siempre haya gemas): cae sola una gema básica (Cuarzo Lv.1) desde arriba a un casillero libre;
+	 * si no hay lugar en el tablero, va directo al núcleo.
+	 */
+	private dropFreeGem() {
+		let slot = this.findSlot(this.tokens, 0);
+		const toCore = slot < 0;
+		let add = 0;
+		if (toCore) {
+			slot = CORE;
+			this.tokens[CORE] = { color: 0, charge: FREE_GEM_CHARGE };
+			this.hiddenSlots.add(CORE);
+		} else {
+			const tok = this.tokens[slot]!;
+			add = Math.min(FREE_GEM_CHARGE, 1 - tok.charge);
+			tok.charge += add;
+			this.arriving[slot] += add;
+		}
+		const r = this.slotRect(slot);
+		const x0 = W / 2 + Phaser.Math.Between(-120, 120), y0 = -40;
+		const gem = this.add.image(x0, y0, gemKey(0)).setDepth(48).setScale(0.6);
+		const glow = this.add.circle(x0, y0, 26, GEM_TYPES[0].color, 0.5).setDepth(47).setBlendMode(Phaser.BlendModes.ADD);
+		sfx.play("bugLand");
+		this.tweens.add({ targets: [gem, glow], scale: 1.1, duration: 500, ease: "Sine.easeOut" });
+		this.tweens.add({
+			targets: [gem, glow], x: r.cx, y: r.cy, duration: 900, ease: "Cubic.easeIn",
+			onComplete: () => {
+				gem.destroy(); glow.destroy();
+				if (toCore) { this.hiddenSlots.delete(CORE); this.coreEquipped(); }
+				else this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
+				this.starFx.explode(8, r.cx, r.cy);
+				this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
+				this.updateSlots();
+			}
+		});
+		this.updateSlots();
+	}
+
 	/** Bichos de rescate: sin combustible llega uno; con la reserva baja llegan más seguido (hasta LOW_FUEL_MAX_BUGS). */
 	private rescueCheck(delta: number) {
 		const out = this.outOfFuel(), low = !out && this.lowFuel();
 		const bugs = this.boardBugs.filter(b => b).length;
-		if ((!out && !low) || bugs >= (out ? 1 : LOW_FUEL_MAX_BUGS)) { this.rescueWait = 0; return; }
+		if ((!out && !low) || (!out && bugs >= LOW_FUEL_MAX_BUGS)) { this.rescueWait = 0; return; }
 		this.rescueWait += delta;
 		if (this.rescueWait < (out ? RESCUE_DELAY : LOW_FUEL_BUG_EVERY)) return;
 		this.rescueWait = 0;
+		if (out) { this.dropFreeGem(); return; }   // sin combustible: gema básica gratis, sin bicho que aplastar
 		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
 		if (slot < 0) return;
 		// entra caminando desde el costado de la pantalla
