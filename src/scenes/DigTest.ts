@@ -272,6 +272,7 @@ const SAFE_THROTTLE = 0.6;          // por encima de esto, la roca roja calienta
 // para ese jefe ya no interviene y para el resto espera otra vez AUTO_IDLE_MS.
 const AUTO_IDLE_MS = 9000;
 const AUTO_DANGER_GRACE = 1500;
+const AUTO_OVERHEAT_GRACE = 1500;   // sobrecalentado: tiempo para que el jugador baje la palanca antes de que lo haga sola
 const AUTO_TARGET = 0.6;            // = SAFE_THROTTLE: no calienta contra jefes rojos
 const AUTO_RATE = 0.28;             // palanca/s al bajar sola (de 100 % a 60 % ≈ 1,4 s, para que se vea)
 const AUTO_DANGER_SEC = 2.2;        // s de viaje hasta el jefe para empezar a bajar (mín. AUTO_DANGER_PX)
@@ -332,9 +333,11 @@ const BIT_GEM_BOSS = 0.3;           // jefe rocoso
 const BIT_GEM_LOW = 0.45;           // broca bajo el 35 %
 const BIT_GEM_HEAL = [0.25, 0.4];   // repara entre 25 y 40 %
 const BIT_GEM_COLOR = 0xffc83a;   // dorado, como el arte de Pat
-// sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder
-// (Cuarzo 1 s … Diamante 2 s desde carga llena). Bajar la palanca la salva.
-const overheatCoreSec = (t: number) => 1 + t / (GEM_TYPES.length - 1);
+// sobrecalentado con la palanca arriba: la gema del núcleo se funde en segundos, sea cual sea su poder.
+// Pat (14 dic): las primeras gemas se fundían casi al instante (Cuarzo 1 s) y no daba tiempo a reaccionar.
+// Ahora Cuarzo 5 s … Diamante 2,5 s desde carga llena (un sobrecalentón de OVERHEAT_MS ya no se come una gema baja entera).
+// Bajar la palanca a la zona segura (≤ SAFE_THROTTLE) detiene el fundido; si no la toca, la palanca automática la baja.
+const overheatCoreSec = (t: number) => 5 - 2.5 * t / (GEM_TYPES.length - 1);
 const BOSS_DROP_STEP = 0.15;        // el jefe suelta una gema cada 15 % de vida perdida
 const FINAL_DROP_S = 4.5;           // el guardián, además, suelta una gema cada tantos s de ataque (taladrándolo; menos con la palanca baja, nada sobrecalentado)…
 const FINAL_DROP_TAP = 0.35;        // …cada toque adelanta tantos s…
@@ -1480,10 +1483,12 @@ export default class DigTest extends Phaser.Scene {
 				const dist = r.row * T - this.depthPx;
 				if (dist < Math.max(AUTO_DANGER_PX, this.speedShown * T * AUTO_DANGER_SEC)) { start = true; this.autoRock = r; }
 			}
+			// sobrecalentado con la palanca arriba: la gema se está fundiendo; si el jugador no reacciona, la baja sola
+			if (this.overheatMs > 0 && OVERHEAT_MS - this.overheatMs >= AUTO_OVERHEAT_GRACE && idle >= AUTO_OVERHEAT_GRACE) start = true;
 			if (!start) return;
 			this.startAutoLever();
 		}
-		this.autoLv = Math.max(AUTO_TARGET, this.autoLv - AUTO_RATE * dt);
+		this.autoLv = Math.max(AUTO_TARGET, this.autoLv - AUTO_RATE * (this.overheatMs > 0 ? 2.5 : 1) * dt);   // fundiéndose: más rápido
 		this.setThrottle(this.autoLv, true, true);
 		this.placeHandle(this.autoLv);   // el mango baja continuo (la potencia encaja de 5 en 5 %)
 		if (this.autoArrow) this.autoArrow.setY(this.handle.y + HANDLE_H / 2 + 22 + 6 * Math.sin(now / 90));
@@ -1801,7 +1806,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!core) return;
 		const before = core.charge;
 		// calentándose contra un jefe rojo la gema se consume más rápido
-		if (this.overheatMs > 0) {
+		if (this.overheatMs > 0 && this.throttle > SAFE_THROTTLE + 0.001) {
 			// sobrecalentado: se funde rápido aunque sea muy poderosa (las más fuertes aguantan apenas un poco más)
 			core.charge = before - dt / overheatCoreSec(core.color);
 		} else {
