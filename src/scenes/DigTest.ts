@@ -4,6 +4,7 @@ import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
+import { easy } from "./EasyMode";
 import { buildSettingsPanel, SETTINGS_W, settingsH } from "./SettingsPanel";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } from "./Progress";
@@ -261,6 +262,11 @@ const AUTO_MERGE_WAIT = 14000;      // par disponible (y sin fusiones propias) d
 const AUTO_MERGE_WAIT_PRO = 40000;  // …cuando ya fusionó solo varias veces en esta partida, espera mucho más
 const AUTO_MERGE_PRO = 6;           // fusiones propias para considerarlo "aprendido"
 const AUTO_MERGE_GAP = 25000;       // mínimo entre dos fusiones de ejemplo
+// modo fácil (EasyMode.ts): tocar una gema la une sola. El juego lo ofrece si nota que el jugador no fusiona:
+const EASY_GATE_FAILS = 3;          // 1.ª fusión obligatoria: arrastres sin lograrla…
+const EASY_GATE_MS = 25000;         // …o este tiempo sin lograrla
+const EASY_AUTO_MERGES = 2;         // después: fusiones de ejemplo seguidas sin ninguna fusión propia entre medio
+const TAP_MOVE = 18, TAP_MS = 600;  // un "toque" (no arrastre): se movió menos que esto y duró menos que esto
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
@@ -638,7 +644,10 @@ export default class DigTest extends Phaser.Scene {
 	private darkLevel = 0;
 	private tokens: (Token | null)[] = [];
 	private arriving: number[] = [];
-	private drag: { from: number; img: Phaser.GameObjects.Image; px: number; py: number } | null = null;
+	private drag: { from: number; img: Phaser.GameObjects.Image; px: number; py: number; x0: number; y0: number; t0: number } | null = null;
+	private gateFails = 0;       // 1.ª fusión obligatoria: arrastres que no la lograron
+	private autoSinceOwn = 0;    // fusiones de ejemplo desde la última fusión propia
+	private easyTapHinted = false;
 	private magnetTo = -1;   // arrastrando: gema igual cercana hacia la que "tira" el imán
 	private slotDim: Phaser.GameObjects.Image[] = [];
 	private slotFill: Phaser.GameObjects.Image[] = [];
@@ -890,7 +899,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
 		this.unlocked = GEM_TYPES.map((_, i) => i < START_UNLOCKED);
@@ -1339,6 +1348,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateTapHelp(time);
 		this.updateTutorial();
 		this.updateAutoMerge(time);
+		this.updateEasyOffer(time);
 		this.updateDemos(time);
 		this.rocks = this.rocks.filter(r => {
 			if (r.row * T - cam > -200) return true;
@@ -2235,7 +2245,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.autoMerge) this.cancelAutoMerge();   // el jugador toma el control: se corta la fusión de ejemplo
 		if (this.drag || !this.canDrag(i)) return;
 		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(GS * 1.2).setDepth(80);
-		this.drag = { from: i, img, px: p.worldX, py: p.y };
+		this.drag = { from: i, img, px: p.worldX, py: p.y, x0: p.worldX, y0: p.y, t0: this.time.now };
 		this.magnetTo = -1;
 		sfx.play("pickup");
 		this.tweens.add({ targets: img, scale: GS * 1.32, duration: 100, yoyo: true });
@@ -2283,9 +2293,14 @@ export default class DigTest extends Phaser.Scene {
 		this.magnetTo = -1;
 		this.preview.setVisible(false);
 		this.previewText.setVisible(false);
-		const { from, img } = this.drag;
+		const { from, img, x0, y0, t0 } = this.drag;
 		this.drag = null;
 		this.crusherHover(false);
+		// modo fácil: un toque (sin arrastrar) une la gema sola con su igual más cercana
+		if (easy.on && Math.hypot(p.worldX - x0, p.y - y0) < TAP_MOVE && this.time.now - t0 < TAP_MS) {
+			const to = this.tapMergeTarget(from);
+			if (to >= 0) { this.tapMerge(from, to, img); return; }
+		}
 		if (this.inCrusher(p.worldX, p.y)) { this.crushGem(from, img); return; }
 		if (this.inLaser(p.worldX, p.y) && this.feedLaser(from, img)) return;
 		if (this.inDrill(p.worldX, p.y) && this.repairBit(from, img)) return;
@@ -2294,7 +2309,8 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCoreGlass(p.worldX, p.y)) this.tinkCoreGlass();   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
-		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; }
+		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; }
+		else if (this.mergeGate && Math.hypot(p.worldX - x0, p.y - y0) >= TAP_MOVE) this.gateFails++;   // intentó arrastrar y no la logró
 		if (!this.mergedNow && !tut.done("merge")) {
 			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
 			this.tutPrefer = landed ? to : from;
@@ -2309,6 +2325,45 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { img.destroy(); this.updateSlots(); }
 		});
 		this.updateSlots();
+	}
+
+	/** Modo fácil: la gema igual (fusionable) más cercana a `from`, o -1. */
+	private tapMergeTarget(from: number) {
+		if (from >= SLOTS) return -1;
+		const ra = this.slotRect(from);
+		let best = -1, bd = Infinity;
+		for (let j = 0; j < SLOTS; j++) {
+			if (!this.canMergeInto(from, j) || this.hiddenSlots.has(j)) continue;
+			const rb = this.slotRect(j), d = Math.hypot(rb.cx - ra.cx, rb.cy - ra.cy);
+			if (d < bd) { bd = d; best = j; }
+		}
+		return best;
+	}
+
+	/** Modo fácil: la gema tocada salta en arco hasta su igual y se fusionan (cuenta como fusión propia). */
+	private tapMerge(from: number, to: number, img: Phaser.GameObjects.Image) {
+		this.hiddenSlots.add(from);
+		this.updateSlots();
+		const sx = img.x, sy = img.y, rb = this.slotRect(to);
+		const lift = 50 + Math.min(70, Math.abs(rb.cx - sx) * 0.25);
+		const hop = { t: 0 };
+		this.tweens.add({
+			targets: hop, t: 1, duration: 300, ease: "Sine.easeInOut",
+			onUpdate: () => {
+				img.setPosition(sx + (rb.cx - sx) * hop.t, sy + (rb.cy - sy) * hop.t - Math.sin(hop.t * Math.PI) * lift);
+				img.setScale(GS * (1.2 + 0.15 * Math.sin(hop.t * Math.PI)));
+			},
+			onComplete: () => {
+				img.destroy();
+				this.hiddenSlots.delete(from);
+				if (this.canMergeInto(from, to) && this.drop(from, to)) {
+					this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0;
+					this.easyTapHinted = true;
+				}
+				this.mergedNow = false;
+				this.updateSlots();
+			},
+		});
 	}
 
 	/** Suelta la gema de `a` en `b`. Devuelve true si algo cambió. */
@@ -6072,7 +6127,8 @@ export default class DigTest extends Phaser.Scene {
 			if (since < after || now - this.tutHintAt < (this.mergeGate ? 500 : TUT_MERGE_GAP)) return;
 			this.tutShown.add("merge"); this.tutLast = "merge";
 			const a = this.slotRect(mergePair[0]), b = this.slotRect(mergePair[1]);
-			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[mergePair[0]]!.color);
+			if (easy.on) this.tapHand(a.cx, a.cy);   // modo fácil: basta con tocarla
+			else this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[mergePair[0]]!.color);
 			return;
 		}
 		// palanca: subirla
@@ -6238,6 +6294,55 @@ export default class DigTest extends Phaser.Scene {
 	// FUSIÓN DE EJEMPLO: si hay dos gemas iguales y el jugador no las une, el juego une un par solo (con la manito)
 	// =====================================================================
 
+	// =====================================================================
+	// MODO FÁCIL: si el jugador no logra fusionar, el juego le pregunta si quiere tocar en vez de arrastrar
+	// =====================================================================
+
+	/** Cada frame: ¿el jugador no está fusionando? → ofrecer el modo fácil (una sola vez). */
+	private updateEasyOffer(time: number) {
+		if (easy.on) {
+			// recién activado: la manito muestra que basta con tocar (una vez)
+			if (!this.easyTapHinted && !this.drag && !this.autoMerge && time - this.lastInputAt > 1200 && time >= this.tutHintAt) {
+				const pair = this.tutMergePair(-1);
+				if (pair) { this.easyTapHinted = true; const r = this.slotRect(pair[0]); this.tutHintAt = time + 1900; this.tapHand(r.cx, r.cy); }
+			}
+			return;
+		}
+		if (easy.asked) return;
+		if (this.drag || this.autoMerge || this.exiting || this.towing || this.laserDive || this.catalog.visible) return;
+		if (this.scene.isActive("Demo") || this.scene.isActive("EasyOffer") || this.alertLevel > 0.2) return;
+		let reason = "";
+		if (this.mergeGate) {
+			if (this.gateFails >= EASY_GATE_FAILS) reason = "gate_fails";
+			else if (time - this.tutStart > EASY_GATE_MS && time - this.lastInputAt > 1500) reason = "gate_time";
+		} else if (this.autoSinceOwn >= EASY_AUTO_MERGES && time - this.lastAutoMergeAt > 1200) reason = "no_merge";
+		if (reason) this.showEasyOffer(reason);
+	}
+
+	/** Pausa y muestra la tarjeta del modo fácil (EasyOffer); ✓ lo activa. Se pregunta una sola vez. */
+	private showEasyOffer(reason: string) {
+		easy.markAsked();
+		this.clearTutHand();
+		this.leverDrag = false;
+		sfx.drill(false, 0, 1, false, false, false);
+		this.scene.launch("EasyOffer", {
+			gems: [gemKey(0), gemKey(1)],
+			onClose: (yes: boolean) => {
+				poki.measure("easy_mode", reason, yes ? "accept" : "decline");
+				if (yes) easy.set(true);
+				poki.gameplayStart();
+				this.scene.resume();
+				this.lastInputAt = this.time.now - 1000;
+				this.tutHintAt = this.time.now + 300;
+				this.easyTapHinted = false;
+			},
+		});
+		this.scene.bringToTop("EasyOffer");
+		poki.measure("easy_mode", reason, "visible");
+		this.scene.pause();
+		poki.gameplayStop();
+	}
+
 	/** Cada frame: ¿toca hacer una fusión de ejemplo? */
 	private updateAutoMerge(time: number) {
 		if (this.autoMerge) return;
@@ -6288,6 +6393,7 @@ export default class DigTest extends Phaser.Scene {
 				this.drop(a, b);
 				this.mergedNow = false;
 				this.lastAutoMergeAt = this.time.now;
+				this.autoSinceOwn++;
 			}
 			this.updateSlots();
 			this.tweens.add({ targets: hand, scale: 1.25, alpha: 0, duration: 260, delay: 120, onComplete: () => hand.destroy() });
