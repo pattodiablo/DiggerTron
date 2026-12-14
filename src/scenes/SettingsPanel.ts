@@ -8,6 +8,7 @@ import { save } from "./Upgrades";
 import { progress } from "./Progress";
 import { tut } from "./Tutorial";
 import { poki } from "./Poki";
+import { easy } from "./EasyMode";
 import { FONT, fs } from "./Fonts";
 import { GAME_H, GAME_W, FULL_W } from "./Screen";
 
@@ -17,7 +18,7 @@ const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke, strokeThickness: Math.round(size / 6)
 });
 
-export const SETTINGS_W = 250, SETTINGS_H = 222;
+export const SETTINGS_W = 250, SETTINGS_H = 288;
 const QUIT_H = 62;   // alto extra del panel con el botón Salir
 
 /** Alto del panel (más alto si lleva Salir). */
@@ -39,6 +40,8 @@ export function buildSettingsPanel(scene: Phaser.Scene, px: number, py: number, 
 	const rows: { label: string; on: () => boolean; toggle: () => void }[] = [
 		{ label: tl("Efectos"), on: () => !sfx.muted, toggle: () => sfx.toggleMute() },
 		{ label: tl("Música"), on: () => !sfx.musicOff, toggle: () => sfx.toggleMusic() },
+		// modo fácil (EasyMode.ts): tocar una gema la une sola con su igual
+		{ label: tl("Modo fácil"), on: () => easy.on, toggle: () => { easy.toggle(); easy.markAsked(); poki.measure("settings", easy.on ? "easy_on" : "easy_off", "interact"); } },
 	];
 	const draws: (() => void)[] = [];
 	rows.forEach((r, i) => {
