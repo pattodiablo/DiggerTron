@@ -18,7 +18,7 @@ import { poki } from "./Poki";
 import { tut } from "./Tutorial";
 import { buildSettingsPanel, SETTINGS_W, SETTINGS_H } from "./SettingsPanel";
 import { EXTRA, GAME_H, GAME_W, SIDE, FULL_W, centerView } from "./Screen";
-import { HangarSides } from "./HangarSides";
+import { buildRockSides } from "./RockSides";
 import { ArmorShine } from "./ArmorShine";
 import { daily } from "./Daily";
 import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
@@ -315,7 +315,7 @@ export default class Garage extends Phaser.Scene {
 		const img = this.add.image(W / 2, 0, "launchBase").setOrigin(0.5, 1).setDepth(-2);
 		const s = W / img.width;
 		img.setScale(s).setY(HOLE_Y + (BASE_ROWS - HOLE_ROW) * s);
-		new HangarSides(this, img, true);   // pantallas anchas: más andamios a los lados
+		buildRockSides(this, H, -2.5);   // pantallas anchas: a los lados, solo capas de roca (Pat)
 		// los planetas y las monedas van encima: una sombra suave arriba para que se lean
 		const top = this.add.graphics().setDepth(-1.8);
 		top.fillGradientStyle(0x0b0e14, 0x0b0e14, 0x0b0e14, 0x0b0e14, 0.75, 0.75, 0, 0);
