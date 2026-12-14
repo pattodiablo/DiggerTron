@@ -101,7 +101,7 @@ const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte
 
 // ---------- UI inferior ----------
 const UI_Y = 910 + DY, UI_H = 329;
-const MATCH_X = 21, MATCH_W = 538;
+const MATCH_X = 21, MATCH_W = 678;   // simpleversion: el tablero ocupa todo el ancho (antes 538 + la palanca)
 const BOARD_COLS = 5, BOARD_ROWS = 3;
 const LEVER_X = 571, LEVER_W = 128;
 const RAIL_W = 50;                  // los dos rieles de la palanca
@@ -472,7 +472,7 @@ const MOD_SCALE = 0.9;              // x daño de molienda; además no se calien
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
-const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: UI_Y + UI_H - (384 + DY),   // simpleversion: sin velocímetro ni palanca, el minimapa ocupa toda la columna
+const MINI = { x: LEVER_X, y: 384 + DY, w: LEVER_W, h: UI_Y - 16 - (384 + DY),   // simpleversion: sin velocímetro, el minimapa baja hasta el tablero
 	 behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
