@@ -265,7 +265,15 @@ const FREE_LOCK_MAX = 360000;
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 const TUT_MERGE_AFTER_TOUCH = 1400; // fusión sin aprender: tras tocar algo, la manito vuelve a los 1,4 s
-const POWER_HINT_AFTER_LAUNCH = 9000;   // main: la manito de la palanca recién aparece un rato después del despegue
+const POWER_HINT_AFTER_LAUNCH = 9000;
+// tarjetas animadas (Demo.ts): pocas y espaciadas (Fit Test de Poki: entre el jefe 1 y el 2 salían varias seguidas y se iba 1 de cada 3)
+const DEMO_FIRST_MS = 25000;      // ninguna (salvo calor) en los primeros 25 s de juego
+const DEMO_GAP_MS = 45000;        // entre una tarjeta y la siguiente: 45 s de juego…
+const DEMO_GAP_M = 40;            // …y 40 m excavados
+const DEMO_URGENT_GAP_MS = 20000; // el calor (urgente) igual espera 20 s tras otra tarjeta
+const DEMO_REPAIR_HP = 0.4;       // broca: recién cuando está bastante gastada
+// cuánto tiene que durar la situación sin que el jugador la resuelva solo antes de explicarla
+const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 20000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
 const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
@@ -744,6 +752,9 @@ export default class DigTest extends Phaser.Scene {
 	private tutLast = "";
 	private firstLaunchAt = -1;       // cuándo despegó tras la 1.ª fusión (0 si ya venía aprendido)
 	private demoAt = 0;
+	private demoUrgentAt = 0;         // ni la urgente (calor) antes de este instante
+	private demoDepthM = 0;           // ni otra tarjeta antes de esta profundidad (m)
+	private demoSince = new Map<DemoId, number>();   // desde cuándo se cumple la condición de cada tarjeta
 	private mergeGate = false;        // 1.ª partida: el taladro espera hasta la primera fusión (solo dos gemas iguales y la manito)
 	private gateShade?: Phaser.GameObjects.Graphics;               // no mostrar otra tarjeta animada antes de este instante             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
 	private boostPeak = 0;            // boostMs al empezar/recargar el turbo (para el anillo que se vacía)
@@ -923,7 +934,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false;  this.demoAt = 0; this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -6357,18 +6368,31 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Cada frame: ¿toca mostrar alguna tarjeta? (una a la vez, separadas por unos segundos). */
 	private updateDemos(time: number) {
-		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || time < this.demoAt) return;
-		if (time - this.tutStart < 250) return;   // al empezar: antes de que pueda mover nada
+		// condiciones (se miden aunque no toque mostrar: "desde cuándo" pasa cada cosa)
 		const need = (id: DemoId, learned?: boolean) => !tut.done(`demo_${id}` as TutStep) && !learned;
-		// sin tarjetas al empezar (los jugadores las saltaban): la 1.ª fusión es obligatoria y se aprende jugando
-		if (this.mergeGate) return;
-		if (time - this.lastInputAt < 250) return;   // no interrumpir un toque
-		if (need("rock", tut.done("rock")) && this.grinding) return this.showDemo("rock");
 		const rock = this.grinding ? this.blockingRock() : null;
-		if (need("heat") && rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE) return this.showDemo("heat");
-		if (need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready)) return this.showDemo("bug");
-		if (need("lock") && this.cheapestAffordableLock() >= 0) return this.showDemo("lock");
-		if (need("repair") && this.bitHp < 0.6) return this.showDemo("repair");
+		const want: Partial<Record<DemoId, boolean>> = {
+			rock: need("rock", tut.done("rock")) && this.grinding && !!rock && !rock.red,
+			heat: need("heat") && !!rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE,
+			bug: need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready),
+			lock: need("lock", this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0,
+			repair: need("repair") && this.bitHp < DEMO_REPAIR_HP,
+		};
+		for (const id of Object.keys(want) as DemoId[]) {
+			if (!want[id]) this.demoSince.delete(id);
+			else if (!this.demoSince.has(id)) this.demoSince.set(id, time);
+		}
+		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.mergeGate) return;
+		if (time - this.lastInputAt < 250) return;   // no interrumpir un toque
+		// el calor es el único urgente (sobrecalentarse para el taladro): sale enseguida, solo respeta una pausa corta
+		if (want.heat && time >= this.demoUrgentAt) return this.showDemo("heat");
+		// las demás esperan: una sola tarjeta cada DEMO_GAP_MS de juego y DEMO_GAP_M metros (y nada en los primeros
+		// DEMO_FIRST_MS), y solo si el jugador lleva un rato sin descubrirlo solo (si lo hace por su cuenta, ya no sale)
+		if (time < Math.max(this.demoAt, this.tutStart + DEMO_FIRST_MS) || this.depthPx / T < this.demoDepthM) return;
+		for (const id of ["bug", "repair", "rock", "lock"] as DemoId[]) {
+			const since = this.demoSince.get(id);
+			if (since !== undefined && time - since >= DEMO_WAIT_MS[id]!) return this.showDemo(id);
+		}
 	}
 
 	/** Pausa la excavación y muestra la tarjeta `id`; al cerrarla sigue todo igual. */
@@ -6386,7 +6410,10 @@ export default class DigTest extends Phaser.Scene {
 				if (skipAll) for (const d of DEMO_IDS) tut.mark(`demo_${d}` as TutStep);   // "saltar": no mostrar más tarjetas
 				this.scene.resume();
 				const now = this.time.now;
-				this.demoAt = id === "power" ? now : now + 2500;   // palanca → unir gemas seguidas al comienzo
+				this.demoAt = now + DEMO_GAP_MS;               // que el juego respire entre una tarjeta y otra
+				this.demoUrgentAt = now + DEMO_URGENT_GAP_MS;
+				this.demoDepthM = this.depthPx / T + DEMO_GAP_M;
+				this.demoSince.clear();
 				this.lastInputAt = now;                       // la manito de ayuda espera un poco tras la tarjeta
 				this.tutHintAt = Math.max(this.tutHintAt, now + 400 - TUT_MERGE_GAP);
 			},
