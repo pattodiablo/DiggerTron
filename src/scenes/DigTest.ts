@@ -473,7 +473,7 @@ const LASER_BOX = { x: CORE_BOX.x + (CORE_BOX.w - 97) / 2, y: 620 + DY, w: 97, h
 const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
 const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
-const LASER_DIVE_M = 25;            // m que perfora de una vez
+const LASER_DIVE_M = 75;            // m que perfora de una vez (Pat, 15 dic: ×3; un jefe o el guardián en el camino lo frenan igual)
 const LASER_BRAKE_MS = 700;         // al disparar, primero frena solo (la palanca baja)…
 const LASER_COUNT = 3, LASER_COUNT_MS = 650;   // …cuenta regresiva 3-2-1…
 const LASER_WINDUP_MS = 420;        // …dispara (el rayo se ve antes de que el taladro caiga por el hueco)
