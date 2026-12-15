@@ -76,6 +76,7 @@ import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
 import { BossDrones, DRONE_BITE } from "./BossDrones";
 import { daily } from "./Daily";
+import { store } from "./Store";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -530,7 +531,10 @@ const MOD_HINT_LEARNED = 3;
 
 // ---------- Velocímetro ----------
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
-const SPEEDO = { x: LEVER_X, y: UI_Y - 172, w: LEVER_W, h: 152, max: 24 };   // max en m/s
+// botón "auto" (Pat, 15 dic) entre el velocímetro y la palanca: prende/apaga la palanca automática (prendido por defecto)
+const AUTO_BTN = { x: LEVER_X, y: UI_Y - 64, w: LEVER_W, h: 40 };
+const AUTO_KEY = "diggertron.autoLever";
+const SPEEDO = { x: LEVER_X, y: UI_Y - 172 - 50, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
 const MINI_Y = WL ? 150 : 384 + DY;   // WL: en el costado hay lugar para un minimapa más alto
 const MINI = { x: LEVER_X, y: MINI_Y, w: LEVER_W, h: SPEEDO.y - MINI_Y - 16, behind: 10, ahead: 50 };   // behind/ahead en m
@@ -646,6 +650,9 @@ export default class DigTest extends Phaser.Scene {
 	private autoArrow?: Phaser.GameObjects.Image;
 	private autoGlow?: Phaser.GameObjects.Rectangle;
 	private autoUp = false;
+	private autoOn = true;              // botón "auto": palanca automática prendida
+	private autoBtnG!: Phaser.GameObjects.Graphics;
+	private autoBtnText!: Phaser.GameObjects.Text;
 	private greenSlamRock: Rock | null = null;   // jefe verde que ya recibió el golpe a fondo
 	private greenHandAt = 0;             // subiendo sola (broca diamante)
 	private buffRaised = false;         // la broca diamante la subió y el jugador no la tocó desde entonces
@@ -1479,8 +1486,49 @@ export default class DigTest extends Phaser.Scene {
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
 		this.input.on("pointerup", () => { this.leverDrag = false; });
 
+		this.buildAutoButton();
 		this.setThrottle(0);
 		this.startLeverHint();
+	}
+
+	/** Botón "auto" sobre la palanca: luz verde = la palanca se ajusta sola; gris = manda solo el jugador. */
+	private buildAutoButton() {
+		this.autoOn = store.get(AUTO_KEY) !== "0";
+		const { x, y, w, h } = AUTO_BTN;
+		this.autoBtnG = this.add.graphics().setDepth(30);
+		this.autoBtnText = this.add.text(x + w / 2 + 12, y + h / 2, "auto", {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
+		}).setOrigin(0.5).setDepth(30.2);
+		this.add.zone(x, y - 4, w, h + 6).setOrigin(0, 0).setDepth(33).setInteractive({ useHandCursor: true })
+			.on("pointerdown", (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => { e?.stopPropagation?.(); this.toggleAuto(); });
+		this.drawAutoButton();
+	}
+
+	private drawAutoButton() {
+		const g = this.autoBtnG, { x, y, w, h } = AUTO_BTN, on = this.autoOn;
+		g.clear();
+		g.fillStyle(0x000000, 0.4); g.fillRoundedRect(x + 2, y + 4, w, h, 9);
+		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x - 2, y - 2, w + 4, h + 4, 10);
+		g.fillStyle(on ? 0x2f8f3a : UI_EDGE, 1); g.fillRoundedRect(x, y, w, h, 8);
+		g.fillStyle(on ? 0x3fb54c : PANEL, 1); g.fillRoundedRect(x + 3, y + 3, w - 6, h - 6, 6);
+		g.fillStyle(0xffffff, 0.08); g.fillRoundedRect(x + 5, y + 5, w - 10, (h - 10) / 2, 4);
+		// luz
+		const lx = x + 22, ly = y + h / 2;
+		g.fillStyle(0x0a0e14, 1); g.fillCircle(lx, ly, 9);
+		g.fillStyle(on ? 0xb8ff9a : 0x5a6068, 1); g.fillCircle(lx, ly, 6);
+		if (on) { g.fillStyle(0xb8ff9a, 0.3); g.fillCircle(lx, ly, 12); }
+		this.autoBtnText.setAlpha(on ? 1 : 0.55);
+	}
+
+	private toggleAuto() {
+		this.autoOn = !this.autoOn;
+		store.set(AUTO_KEY, this.autoOn ? "1" : "0");
+		if (!this.autoOn && this.autoLv >= 0) this.stopAutoLever();
+		this.buffRaised = false;
+		this.leverTouchAt = this.time.now;   // al prenderlo, espera como si recién se hubiera tocado
+		sfx.play("click");
+		this.drawAutoButton();
+		this.tweens.add({ targets: this.autoBtnText, scale: 1.15, duration: 70, yoyo: true });
 	}
 
 	/** Al inicio, hasta que el jugador la mueva: el mango late, un "fantasma" sube y flechas ▲▲ */
@@ -1535,7 +1583,7 @@ export default class DigTest extends Phaser.Scene {
 	private updateAutoLever(dt: number) {
 		const now = this.time.now;
 		const busy = this.leverDrag || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
-		if (busy) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+		if (busy || !this.autoOn) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
 		// subiendo sola al máximo (broca diamante o jefe que se puso verde)
 		if (this.autoUp) {
 			this.autoLv = Math.min(1, this.autoLv + AUTO_UP_RATE * dt);
@@ -1596,7 +1644,7 @@ export default class DigTest extends Phaser.Scene {
 	private onBossGreen(r: Rock) {
 		this.greenHandAt = this.time.now + 900;
 		const n = [0, 1, 2].filter(i => tut.done(`greenAuto${i}` as TutStep)).length;
-		if (n >= GREEN_AUTO_TIMES || this.throttle >= 1) return;
+		if (!this.autoOn || n >= GREEN_AUTO_TIMES || this.throttle >= 1) return;
 		if (this.laserDive || this.mergeGate || this.exiting || this.towing || this.leverDrag || !this.inContact(r)) return;
 		tut.mark(`greenAuto${n}` as TutStep);
 		this.startAutoLever(true);
@@ -1635,7 +1683,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Broca diamante activada: la palanca sube sola al máximo (con el mismo marco celeste, flecha hacia arriba). */
 	private startAutoRaise() {
-		if (this.laserDive || this.mergeGate || this.exiting || this.towing || this.leverDrag) return;
+		if (!this.autoOn || this.laserDive || this.mergeGate || this.exiting || this.towing || this.leverDrag) return;
 		this.buffRaised = true;
 		if (this.throttle >= 1) return;
 		this.startAutoLever(true);
