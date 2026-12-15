@@ -44,42 +44,77 @@ function wallColors(b: WallBand, side: number) {
 	};
 }
 
-export class TunnelWalls {
-	private g: Phaser.GameObjects.Graphics;
-	private camY = 0;   // cam (px): para que las motas queden fijas al terreno
+// Rendimiento (dic 2026): las paredes se dibujan en coordenadas de MUNDO, en tramos de CHUNK filas, y solo
+// se vuelven a dibujar cuando cambia lo excavado dentro del tramo; al bajar solo se mueve el tramo (y = -cam).
+// Antes se redibujaban enteras (miles de rectángulos) en cada cuadro. Un tramo quieto lo hornea GfxCache.
+const CHUNK = 6;
 
-	constructor(scene: Phaser.Scene, private bandAt: (row: number) => WallBand) {
-		this.g = scene.add.graphics().setDepth(DEPTH);
+interface WallChunk { g: Phaser.GameObjects.Graphics; upTo: number; }
+
+export class TunnelWalls {
+	private chunks = new Map<number, WallChunk>();
+	private front: Phaser.GameObjects.Graphics;
+	private frontRows = -1;
+
+	constructor(private scene: Phaser.Scene, private bandAt: (row: number) => WallBand) {
+		this.front = scene.add.graphics().setDepth(DEPTH);
+		(this.front as any).__gcSS = 1;   // pixel art en rectángulos: sin supermuestreo al hornear
 	}
 
 	/** cam = depthPx - TIP_Y (px de mundo en el borde superior de la pantalla); dugRows = filas excavadas. */
 	update(cam: number, dugRows: number, viewH: number) {
-		const g = this.g;
-		g.clear();
-		this.camY = cam;
-		if (dugRows <= 0) return;
-		const floorL = SHAFT_L * T + FLOOR_IN * PX, floorR = (SHAFT_R + 1) * T - FLOOR_IN * PX;
 		const first = Math.max(0, Math.floor(cam / T));
-		const endY = dugRows * T - cam;                       // fin del túnel en pantalla
 		const last = Math.min(dugRows - 1, Math.floor((cam + viewH) / T));
+		const c0 = Math.floor(first / CHUNK), c1 = last >= first ? Math.floor(last / CHUNK) : c0 - 1;
+		// tramos que ya no se ven
+		for (const [ci, ch] of this.chunks) {
+			if (ci < c0 || ci > c1) { ch.g.destroy(); this.chunks.delete(ci); }
+		}
+		// filas fijas: todas menos la última excavada (esa va recta para casar con la pared del frente)
+		const fixedEnd = dugRows - 1;   // filas [0, fixedEnd) son fijas
+		for (let ci = c0; ci <= c1; ci++) {
+			const r0 = ci * CHUNK, upTo = Math.max(r0, Math.min(r0 + CHUNK, fixedEnd));
+			let ch = this.chunks.get(ci);
+			if (!ch) {
+				ch = { g: this.scene.add.graphics().setDepth(DEPTH), upTo: -1 };
+				(ch.g as any).__gcSS = 1;
+				this.chunks.set(ci, ch);
+			}
+			if (ch.upTo !== upTo) { ch.upTo = upTo; this.drawRows(ch.g, r0, upTo, dugRows); }
+			ch.g.y = -cam;
+		}
+		if (dugRows !== this.frontRows) { this.frontRows = dugRows; this.drawFront(dugRows); }
+		this.front.y = -cam;
+		this.front.setVisible(dugRows > 0);
+	}
 
-		// paredes laterales, fila a fila (dos medias filas con borde distinto: más orgánico)
-		for (let row = first; row <= last; row++) {
-			const band = this.bandAt(row);
-			for (let half = 0; half < 2; half++) {
-				const y = row * T - cam + half * (T / 2);
-				let h = T / 2;
-				if (y >= endY) continue;
-				if (y + h > endY) h = endY - y;
-				for (const side of [-1, 1]) {
-					const jag = row >= dugRows - 1 ? 0 : (hash(row * 2 + half, side + 7) % 3) - 1;   // -1..1 unidades (recto al final: casa con el frente)
-					this.sideStrip(g, band, side, y, h, floorL, floorR, BEVEL + jag);
-				}
+	/** Paredes laterales de las filas [r0, r1), en coordenadas de mundo (dos medias filas con borde distinto). */
+	private drawRows(g: Phaser.GameObjects.Graphics, r0: number, r1: number, dugRows: number) {
+		g.clear();
+		const floorL = SHAFT_L * T + FLOOR_IN * PX, floorR = (SHAFT_R + 1) * T - FLOOR_IN * PX;
+		for (let row = r0; row < r1; row++) this.drawRow(g, row, dugRows, floorL, floorR);
+	}
+
+	private drawRow(g: Phaser.GameObjects.Graphics, row: number, dugRows: number, floorL: number, floorR: number) {
+		const band = this.bandAt(row);
+		for (let half = 0; half < 2; half++) {
+			const y = row * T + half * (T / 2);
+			for (const side of [-1, 1]) {
+				const jag = row >= dugRows - 1 ? 0 : (hash(row * 2 + half, side + 7) % 3) - 1;   // -1..1 unidades (recto al final: casa con el frente)
+				this.sideStrip(g, band, side, y, T / 2, floorL, floorR, BEVEL + jag);
 			}
 		}
+	}
 
-		// pared del frente bajo la punta, con esquinas en inglete
-		if (endY < viewH + FRONT * PX) {
+	/** Última fila excavada + pared del frente bajo la punta, con esquinas en inglete (coordenadas de mundo). */
+	private drawFront(dugRows: number) {
+		const g = this.front;
+		g.clear();
+		if (dugRows <= 0) return;
+		const floorL = SHAFT_L * T + FLOOR_IN * PX, floorR = (SHAFT_R + 1) * T - FLOOR_IN * PX;
+		this.drawRow(g, dugRows - 1, dugRows, floorL, floorR);
+		const endY = dugRows * T;
+		{
 			const band = this.bandAt(dugRows);
 			const c = wallColors(band, -1);
 			for (let k = 0; k < FRONT; k++) {
@@ -120,7 +155,7 @@ export class TunnelWalls {
 		const x0 = side < 0 ? floorL - w : floorR;
 		this.faceBands(g, c, side, x0, y, w, h, bevel);
 		// motas de textura (fijas por fila): un poco de grano como el resto del terreno
-		const seed = hash(Math.round(y + this.camY), side + 3);
+		const seed = hash(Math.round(y), side + 3);   // y ya es de mundo
 		for (let i = 0; i < 3; i++) {
 			const v = hash(seed, i);
 			const u = v % bevel, yy = y + ((v >>> 8) % Math.max(1, Math.floor(h / PX))) * PX;

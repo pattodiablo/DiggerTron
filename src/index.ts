@@ -10,6 +10,12 @@ import EasyOffer from "./scenes/EasyOffer";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
 import { GAME_H, VIEW_W, WIDE, fitViewW } from "./scenes/Screen";
+import { installGfxCache, flushGfxCache, resetGfxCache, installTextGuards } from "./scenes/Perf";
+
+// Rendimiento (scenes/Perf.ts): paneles y marcos fijos se dibujan una vez en textura, y los textos
+// solo se re-dibujan cuando cambian de verdad.
+installGfxCache();
+installTextGuards();
 
 class Boot extends Phaser.Scene {
 
@@ -49,6 +55,8 @@ window.addEventListener('load', async function () {
 		scene: [Boot, Preload, Level, Garage, DigTest, Demo, EasyOffer]
 	});
 
+	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);
+	game.events.once(Phaser.Core.Events.READY, () => game.renderer?.on?.(Phaser.Renderer.Events.RESTORE_WEBGL, resetGfxCache));
 	game.scene.start("Boot");
 
 	// Reajustar en cuanto cambia el alto visible (barras del navegador, giro, iframe).
