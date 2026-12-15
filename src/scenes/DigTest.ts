@@ -289,6 +289,17 @@ function isDepthMilestone(m: number) {
 	return [25, 50, 100, 150, 200, 300, 400].includes(m) || (m >= 500 && m % 250 === 0);
 }
 const BOSS_EVERY = 120;             // m entre jefes (± BOSS_JITTER)
+// ARRANQUE INTENSO (Pat, 15 dic; Fit Test: ~95 de 500 se iban en el primer minuto). Solo en el mundo 1:
+// una roca "piñata" a los pocos metros que revienta al primer choque con una lluvia de monedas, otra blanda
+// enseguida y el primer jefe mucho más cerca y con menos vida, para que el Diamante de regalo y el láser lleguen ya.
+const INTRO_ROCKS: { row: number; hpMul: number; coins: number }[] = [
+	{ row: 9, hpMul: 0, coins: 15 },     // revienta sí o sí al primer choque
+	{ row: 20, hpMul: 0.4, coins: 10 },  // blanda: casi siempre de un golpe
+];
+const FIRST_BOSS_W1 = 32;           // m: primer jefe del mundo 1 (en los demás, RED_FROM)
+const FIRST_BOSS_HP_W1 = 0.5;       // …con la mitad de vida
+const LAUNCH_BOOST_MS = 7000;       // turbo al salir tras la 1.ª fusión
+const AUTO_RAISE_IDLE_MS = 2500;    // auto: si la palanca quedó por debajo de la zona segura (gema nueva), sube sola a AUTO_TARGET
 const BOSS_JITTER = 15;
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
 const RED_GREEN_AT = 0.45;          // al bajar de este % de vida, la roca se pone verde
@@ -606,6 +617,7 @@ interface Rock {
 	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Container;   // avisos con íconos dibujados (♨▼ / ▼▼)
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
+	introCoins?: number;                    // roca del arranque (mundo 1): monedas fijas, más que una roca normal
 }
 interface BoardMod { kind: ModKind; tier: number; img: Phaser.GameObjects.Image; ring: Phaser.GameObjects.Arc; glow: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; ready: boolean; active: boolean; total: number; nextCall?: number; }
 interface Decor { img: Phaser.GameObjects.Image; row: number; }
@@ -650,6 +662,8 @@ export default class DigTest extends Phaser.Scene {
 	private topMarker = 0;              // m/s máximos con el núcleo actual (marca en el velocímetro)
 	private topMarkerShown = 0;
 	private throttle = 0;               // 0..1
+	private autoUpTo = 1;               // hasta dónde sube sola la palanca (1 = a fondo; AUTO_TARGET = tras gema nueva)
+	private gearDropAt = 0;             // cuándo una gema nueva bajó la palanca (para subirla sola si nadie la toca)
 	private lastThrottle = 1;
 	private leverDrag = false;
 	private leverTouchAt = 0;           // último movimiento de la palanca hecho por el jugador
@@ -772,7 +786,7 @@ export default class DigTest extends Phaser.Scene {
 	private tunnelWalls!: TunnelWalls;   // paredes del túnel en bisel (profundidad)
 	private fgDecor!: ForegroundDecor;   // decoración lateral en primer plano (detrás del HUD)
 	private lastRockRow = 0;
-	private nextBossRow = RED_FROM;
+	private nextBossRow = RED_FROM;     // en create: firstBossRow()
 	private bossFx!: RockBossFx;      // jefe rocoso (arte del bicho de roca) para los jefes rojos
 	private noGemRows = new Set<number>();
 	private coins = 0;
@@ -923,13 +937,13 @@ export default class DigTest extends Phaser.Scene {
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
-		this.throttle = 0; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
+		this.throttle = 0; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
 		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
-		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
+		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
@@ -1600,12 +1614,13 @@ export default class DigTest extends Phaser.Scene {
 		if (busy || !this.autoOn) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
 		// subiendo sola al máximo (broca diamante o jefe que se puso verde)
 		if (this.autoUp) {
-			this.autoLv = Math.min(1, this.autoLv + AUTO_UP_RATE * dt);
+			this.autoLv = Math.min(this.autoUpTo, this.autoLv + (this.autoUpTo < 1 ? AUTO_RATE : AUTO_UP_RATE) * dt);
 			this.setThrottle(this.autoLv, true, true);
 			this.placeHandle(this.autoLv);
 			if (this.autoArrow) this.autoArrow.setY(this.handle.y - HANDLE_H / 2 - 22 - 6 * Math.sin(now / 90));
 			if (this.autoGlow) this.autoGlow.setY(this.handle.y).setAlpha(0.8 + 0.2 * Math.sin(now / 70));
-			if (this.autoLv >= 1) {
+			if (this.autoLv >= this.autoUpTo - 0.0001) {
+				if (this.autoUpTo < 1) this.leverTouchAt = now;   // subió a la zona segura: espera antes de volver a actuar
 				this.stopAutoLever();
 				sfx.play("click");
 				this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.1, scaleY: 1.1, duration: 110, yoyo: true });
@@ -1620,7 +1635,16 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// terminó la broca diamante que la subió: baja enseguida (si el jugador no la tocó)
 		if (this.buffRaised && this.drillBuffMs <= 0) { this.buffRaised = false; this.leverTouchAt = Math.min(this.leverTouchAt, now - AUTO_IDLE_MS + AUTO_AFTER_BUFF_MS); }
-		if (this.throttle <= AUTO_TARGET + 0.001) { if (this.autoLv >= 0) this.stopAutoLever(); return; }
+		if (this.throttle <= AUTO_TARGET + 0.001) {
+			if (this.autoLv >= 0) this.stopAutoLever();
+			// gema nueva más potente bajó la palanca (para que la velocidad no salte) y nadie la subió: sube sola a la
+			// zona segura, así el que no toca la palanca igual siente que cada fusión lo hace ir más rápido
+			if (this.gearDropAt > this.leverTouchAt && this.throttle > 0 && this.throttle < AUTO_TARGET - 0.001 && now - this.gearDropAt >= AUTO_RAISE_IDLE_MS) {
+				this.gearDropAt = 0;
+				this.startAutoLever(true, AUTO_TARGET);
+			}
+			return;
+		}
 		if (this.autoLv < 0) {
 			const idle = now - this.leverTouchAt;
 			let start = idle >= AUTO_IDLE_MS;
@@ -1703,8 +1727,9 @@ export default class DigTest extends Phaser.Scene {
 		this.startAutoLever(true);
 	}
 
-	private startAutoLever(up = false) {
+	private startAutoLever(up = false, upTo = 1) {
 		this.autoUp = up;
+		this.autoUpTo = upTo;
 		this.autoLv = this.throttle;
 		sfx.play("lever", up ? 1 : AUTO_TARGET);
 		this.autoArrow?.destroy(); this.autoGlow?.destroy();
@@ -1733,7 +1758,8 @@ export default class DigTest extends Phaser.Scene {
 	private setThrottle(t: number, auto = false, quiet = false) {
 		if (this.laserDive && !auto) return;   // disparando el láser: la palanca se mueve sola
 		if (this.mergeGate && !auto) return;   // 1.ª partida: primero hay que unir las gemas
-		t = Phaser.Math.Clamp(Math.round(t / LEVER_STEP) * LEVER_STEP, 0, 1);
+		// redondeo a 2 decimales: 12 × 0,05 da 0,6000000000000001 en JS y la "zona segura" (60 %) calentaba contra los jefes
+		t = Phaser.Math.Clamp(Math.round(Math.round(t / LEVER_STEP) * LEVER_STEP * 100) / 100, 0, 1);
 		if (t < 0.08) t = 0;
 		const changed = t !== this.throttle;
 		this.throttle = t;
@@ -2833,6 +2859,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.throttle <= 0) return;
 		this.setThrottle(this.throttle * k);
 		if (k < 1) {
+			this.gearDropAt = this.time.now;
 			this.gearUp(1 / k);
 			// más potente: la palanca baja y se invita a subirla
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
@@ -4148,6 +4175,12 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// con el jefe final invocado no salen más rocas desde un poco antes de él
 		if (this.finalRow >= 0 && row >= this.finalRow - FINAL_CLEAR) return { rng, decor, rock: false, red: false };
+		// mundo 1: rocas fijas del arranque y ninguna otra antes del primer jefe
+		if (this.world === 1 && row < FIRST_BOSS_W1) {
+			if (!INTRO_ROCKS.some(r => r.row === row)) return { rng, decor, rock: false, red: false };
+			st.last = row;
+			return { rng, decor, rock: true, red: false };
+		}
 		// jefe (roca roja) en su metro, si hay un poco de espacio con la roca anterior
 		const red = row >= st.nextBoss && row - st.last >= 10;
 		if (!red && (row < ROCK_FROM || row - st.last < ROCK_MIN_GAP || rng.frac() >= ROCK_CHANCE)) return { rng, decor, rock: false, red: false };
@@ -4203,9 +4236,12 @@ export default class DigTest extends Phaser.Scene {
 		else if (red) img.setTint(0xff6a55);
 		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
-		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp();
+		const intro = this.world === 1 ? INTRO_ROCKS.find(r => r.row === row && !red) : undefined;
+		const firstBoss = red && this.world === 1 && row === FIRST_BOSS_W1;
+		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp() * (intro ? Math.max(0.05, intro.hpMul) : 1) * (firstBoss ? FIRST_BOSS_HP_W1 : 1);
 		const dpsText = this.rockWarnIcons(x, -300, 22);
-		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP };
+		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, introCoins: intro?.coins };
+		if (intro && intro.hpMul === 0) this.introGlint(img);
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 	}
@@ -5136,6 +5172,7 @@ export default class DigTest extends Phaser.Scene {
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
 		if (crit) this.critFx(r, dmg);
+		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
@@ -5198,6 +5235,13 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
+	/** Roca piñata del arranque: late en dorado para que se vea que trae premio. */
+	private introGlint(img: Phaser.GameObjects.Image) {
+		const k = { v: 0 };
+		this.tweens.add({ targets: k, v: 1, duration: 520, yoyo: true, repeat: -1, ease: "Sine.easeInOut",
+			onUpdate: () => { if (img.active) img.setTint(Phaser.Display.Color.GetColor(255, 255 - 40 * k.v, 255 - 150 * k.v)); } });
+	}
+
 	private oneShotFx(r: Rock, speed: number) {
 		const cy = r.img.y + r.img.displayHeight / 2;
 		this.shakeCam(180, 0.008);
@@ -5271,7 +5315,7 @@ export default class DigTest extends Phaser.Scene {
 			if (Math.random() < p) this.dropRepairGem(cx, cy, true);
 		}
 		// monedas: salen volando y van al contador del HUD
-		const n = Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
+		const n = r.introCoins ?? Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
 		const pieces = r.final ? [] : coinPieces(n);
 		if (r.final) this.finalCoinBurst(cx, cy, n);
@@ -6469,7 +6513,7 @@ export default class DigTest extends Phaser.Scene {
 		if (want.heat && time >= this.demoUrgentAt) return this.showDemo("heat");
 		// las demás esperan: una sola tarjeta cada DEMO_GAP_MS de juego y DEMO_GAP_M metros (y nada en los primeros
 		// DEMO_FIRST_MS), y solo si el jugador lleva un rato sin descubrirlo solo (si lo hace por su cuenta, ya no sale)
-		if (time < Math.max(this.demoAt, this.tutStart + DEMO_FIRST_MS) || this.depthPx / T < this.demoDepthM) return;
+		if (time < Math.max(this.demoAt, Math.max(this.tutStart, this.firstLaunchAt) + DEMO_FIRST_MS) || this.depthPx / T < this.demoDepthM) return;
 		for (const id of ["bug", "repair", "rock", "lock"] as DemoId[]) {
 			const since = this.demoSince.get(id);
 			if (since !== undefined && time - since >= DEMO_WAIT_MS[id]!) return this.showDemo(id);
@@ -6530,7 +6574,7 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.gateShade; this.gateShade = undefined;
 		if (g) this.tweens.add({ targets: g, alpha: 0, duration: 300, onComplete: () => g.destroy() });
 		this.setThrottle(Math.max(this.throttle, 0.6), true);
-		this.boostMs = Math.max(this.boostMs, 5000); this.boostPeak = this.boostMs;
+		this.boostMs = Math.max(this.boostMs, LAUNCH_BOOST_MS); this.boostPeak = this.boostMs;
 		// destello, onda expansiva y rayo grande desde la fusión al taladro
 		const tx = this.drill.x, ty = TIP_Y - VEH_H * DP * 0.45;
 		const flash = this.add.rectangle(-W * 3, -H, W * 7, H * 3, 0xfff2a8, 0.55).setOrigin(0).setDepth(77).setBlendMode(Phaser.BlendModes.ADD);
