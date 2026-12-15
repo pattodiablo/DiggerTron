@@ -12,7 +12,7 @@ import { poki } from "./Poki";
 
 const KEY = "diggertron.tutorial.v1";
 
-export type TutStep = "power" | "merge" | "rock" | "mod" | "bug" | "crush" | "laser" | "repair" | "lock";
+export type TutStep = "power" | "merge" | "rock" | "mod" | "bug" | "crush" | "laser" | "repair" | "lock" | "bossGem";
 
 let done = new Set<TutStep>(load());
 

@@ -481,6 +481,7 @@ const LASER_BOX = { x: CORE_BOX.x + (CORE_BOX.w - 97) / 2, y: 620 + DY, w: 97, h
 const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
 const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
+const BOSS_GEM_CHANCE = 0.12;       // el 1.er jefe de roca siempre suelta un Diamante (llena el láser); los demás, con esta probabilidad
 const LASER_DIVE_M = 75;            // m que perfora de una vez (Pat, 15 dic: ×3; un jefe o el guardián en el camino lo frenan igual)
 const LASER_BRAKE_MS = 700;         // al disparar, primero frena solo (la palanca baja)…
 const LASER_COUNT = 3, LASER_COUNT_MS = 650;   // …cuenta regresiva 3-2-1…
@@ -863,6 +864,8 @@ export default class DigTest extends Phaser.Scene {
 	// mega láser
 	private laserOn = false;           // el casillero ya apareció en este mundo
 	private laserComing = false;       // la gema final va volando a crear el casillero
+	private giftFull = false;          // ese Diamante llena el láser entero (el del 1.er jefe)
+	private giftSlot = -1;             // casillero del Diamante regalado por el 1.er jefe (no pasa al núcleo; llena el láser)
 	private laserCharge = 0;           // 0..1
 	private laserShown = 0;            // carga dibujada (sube suave)
 	private laserDive: { phase: "brake" | "count" | "fire" | "fall"; t: number; count: number; prev: number; target: number; v: number; boss: Rock | null } | null = null;
@@ -931,7 +934,7 @@ export default class DigTest extends Phaser.Scene {
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.settingsOpen = false; this.time.paused = false;   // por si se reinició con los ajustes abiertos
-		this.laserOn = false; this.laserComing = false; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
+		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
 		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
@@ -2942,6 +2945,49 @@ export default class DigTest extends Phaser.Scene {
 		this.updateSlots();
 	}
 
+	/**
+	 * Regalo del 1.er jefe de roca (Pat, 15 dic; una sola vez por jugador): el jefe suelta un Diamante que vuela a un
+	 * casillero libre. Ese Diamante llena el mega láser entero al tocarlo, y la manito enseña a tocarlo y luego a disparar.
+	 */
+	private bossGiftGem(x: number, y: number) {
+		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i) && this.arriving[i] < 0.001);
+		if (slot < 0) return;   // tablero lleno: lo intenta con el próximo jefe
+		this.giftFull = !tut.done("bossGem");   // solo el primero llena el láser entero
+		tut.mark("bossGem");
+		this.tokens[slot] = { color: FINAL_GEM, charge: 1 };
+		this.giftSlot = slot;
+		this.hiddenSlots.add(slot);
+		const r = this.slotRect(slot);
+		const rays = this.add.image(x, y, "rays").setDepth(47).setTint(LASER_COLOR).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0.9);
+		const gem = this.add.image(x, y, gemKey(FINAL_GEM)).setDepth(48).setScale(0.3);
+		this.tweens.add({ targets: rays, scale: 1.1, angle: 180, duration: 900 });
+		// salta del jefe, se queda brillando un momento y vuela al tablero
+		this.tweens.add({ targets: gem, y: y - 110, scale: 2.2, angle: 360, duration: 600, ease: "Back.easeOut",
+			onUpdate: () => rays.setPosition(gem.x, gem.y) });
+		this.time.delayedCall(300, () => sfx.play("discover"));
+		this.tweens.add({
+			targets: gem, x: r.cx, y: r.cy, scale: GS, angle: 720, delay: 1000, duration: 520, ease: "Cubic.easeIn",
+			onUpdate: () => { rays.setPosition(gem.x, gem.y); if (Math.random() < 0.6) { this.starFx.setParticleTint(LASER_COLOR); this.starFx.explode(1, gem.x, gem.y); } },
+			onComplete: () => {
+				gem.destroy();
+				this.tweens.add({ targets: rays, alpha: 0, scale: 0.4, duration: 250, onComplete: () => rays.destroy() });
+				this.hiddenSlots.delete(slot);
+				this.burstFx.setParticleTint(LASER_COLOR); this.burstFx.explode(16, r.cx, r.cy);
+				this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.3, duration: 140, yoyo: true });
+				this.updateSlots();
+				const wasOn = this.laserOn;
+				if (!this.laserOn && !this.laserComing) this.showLaser(true, 0);
+				// la manito toca el Diamante (la 1.ª vez ya la pone showLaser); una vez lleno, señala el láser
+				if (wasOn || tut.done("laser")) this.time.delayedCall(900, () => {
+					if (this.giftSlot === slot && this.tokens[slot]?.color === FINAL_GEM && !this.drag) {
+						this.clearTutHand(); this.tutHintAt = this.time.now + 1900; this.tapHand(r.cx, r.cy);
+					}
+				});
+			}
+		});
+		poki.measure("gift", this.giftFull ? "boss_diamond_first" : "boss_diamond", "visible");
+	}
+
 	/** Bichos de rescate: sin combustible llega uno; con la reserva baja llegan más seguido (hasta LOW_FUEL_MAX_BUGS). */
 	private rescueCheck(delta: number) {
 		const out = this.outOfFuel(), low = !out && this.lowFuel();
@@ -3508,6 +3554,8 @@ export default class DigTest extends Phaser.Scene {
 			this.laserBox.setScale(1);
 			return false;   // vuelve a su casillero (endDrag sigue)
 		}
+		const gift = from === this.giftSlot && this.giftFull;
+		if (from === this.giftSlot) this.giftSlot = -1;
 		this.tokens[from] = null;
 		tut.mark("laser");
 		this.clearTutHand();
@@ -3524,8 +3572,12 @@ export default class DigTest extends Phaser.Scene {
 				this.tweens.add({ targets: flashC, scale: 1.8, alpha: 0, duration: 220, onComplete: () => flashC.destroy() });
 				this.tweens.add({ targets: this.laserBox, scale: 1.12, duration: 90, yoyo: true });
 				const was = this.laserCharge;
-				this.laserCharge = Math.min(1, this.laserCharge + laserGemCharge());
+				this.laserCharge = gift ? 1 : Math.min(1, this.laserCharge + laserGemCharge());   // el regalo del jefe lo llena entero
 				if (was < 1 && this.laserCharge >= 1) this.laserReady();
+				if (gift) {   // y enseguida la manito señala el láser para dispararlo
+					poki.measure("gift", "boss_diamond_first", "interact");
+					this.time.delayedCall(700, () => { if (this.laserCharge >= 1 && !this.laserDive) { this.clearTutHand(); this.tutHintAt = this.time.now + 1900; this.tapHand(cx, cy); } });
+				}
 			}
 		});
 		return true;
@@ -5172,6 +5224,7 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = this.rocks.filter(x => x !== r);
 		sfx.play(r.final ? "finalBreak" : r.red ? "bigBreak" : "rockBreak");
 		if (r.red) poki.measure("boss", this.bossId(r), "complete");
+		if (r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE)) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
 		// estallido
 		this.chunkFx.explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
@@ -5480,6 +5533,7 @@ export default class DigTest extends Phaser.Scene {
 		for (let i = 0; i < SLOTS; i++) {
 			const t = this.tokens[i];
 			if (!t || this.arriving[i] > 0.001 || t.charge < 0.01) continue;
+			if (i === this.giftSlot && t.color === FINAL_GEM) continue;   // el Diamante regalado es para el láser
 			const b = best >= 0 ? this.tokens[best]! : null;
 			if (!b || t.color > b.color || (t.color === b.color && t.charge > b.charge)) best = i;
 		}
