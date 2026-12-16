@@ -297,6 +297,10 @@ const INTRO_ROCKS: { row: number; hpMul: number; coins: number }[] = [
 	{ row: 20, hpMul: 0.4, coins: 10 },  // blanda: casi siempre de un golpe
 ];
 const FIRST_BOSS_W1 = 32;           // m: primer jefe del mundo 1 (en los demás, RED_FROM)
+// Jefes 2 y 3 del mundo 1 también cerca (Pat, 16 dic; Fit Test: entre el jefe 1 y el 2 se iba 4 de cada 10 porque el
+// tramo quedó largo y vacío). Ritmo jefe → premio → jefe; después del último sigue cada BOSS_EVERY m como siempre.
+const EARLY_BOSSES_W1 = [FIRST_BOSS_W1, 75, 125];
+const EARLY_BOSS_CLEAR = 12;        // m antes de cada uno sin rocas sueltas, para que el jefe salga justo en su metro
 const FIRST_BOSS_HP_W1 = 0.5;       // …con la mitad de vida
 const LAUNCH_BOOST_MS = 7000;       // turbo al salir tras la 1.ª fusión
 const AUTO_RAISE_IDLE_MS = 2500;    // auto: si la palanca quedó por debajo de la zona segura (gema nueva), sube sola a AUTO_TARGET
@@ -4181,10 +4185,16 @@ export default class DigTest extends Phaser.Scene {
 			st.last = row;
 			return { rng, decor, rock: true, red: false };
 		}
+		const lastEarly = EARLY_BOSSES_W1[EARLY_BOSSES_W1.length - 1];
+		const early = this.world === 1 && st.nextBoss <= lastEarly;
 		// jefe (roca roja) en su metro, si hay un poco de espacio con la roca anterior
 		const red = row >= st.nextBoss && row - st.last >= 10;
+		if (!red && early && st.nextBoss - row < EARLY_BOSS_CLEAR) return { rng, decor, rock: false, red: false };
 		if (!red && (row < ROCK_FROM || row - st.last < ROCK_MIN_GAP || rng.frac() >= ROCK_CHANCE)) return { rng, decor, rock: false, red: false };
-		if (red) st.nextBoss = row + BOSS_EVERY + rng.between(-BOSS_JITTER, BOSS_JITTER);
+		if (red) {
+			const nextEarly = early ? EARLY_BOSSES_W1.find(m => m > row) : undefined;
+			st.nextBoss = nextEarly ?? row + BOSS_EVERY + rng.between(-BOSS_JITTER, BOSS_JITTER);
+		}
 		st.last = row;
 		return { rng, decor, rock: true, red };
 	}
@@ -4229,7 +4239,7 @@ export default class DigTest extends Phaser.Scene {
 		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
 		// los tipos de jefe se turnan (bicho, araña, tardígrado…) según el número aproximado de jefe en el mundo;
 		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
-		const kind = boss ? this.bossFx.pick(Math.round((row - RED_FROM) / BOSS_EVERY) + this.world - 1) : -1;
+		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
@@ -4244,6 +4254,15 @@ export default class DigTest extends Phaser.Scene {
 		if (intro && intro.hpMul === 0) this.introGlint(img);
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
+	}
+
+	/** Número de jefe en el mundo (0 = primero) según su metro; el mundo 1 tiene los primeros más juntos. */
+	private bossIndex(row: number) {
+		if (this.world !== 1) return Math.round((row - RED_FROM) / BOSS_EVERY);
+		const i = EARLY_BOSSES_W1.findIndex(m => Math.abs(row - m) < 15);
+		if (i >= 0) return i;
+		const last = EARLY_BOSSES_W1[EARLY_BOSSES_W1.length - 1];
+		return EARLY_BOSSES_W1.length - 1 + Math.max(1, Math.round((row - last) / BOSS_EVERY));
 	}
 
 	/** Las rocas se endurecen en cada mundo. */
@@ -5285,7 +5304,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Nombre estable de un jefe para Poki: "w1-boss1", "w1-boss2"… o "w1-guardian". */
 	private bossId(r: Rock) {
-		return r.final ? `w${this.world}-guardian` : `w${this.world}-boss${Math.max(1, Math.round((r.row - RED_FROM) / BOSS_EVERY) + 1)}`;
+		return r.final ? `w${this.world}-guardian` : `w${this.world}-boss${Math.max(1, this.bossIndex(r.row) + 1)}`;
 	}
 
 	private breakRock(r: Rock) {
