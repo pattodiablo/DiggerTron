@@ -212,6 +212,12 @@ const CORE_SPEED_GROWTH = 1.2;
 const corePower = (t: number) => Math.pow(CORE_SPEED_GROWTH, t);
 // las rocas siguen la curva antigua (+25 % por escalón) para no romper su balance
 const rockPower = (t: number) => 1 + 0.25 * t;
+// Curva de la palanca (Pat, 16 dic): con gemas potentes (mundo 2 en adelante) la palanca a media altura ya iba casi
+// a tope. La velocidad de avance usa palanca^exp: lineal hasta potencia ×2 y se empina hasta palanca² desde ×8
+// (60 % → 36 % de la máxima). La máxima solo llega con la palanca arriba del todo. El daño a rocas sigue lineal.
+const LEVER_CURVE_FROM = 2, LEVER_CURVE_FULL = 8;
+const leverExp = (t: number) => 1 + Phaser.Math.Clamp(Math.log(corePower(t) / LEVER_CURVE_FROM) / Math.log(LEVER_CURVE_FULL / LEVER_CURVE_FROM), 0, 1);
+const leverSpeed = (throttle: number, coreType: number) => Math.pow(Math.max(0, throttle), leverExp(coreType));
 
 // ---------- Boost por fusión ----------
 const MERGE_BOOST_MUL = 1.6;        // x velocidad durante el boost
@@ -1293,7 +1299,9 @@ export default class DigTest extends Phaser.Scene {
 		const boosting = moving && this.boostMs > 0;
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
-		const feel = Math.min(1, Math.max(0, (this.speedShown - 4) / 14) + (boosting ? 0.5 : 0));
+		// líneas a tope solo con la palanca arriba (Pat, 16 dic): a media palanca se ven como mucho a medias
+		const leverFeel = 0.35 + 0.65 * (core ? leverSpeed(this.throttle, core.color) : this.throttle);
+		const feel = Math.min(1, Math.min(leverFeel, Math.max(0, (this.speedShown - 4) / 14)) + (boosting ? 0.5 : 0));
 		this.speedFeel += (feel - this.speedFeel) * Math.min(1, dt * 3);
 		const wantLines = moving && this.speedFeel > 0.05;
 		if (wantLines && !this.speedLines.emitting) this.speedLines.start();
@@ -1330,7 +1338,7 @@ export default class DigTest extends Phaser.Scene {
 			this.drill.x = W / 2 + Phaser.Math.Between(-1, 1);
 			this.drill.y = this.dropY;
 		} else if (moving) {
-			const adv = (BASE_SPEED * this.throttle * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			const adv = (BASE_SPEED * leverSpeed(this.throttle, core!.color) * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -2923,9 +2931,11 @@ export default class DigTest extends Phaser.Scene {
 		const core = this.tokens[CORE];
 		if (!core || core.color === this.lastCoreType) return;
 		const k = corePower(this.lastCoreType) / corePower(core.color);
+		const prevType = this.lastCoreType;
 		this.lastCoreType = core.color;
 		if (this.throttle <= 0) return;
-		this.setThrottle(this.throttle * k);
+		// misma velocidad con la curva de la palanca de cada gema
+		this.setThrottle(Math.pow(leverSpeed(this.throttle, prevType) * k, 1 / leverExp(core.color)));
 		if (k < 1) {
 			this.gearDropAt = this.time.now;
 			this.gearUp(1 / k);
