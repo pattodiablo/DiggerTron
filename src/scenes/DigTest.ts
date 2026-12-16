@@ -507,8 +507,8 @@ const LASER_COOL = 0.35;            // además enfría el taladro al pegarle a u
 // ---------- Bichos ----------
 const BUG_FROM = 10;                // m
 const BUG_CHANCE = 0.035;           // por fila
-const BUG_MAX_HP = 7;
-const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 7)
+const BUG_MAX_HP = 4;
+const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 4, antes 7: se volvían tediosas)
 const BUG_COINS = 2;
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
