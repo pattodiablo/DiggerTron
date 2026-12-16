@@ -77,6 +77,7 @@ import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } fro
 import { BossDrones, DRONE_BITE } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
+import { leverLid } from "./LeverLid";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -554,25 +555,8 @@ const MOD_HINT_LEARNED = 3;
 // botón "auto" (Pat, 15 dic) entre el velocímetro y la palanca: prende/apaga la palanca automática (prendido por defecto)
 const AUTO_BTN = { x: LEVER_X, y: UI_Y - 64, w: LEVER_W, h: 40 };
 const AUTO_KEY = "diggertron.autoLever";
-// TAPA DE LA PALANCA (Pat, 16 dic; arte de Pat static/assets/ui/tapaPalanca.png): en la 1.ª partida la palanca está tapada
-// y la maneja "auto" (sin botón), así lo primero y lo importante es fusionar. En la 2.ª partida (otra carga del juego)
-// la tapa salta al empezar y queda la palanca. Jugadores de antes (ya fusionaron) no la ven nunca.
-// Para probar: ?tapa=1 la deja cerrada, ?tapa=2 la hace saltar.
-const LID_KEY = "diggertron.leverLid", LID_TEX = "leverLid";
-const LID_REVEAL_DELAY = 1400;      // ms tras empezar la 2.ª partida
-let lidState: "closed" | "reveal" | "open" | null = null;   // una vez por carga del juego
-function leverLidState() {
-	if (lidState) return lidState;
-	const q = new URLSearchParams(location.search).get("tapa");
-	const v = store.get(LID_KEY);
-	if (q === "1") lidState = "closed";
-	else if (q === "2") lidState = "reveal";
-	else if (v === "open") lidState = "open";
-	else if (v === "1") lidState = "reveal";
-	else if (tut.done("merge")) { lidState = "open"; store.set(LID_KEY, "open"); }
-	else { lidState = "closed"; store.set(LID_KEY, "1"); }
-	return lidState;
-}
+const LID_TEX = "leverLid";
+const LID_REVEAL_DELAY = 1400;      // ms tras empezar la 2.ª partida (ver LeverLid.ts)
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172 - 50, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
 const MINI_Y = WL ? 150 : 384 + DY;   // WL: en el costado hay lugar para un minimapa más alto
@@ -1130,6 +1114,7 @@ export default class DigTest extends Phaser.Scene {
 		if (process.env.NODE_ENV === "development") {
 			this.input.keyboard!.on("keydown-D", () => this.showDebug = !this.showDebug);
 			(window as any).__dig = this;   // para depurar desde la consola
+			(window as any).__lid = leverLid;
 			// atajo de prueba: N salta al mundo siguiente (sin guardián ni taller)
 			this.input.keyboard!.on("keydown-N", () => { save.flush(this.coins); this.scene.start("DigTest", this.nextWorldCarry()); });
 			// atajo de prueba: L pone un Diamante en el tablero y llena el mega láser
@@ -1541,10 +1526,10 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.lid) this.startLeverHint();
 	}
 
-	/** Tapa sobre la palanca: cerrada en la 1.ª partida; en la 2.ª salta al empezar (ver LID_KEY). */
+	/** Tapa sobre la palanca: cerrada en la 1.ª partida; en la 2.ª salta al empezar (ver LeverLid.ts). */
 	private buildLeverLid() {
 		this.lid = undefined;
-		const st = leverLidState();
+		const st = leverLid.state;
 		if (st === "open" || !this.textures.exists(LID_TEX)) return;
 		this.textures.get(LID_TEX).setFilter(Phaser.Textures.FilterMode.LINEAR);
 		this.lid = this.add.image(LEVER_X + LEVER_W / 2, UI_Y + UI_H / 2, LID_TEX).setDisplaySize(LEVER_W + 12, UI_H + 14).setDepth(34)
@@ -1591,7 +1576,7 @@ export default class DigTest extends Phaser.Scene {
 				.setBlendMode(Phaser.BlendModes.ADD);
 			this.tweens.add({ targets: fl, alpha: 0, duration: 450, onComplete: () => fl.destroy() });
 			this.lid = undefined;
-			lidState = "open"; store.set(LID_KEY, "open");
+			leverLid.opened();
 			this.autoOn = store.get(AUTO_KEY) !== "0";
 			this.drawAutoButton(); this.showAutoButton(true);
 			this.tweens.add({ targets: this.autoBtnText, scale: { from: 0.4, to: 1 }, duration: 300, ease: "Back.easeOut" });
