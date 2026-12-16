@@ -143,9 +143,19 @@
                 "key": "rockQueen"
             },
             {
-                "url": "assets/jefes/malvaviscoGuardian.png",
+                "url": "assets/jefes/tortaGuardian.png",
                 "type": "image",
-                "key": "rockMallow"
+                "key": "rockCake"
+            },
+            {
+                "url": "assets/bichos/malvaviscoSaltarin.png",
+                "type": "image",
+                "key": "mallowBug"
+            },
+            {
+                "url": "assets/jefes/ositoMalvavisco.png",
+                "type": "image",
+                "key": "rockBear"
             },
             {
                 "url": "assets/jefes/cangrejoCuarzo.png",

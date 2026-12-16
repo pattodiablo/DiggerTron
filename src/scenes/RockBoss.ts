@@ -34,8 +34,10 @@ export const ROCK_GOLEM_TEX = "rockGolem", ROCK_GOLEM_BODY = "rockGolemBody", RO
 export const ROCK_VOLCANO_TEX = "rockVolcano";
 // mundo 3 "Cuevas de Cristal": reina de cristal = guardián (escudo de facetas, ver DigTest)
 export const ROCK_QUEEN_TEX = "rockQueen";
-// era Marshmallow, "Nubes de Malvavisco": malvavisco gigante = guardián (lanza granizo de azúcar al casco, ver DigTest)
-export const ROCK_MALLOW_TEX = "rockMallow";
+// era Marshmallow, "Nubes de Malvavisco": torta con velas = guardián (lanza granizo de azúcar al casco, ver DigTest)
+export const ROCK_CAKE_TEX = "rockCake";
+// osito de malvavisco = jefe de roca de Nubes de Malvavisco: blandito, la broca casi no le hace nada y los toques valen doble
+export const ROCK_BEAR_TEX = "rockBear";
 // cangrejo de cuarzo = jefe de roca del mundo 3; sus dos patas de arriba son pinzas (mode "claw") que se rompen con un toque
 export const ROCK_CRAB_TEX = "rockCrab", ROCK_CRAB_BODY = "rockCrabBody", ROCK_CRAB_LEGS = "rockCrabLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
@@ -377,6 +379,7 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
 			new RockBossKind(scene, { tex: ROCK_GOLEM_TEX, bodyTex: ROCK_GOLEM_BODY, legsTex: ROCK_GOLEM_LEGS, bodyW: 270, theme: 1, tag: "golem",
 				noGlow: true, crack: (r, g, b) => r > 70 && r < 150 && g < r * 0.58 && b < 45 }),   // grietas = juntas oscuras entre bloques
+			new RockBossKind(scene, { tex: ROCK_BEAR_TEX, bodyW: 270, theme: 4, tag: "bear", noGlow: true }),   // puntos débiles en lo tostado
 			new RockBossKind(scene, { tex: ROCK_CRAB_TEX, bodyTex: ROCK_CRAB_BODY, legsTex: ROCK_CRAB_LEGS, bodyW: 300, theme: 2, tag: "crab",
 				noGlow: true, bodyCracks: true, crack: (r, g, b) => b > 190 && g > 170 }),          // puntos débiles sobre su estrella de cuarzo
 		].filter(k => k.available);
@@ -387,8 +390,9 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
 			new RockBossKind(scene, { tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
 				crack: (r, g, b) => b > 190 && g > 170 }),   // puntos débiles sobre sus cristales
-			new RockBossKind(scene, { tex: ROCK_MALLOW_TEX, bodyW: 420, theme: 4, tag: "mallow", noGlow: true,
-				crack: (r, g, b) => r > 200 && g < r - 80 && b < r - 60 && b > g - 10 }),   // puntos débiles en sus ojos rosados
+			new RockBossKind(scene, { tex: ROCK_CAKE_TEX, bodyW: 440, theme: 4, tag: "cake", noGlow: true,
+				// puntos débiles en las llamas de las velas (lo que se ve sobre el tablero) y en sus ojos fucsia
+				crack: (r, g, b) => (r > 230 && g > 150 && b < 120) || (r > 190 && b > 140 && g < 130 && b > g + 50) }),
 		];
 	}
 	private finals: RockBossKind[];

@@ -149,9 +149,21 @@ save(legs, col, "cangrejoCuarzo_patas.png")
 json.dump({"w": w, "h": h, "legs": info}, open(os.path.join(OUT, "cangrejoCuarzo_patas.json"), "w"), indent=1)
 print("cangrejo", w, "x", h, "patas", len(info), [(round(L["tx"]), round(L["ty"]), L.get("mode")) for L in info])
 
-# --- malvavisco gigante (era Marshmallow, mundo "Nubes de Malvavisco"): guardián de una pieza
-solid, col = load("malvaviscoGuardian")
+# (el malvavisco gigante, arte/malvaviscoGuardian.png, pasó a ser el bicho chico "malvavisco saltarín":
+#  python3 arte/exportar_bicho_croma.py arte/malvaviscoGuardian.png static/assets/bichos/malvaviscoSaltarin.png 8 66)
+
+# --- osito de malvavisco (era Marshmallow, Nubes de Malvavisco): jefe de roca de una pieza
+solid, col = load("ositoMalvavisco")
 solid = biggest(solid)
 solid, col = crop(solid, col)
-save(solid, col, "malvaviscoGuardian.png")
-print("malvavisco", solid.shape[1], "x", solid.shape[0])
+save(solid, col, "ositoMalvavisco.png")
+print("osito", solid.shape[1], "x", solid.shape[0])
+
+# --- torta con velas (era Marshmallow, Nubes de Malvavisco): guardián; se quitan solo pelusas (las llamas pueden ir sueltas)
+solid, col = load("tortaGuardian")
+lab, sizes = comps(solid)
+for i, n in enumerate(sizes):
+    if i and n < 12: solid[lab == i] = False
+solid, col = crop(solid, col)
+save(solid, col, "tortaGuardian.png")
+print("torta", solid.shape[1], "x", solid.shape[0])

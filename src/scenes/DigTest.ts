@@ -525,6 +525,10 @@ const EMBER_TAP_COINS = 4;          // monedas por aplastarlo en el túnel
 const URCHIN_BUG_TEX = "urchinBug";
 const URCHIN_SPLIT = 2;
 const URCHIN_MINI_SCALE = 0.6;
+// Malvavisco saltarín (Nubes de Malvavisco, arte de Pat): rebota de pared a pared por el túnel; tocarlo al pasar lo revienta
+// en monedas (como la brasa). Si llega a la broca, cae al tablero como un bicho normal.
+const MALLOW_BUG_TEX = "mallowBug";
+const MALLOW_HOP_MS = 900;            // ida de una pared a la otra
 // Gólem (jefe de roca): en fase roja calienta el doble; tocar sus grietas (puntos débiles celestes) enfría más.
 const GOLEM_HEAT = 2, GOLEM_COOL = 2.5;
 // Volcán (guardián): apoyado en él, escupe lava que tapa casillas vacías del tablero. Cada fusión apaga una,
@@ -546,6 +550,11 @@ const QUEEN_REGROW_MS = 16000;
 const CRAB_ARMOR = [1, 0.45, 0.12];   // índice = pinzas enteras
 const CRAB_BOUNCE_MS = 700;           // cada cuánto rebota la broca mientras la pinza la frena
 const CRAB_HINT_MS = 4000;
+// Osito de malvavisco (jefe de roca de Nubes de Malvavisco, arte de Pat): blandito. La broca se hunde y casi no le hace
+// nada (molienda y choque × BEAR_DRILL); los toques valen BEAR_TAP veces más. Rebota blandito cada BEAR_BOING_MS.
+const BEAR_DRILL = 0.15;
+const BEAR_TAP = 2;
+const BEAR_BOING_MS = 650;
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
 const RESCUE_DELAY = 2500;          // ms sin combustible antes de que caiga una gema básica (Cuarzo)
@@ -765,7 +774,7 @@ export default class DigTest extends Phaser.Scene {
 	private hiddenSlots = new Set<number>();   // casilleros con una gema "en vuelo"
 
 	// bichos
-	private worldBugs: { img: Phaser.GameObjects.Image; row: number; ember?: boolean }[] = [];
+	private worldBugs: { img: Phaser.GameObjects.Image; row: number; ember?: boolean; mallow?: boolean }[] = [];
 	private boardLava: ({ img: Phaser.GameObjects.Image; until: number } | null)[] = [];   // lava del volcán en el tablero
 	private lavaT = 0;
 	private emberHinted = false;
@@ -1331,7 +1340,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -1455,6 +1464,16 @@ export default class DigTest extends Phaser.Scene {
 			if (y < -T * 2) { b.img.destroy(); return false; }
 			b.img.setPosition(b.img.getData("x") + Math.sin(time / 300 + b.row) * 10, y)
 				.setAngle(Math.sin(time / 120 + b.row) * 12).setVisible(y < UI_Y - 40);
+			if (b.mallow) {
+				// malvavisco saltarín: va y vuelve de pared a pared dando saltitos (se aplasta al tocar cada pared)
+				const L = SHAFT_L * T + 34, R = (SHAFT_R + 1) * T - 34;
+				const ph = (time / MALLOW_HOP_MS + b.row * 0.37) % 2, k = ph < 1 ? ph : 2 - ph;   // 0..1..0
+				const hop = Math.abs(Math.sin(k * Math.PI * 2));
+				const wall = Math.max(0, 1 - Math.min(k, 1 - k) * 8);                              // 1 junto a la pared
+				b.img.setPosition(Phaser.Math.Linear(L, R, k), y - hop * 26).setAngle((ph < 1 ? 1 : -1) * 8)
+					.setScale(0.75 * (1 - 0.25 * wall), 0.75 * (1 + 0.2 * wall));
+				if (!this.emberHinted && y < UI_Y - 60 && y > TIP_Y + 30) { this.emberHinted = true; this.tapHint(b.img.x, y, 0xffc4e1); }
+			}
 			if (b.ember) {
 				// brasa: late naranja (invita a tocarla); la primera vez, anillo de "tócalo"
 				b.img.setTint(Math.sin(time / 110 + b.row) > 0 ? 0xffffff : 0xffb070);
@@ -2928,9 +2947,11 @@ export default class DigTest extends Phaser.Scene {
 		const x = rng.between(SHAFT_L, SHAFT_R) * T + T / 2;
 		const ember = this.themeIdx() === 1 && this.textures.exists(EMBER_BUG_TEX);
 		const urchin = !ember && this.urchinWorld();
-		const img = this.add.image(x, -200, ember ? EMBER_BUG_TEX : urchin ? URCHIN_BUG_TEX : "bug").setScale(0.75).setDepth(2.5).setData("x", x);
-		const b = { img, row, ember };
-		if (ember) img.setInteractive(new Phaser.Geom.Circle(img.width / 2, img.height / 2, img.width * 0.75), Phaser.Geom.Circle.Contains)
+		const mallow = this.themeIdx() === 4 && this.textures.exists(MALLOW_BUG_TEX);
+		const img = this.add.image(x, -200, ember ? EMBER_BUG_TEX : urchin ? URCHIN_BUG_TEX : mallow ? MALLOW_BUG_TEX : "bug")
+			.setScale(0.75).setDepth(2.5).setData("x", x);
+		const b = { img, row, ember, mallow };
+		if (ember || mallow) img.setInteractive(new Phaser.Geom.Circle(img.width / 2, img.height / 2, img.width * 0.75), Phaser.Geom.Circle.Contains)
 			.on("pointerdown", () => this.squashEmberInTunnel(b));
 		this.worldBugs.push(b);
 	}
@@ -2938,8 +2959,8 @@ export default class DigTest extends Phaser.Scene {
 	/** Mundo con erizos de cristal en vez de cucarachitas (Cuevas de Cristal). */
 	private urchinWorld() { return this.themeIdx() === 2 && this.textures.exists(URCHIN_BUG_TEX); }
 
-	/** Escarabajo brasa tocado en el túnel antes de que llegue el taladro: revienta en brasas y da monedas. */
-	private squashEmberInTunnel(b: { img: Phaser.GameObjects.Image; row: number }) {
+	/** Escarabajo brasa (o malvavisco saltarín) tocado en el túnel antes de que llegue el taladro: revienta y da monedas. */
+	private squashEmberInTunnel(b: { img: Phaser.GameObjects.Image; row: number; mallow?: boolean }) {
 		if (!this.worldBugs.includes(b) || !b.img.visible) return;
 		this.worldBugs = this.worldBugs.filter(x => x !== b);
 		const x = b.img.x, y = b.img.y;
@@ -2947,7 +2968,7 @@ export default class DigTest extends Phaser.Scene {
 		sfx.play("bugSquash");
 		this.tweens.killTweensOf(b.img);
 		this.tweens.add({ targets: b.img, scaleX: 1.3, scaleY: 0.15, alpha: 0, duration: 220, ease: "Cubic.easeOut", onComplete: () => b.img.destroy() });
-		this.burstFx.setParticleTint(0xff8a2a); this.burstFx.explode(16, x, y);
+		this.burstFx.setParticleTint(b.mallow ? 0xffc4e1 : 0xff8a2a); this.burstFx.explode(16, x, y);
 		this.sparkFx.explode(10, x, y);
 		this.shakeCam(90, 0.003);
 		for (let k = 0; k < EMBER_TAP_COINS; k++) {
@@ -4446,8 +4467,8 @@ export default class DigTest extends Phaser.Scene {
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 		if (this.bossFx.tagOf(img) === "queen") this.queen = { r: rock, facets: [], regrowAt: 0 };
-		// malvavisco gigante: en vez de drones lanza granizo de azúcar al casco (la fusión lo derrite, el láser todo)
-		this.drones.setLook(this.bossFx.tagOf(img) === "mallow" ? HAIL_TEX : DRONE_TEX);
+		// torta con velas: en vez de drones lanza granizo de azúcar al casco (la fusión lo derrite, el láser todo)
+		this.drones.setLook(this.bossFx.tagOf(img) === "cake" ? HAIL_TEX : DRONE_TEX);
 	}
 
 	/** La roca viva más cercana por delante de la punta. */
@@ -4513,7 +4534,9 @@ export default class DigTest extends Phaser.Scene {
 			return;
 		}
 		this.lastTapAt = this.time.now; this.tapsDone++;
-		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.red ? TAP_DMG_BOSS : TAP_DMG);
+		const bear = this.bossFx.tagOf(r.img) === "bear";
+		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1);
+		if (bear) { this.starFx.setParticleTint(0xffd6ea); this.starFx.explode(6, px, py); }
 		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
 			this.heat += TAP_HEAT * upg.heat();
@@ -4877,6 +4900,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateLava(dt, volcano ? r! : null);
 		this.updateQueen();
 		this.updateCrab();
+		this.updateBear(time);
 		const noDrones = volcano || (fighting && this.bossFx.tagOf(r!.img) === "queen");
 		const from = fighting && !noDrones ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
 		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
@@ -4905,6 +4929,9 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- Reina de cristal: escudo de facetas ----------
 
 	/** Multiplicador de daño del guardián (blindado; la reina con escudo, más). */
+	/** Lo que la BROCA (molienda y choque) le hace de menos a una roca: el osito de malvavisco es blandito. */
+	private drillArmor(r: Rock) { return r.red && this.bossFx.tagOf(r.img) === "bear" ? BEAR_DRILL : 1; }
+
 	/** Blindaje de una roca: el del guardián y el de las pinzas del cangrejo. */
 	private armorOf(r: Rock) { return (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1); }
 	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
@@ -4930,6 +4957,24 @@ export default class DigTest extends Phaser.Scene {
 		const x = r.x + t * r.img.displayWidth * 0.36;
 		const y = r.img.y + r.img.displayHeight * 0.3 + t * t * 34 + Math.sin(time / 380 + k) * 4;
 		return { x, y };
+	}
+
+	// ---------- Osito de malvavisco ----------
+
+	private bearBoingAt = 0;
+
+	/** Mientras la broca lo muele, el osito se hunde y la devuelve: rebote blandito con polvito de azúcar. */
+	private updateBear(time: number) {
+		const r = this.blockingRock();
+		if (!r || !r.red || r.final || this.bossFx.tagOf(r.img) !== "bear" || !this.inContact(r) || !this.grinding) return;
+		if (time < this.bearBoingAt) return;
+		this.bearBoingAt = time + BEAR_BOING_MS;
+		this.tweens.killTweensOf(r.img);
+		r.img.setScale(r.scale);
+		this.tweens.add({ targets: r.img, scaleX: r.scale * 1.08, scaleY: r.scale * 0.9, duration: 110, yoyo: true, ease: "Sine.easeOut" });
+		this.recoil = Math.min(this.recoil, -2.5 * DP);
+		this.burstFx.setParticleTint(0xfff0f6); this.burstFx.explode(6, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 4);
+		sfx.play("bugLand");
 	}
 
 	// ---------- Cangrejo de cuarzo ----------
@@ -5612,7 +5657,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r);
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r) * this.drillArmor(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
