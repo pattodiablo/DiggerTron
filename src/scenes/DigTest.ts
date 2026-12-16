@@ -536,6 +536,11 @@ const QUEEN_FACETS = 6;
 const QUEEN_SHIELD_ARMOR = 0.4;
 const QUEEN_LASER_BARE = 2;
 const QUEEN_REGROW_MS = 16000;
+// Cangrejo de cuarzo (jefe de roca del mundo 3, arte de Pat): con las pinzas enteras la broca rebota y casi no le hace nada
+// (CRAB_ARMOR según cuántas pinzas le quedan). Cada pinza se rompe con UN toque sobre su punta brillante.
+const CRAB_ARMOR = [1, 0.45, 0.12];   // índice = pinzas enteras
+const CRAB_BOUNCE_MS = 700;           // cada cuánto rebota la broca mientras la pinza la frena
+const CRAB_HINT_MS = 4000;
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
 const RESCUE_DELAY = 2500;          // ms sin combustible antes de que caiga una gema básica (Cuarzo)
@@ -760,6 +765,7 @@ export default class DigTest extends Phaser.Scene {
 	private lavaT = 0;
 	private emberHinted = false;
 	private queen: { r: Rock; facets: (Phaser.GameObjects.Image | null)[]; regrowAt: number } | null = null;
+	private crab: { r: Rock; rings: Map<number, Phaser.GameObjects.Arc>; bounceAt: number; hintAt: number } | null = null;
 	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics } | null)[] = [];
 	private bugTipShown = false;
@@ -971,7 +977,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.emberHinted = false; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.crab = null; this.emberHinted = false; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -1318,7 +1324,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? this.finalArmor(rock) : 1);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -4201,7 +4207,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Daño de un modificador a una roca: fracción de su vida máxima, con destello (la barrita de vida muestra cuánto). */
 	private damageRock(r: Rock, frac: number, col: number, pierce = false) {
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
-		if (r.final && !pierce) frac *= this.finalArmor(r);   // el guardián está blindado (salvo contra el láser)
+		if (!pierce) frac *= this.armorOf(r);   // el guardián está blindado (salvo contra el láser); el cangrejo, con sus pinzas
 		const tx = r.x, ty = r.img.y + r.img.displayHeight * 0.45;
 		r.hp -= r.maxHp * frac;
 		const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
@@ -4325,6 +4331,7 @@ export default class DigTest extends Phaser.Scene {
 		if (intro && intro.hpMul === 0) this.introGlint(img);
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
+		if (boss && this.bossFx.tagOf(img) === "crab") this.spawnCrab(rock);
 	}
 
 	/** Número de jefe en el mundo (0 = primero) según su metro; el mundo 1 tiene los primeros más juntos. */
@@ -4801,6 +4808,7 @@ export default class DigTest extends Phaser.Scene {
 		const volcano = fighting && this.bossFx.tagOf(r!.img) === "volcano";
 		this.updateLava(dt, volcano ? r! : null);
 		this.updateQueen();
+		this.updateCrab();
 		const noDrones = volcano || (fighting && this.bossFx.tagOf(r!.img) === "queen");
 		const from = fighting && !noDrones ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
 		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
@@ -4829,6 +4837,8 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- Reina de cristal: escudo de facetas ----------
 
 	/** Multiplicador de daño del guardián (blindado; la reina con escudo, más). */
+	/** Blindaje de una roca: el del guardián y el de las pinzas del cangrejo. */
+	private armorOf(r: Rock) { return (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1); }
 	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
 	private queenFacets() { return this.queen ? this.queen.facets.filter(Boolean).length : 0; }
 	/** ¿La reina está sin escudo? (el láser le pega doble) */
@@ -4852,6 +4862,80 @@ export default class DigTest extends Phaser.Scene {
 		const x = r.x + t * r.img.displayWidth * 0.36;
 		const y = r.img.y + r.img.displayHeight * 0.3 + t * t * 34 + Math.sin(time / 380 + k) * 4;
 		return { x, y };
+	}
+
+	// ---------- Cangrejo de cuarzo ----------
+
+	/** Un anillo brillante (y tocable) sobre cada pinza. */
+	private spawnCrab(r: Rock) {
+		this.crab?.rings.forEach(c => c.destroy());
+		const rings = new Map<number, Phaser.GameObjects.Arc>();
+		for (const t of this.bossFx.clawTips(r.img)) {
+			const c = this.add.circle(t.x, t.y, 30, 0x9ff3ff, 0.18).setStrokeStyle(4, 0x9ff3ff, 0.9).setDepth(6.6)
+				.setBlendMode(Phaser.BlendModes.ADD);
+			c.setInteractive(new Phaser.Geom.Circle(30, 30, 52), Phaser.Geom.Circle.Contains)
+				.on("pointerdown", () => this.breakCrabClaw(t.i));
+			rings.set(t.i, c);
+		}
+		this.crab = { r, rings, bounceAt: 0, hintAt: 0 };
+	}
+
+	/** Cada frame: los anillos siguen las pinzas; si una pinza frena la broca, rebota con chispas de cuarzo. */
+	private updateCrab() {
+		const c = this.crab;
+		if (!c) return;
+		const r = c.r, now = this.time.now;
+		if (!this.rocks.includes(r) || r.hp <= 0) { c.rings.forEach(o => o.destroy()); this.crab = null; return; }
+		const tips = this.bossFx.clawTips(r.img);
+		const pulse = 0.5 + 0.5 * Math.sin(now / 160);
+		for (const t of tips) {
+			const o = c.rings.get(t.i);
+			if (!o) continue;
+			const show = r.img.visible && t.y < UI_Y - 20 && t.y > 40;
+			o.setPosition(t.x, t.y).setVisible(show).setScale(0.9 + 0.25 * pulse).setAlpha(0.55 + 0.45 * pulse);
+			if (o.input) o.input.enabled = show;
+		}
+		if (!c.rings.size || !this.inContact(r) || !this.grinding) return;
+		if (now >= c.bounceAt) {
+			// la pinza traba la broca: rebota, chispas celestes y "clanc" de cristal
+			c.bounceAt = now + CRAB_BOUNCE_MS;
+			this.recoil = Math.min(this.recoil, -3.5 * DP);
+			this.kickCabin(20);
+			this.starFx.setParticleTint(0x9ff3ff); this.starFx.explode(5, W / 2 + Phaser.Math.Between(-30, 30), TIP_Y - 6);
+			this.sparkFx.explode(6, W / 2, TIP_Y - 4);
+			sfx.play("glassTink");
+			this.shakeCam(70, 0.002);
+		}
+		if (now >= c.hintAt && tips.length) {
+			c.hintAt = now + CRAB_HINT_MS;
+			const t = tips.find(t => c.rings.get(t.i)?.visible);
+			if (t) this.tapHint(t.x, t.y, 0x9ff3ff);
+		}
+	}
+
+	/** Toque en una pinza: se rompe y sale volando; sin pinzas el cangrejo queda expuesto. */
+	private breakCrabClaw(i: number) {
+		const c = this.crab;
+		if (!c || this.mergeGate || !c.rings.has(i)) return;
+		const r = c.r, o = c.rings.get(i)!;
+		const x = o.x, y = o.y;
+		o.destroy(); c.rings.delete(i);
+		this.bossFx.breakClaw(r.img, i);
+		this.lastTapAt = this.time.now; this.tapsDone++;
+		sfx.play("weakHit"); sfx.play("glassTink");
+		const boom = this.add.circle(x, y, 26, 0x9ff3ff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: boom, scale: 3, alpha: 0, duration: 300, onComplete: () => boom.destroy() });
+		this.starFx.setParticleTint(0x9ff3ff); this.starFx.explode(16, x, y);
+		this.sparkFx.explode(10, x, y);
+		this.chunkFx.explode(6, x, y);
+		this.squashRock(r, 1.6);
+		this.shakeCam(160, 0.005);
+		if (!c.rings.size) {
+			// sin pinzas: el caparazón queda expuesto (destello grande)
+			sfx.play("coreShatter");
+			this.bossFx.hit(r.img, 2);
+			this.starFx.explode(20, r.x, Math.min(r.img.y + 60, UI_Y - 30));
+		}
 	}
 
 	/** Cada frame: aparece/vuelve a crecer el escudo y las facetas siguen a la reina. */
@@ -5460,7 +5544,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * (r.final ? this.finalArmor(r) : 1);
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
@@ -5861,7 +5945,7 @@ export default class DigTest extends Phaser.Scene {
 				trail.stop();
 				this.time.delayedCall(300, () => trail.destroy());
 				if (!this.rocks.includes(r) || r.hp <= 0) return;
-				const frac = (MERGE_STRIKE + 0.02 * gemStep(type)) * (r.final ? this.finalArmor(r) : 1);
+				const frac = (MERGE_STRIKE + 0.02 * gemStep(type)) * this.armorOf(r);
 				r.hp -= r.maxHp * frac;
 				const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 				this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });

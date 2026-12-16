@@ -34,9 +34,15 @@ export const ROCK_GOLEM_TEX = "rockGolem", ROCK_GOLEM_BODY = "rockGolemBody", RO
 export const ROCK_VOLCANO_TEX = "rockVolcano";
 // mundo 3 "Cuevas de Cristal": reina de cristal = guardián (escudo de facetas, ver DigTest)
 export const ROCK_QUEEN_TEX = "rockQueen";
+// cangrejo de cuarzo = jefe de roca del mundo 3; sus dos patas de arriba son pinzas (mode "claw") que se rompen con un toque
+export const ROCK_CRAB_TEX = "rockCrab", ROCK_CRAB_BODY = "rockCrabBody", ROCK_CRAB_LEGS = "rockCrabLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
+/** las pinzas de cuarzo brillan: van sobre la oscuridad de la profundidad (5.5), para que se vean al lado de la broca */
+const CLAW_DEPTH = 5.58;
 
-interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" | "arm" }
+interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" | "arm" | "claw";
+	/** punta de la pata (px del arte), para las pinzas */
+	tx?: number; ty?: number }
 
 interface BossKind {
 	tex: string;          // arte completo: medidas, grietas y trozos
@@ -57,7 +63,7 @@ interface BossKind {
 const greyCrack = (r: number, g: number, b: number) => r > 150 && r - b > 90 && r > g + 30;
 
 interface Parts {
-	legs: { img: Phaser.GameObjects.Image; info: LegInfo; phase: number }[];
+	legs: { img: Phaser.GameObjects.Image; info: LegInfo; phase: number; broken?: boolean }[];
 	glow: Phaser.GameObjects.Image;
 	white: Phaser.GameObjects.Image;
 	phase: number;
@@ -191,7 +197,7 @@ class RockBossKind {
 		if (this.legs.length) img.setFlipX(false);   // la araña es simétrica; volteada, las patas quedaban mal puestas
 		const legs = this.legs.map((L, i) => {
 			const li = this.scene.add.image(img.x, img.y, K.legsTex!, `leg${i}`)
-				.setOrigin((L.px - L.x) / L.w, (L.py - L.y) / L.h).setDepth(img.depth - 0.02);
+				.setOrigin((L.px - L.x) / L.w, (L.py - L.y) / L.h).setDepth(L.mode === "claw" ? CLAW_DEPTH : img.depth - 0.02);
 			// paso alterno: patas 1 y 3 de un lado con 2 y 4 del otro
 			return { img: li, info: L, phase: ((i + (L.side > 0 ? 1 : 0)) % 2) * Math.PI };
 		});
@@ -247,7 +253,7 @@ class RockBossKind {
 			const L = l.info;
 			const x = img.x + (L.px - this.w * img.originX) * sx;
 			const y = img.y + (L.py - this.h * img.originY) * sy;
-			l.img.setPosition(x, y).setVisible(img.visible);
+			l.img.setPosition(x, y).setVisible(img.visible && !l.broken);
 			if (L.mode === "wing") {
 				// ala: se pliega hacia el cuerpo (vista desde arriba = se angosta) y gira un poco en el hombro
 				const flap = 0.5 + 0.5 * Math.sin(time / (grinding ? 110 : 330 - 90 * lost) + p.phase);
@@ -257,6 +263,10 @@ class RockBossKind {
 				// brazo: sube y baja lento como amenazando; al molerlo golpea rápido, con los golpes se sacude
 				const pump = Math.sin(time / (grinding ? 90 : 420) + p.phase + (L.side > 0 ? 0 : 1.3));
 				l.img.setScale(img.scaleX, img.scaleY).setAngle(pump * (grinding ? 10 : 5) * L.side - 14 * hurt * L.side);
+			} else if (L.mode === "claw") {
+				// pinza: se abre y cierra amenazando (más rápido mientras lo muelen); con los golpes se sacude
+				const snapA = Math.sin(time / (grinding ? 70 : 300) + p.phase + (L.side > 0 ? 0 : 1.7));
+				l.img.setScale(img.scaleX, img.scaleY).setAngle(snapA * (grinding ? 12 : 7) * L.side + 10 * hurt * L.side);
 			} else if (L.mode === "tail") {
 				// cola: se mece lento; con golpes da un latigazo
 				const sway = Math.sin(time / (grinding ? 160 : 520) + p.phase);
@@ -270,6 +280,33 @@ class RockBossKind {
 			if (hurt > 0.35) l.img.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
 			else l.img.setTint(tint).setTintMode(Phaser.TintModes.MULTIPLY);
 		}
+	}
+
+	/** Puntas de las pinzas que siguen enteras, en pantalla (con el giro de la pata). */
+	clawTips(img: Phaser.GameObjects.Image) {
+		const p = this.parts.get(img);
+		if (!p) return [];
+		return p.legs.flatMap((l, i) => {
+			const L = l.info;
+			if (L.mode !== "claw" || l.broken || L.tx === undefined || L.ty === undefined) return [];
+			const v = new Phaser.Math.Vector2((L.tx - L.px) * l.img.scaleX, (L.ty! - L.py) * l.img.scaleY).rotate(l.img.rotation);
+			return [{ i, x: l.img.x + v.x * 0.8, y: l.img.y + v.y * 0.8 }];   // un poco antes de la punta: ahí está la tenaza
+		});
+	}
+
+	/** Rompe la pinza i: sale volando girando y desaparece. */
+	breakClaw(img: Phaser.GameObjects.Image, i: number) {
+		const l = this.parts.get(img)?.legs[i];
+		if (!l || l.broken) return;
+		l.broken = true;
+		const sc = this.scene, side = l.info.side;
+		const piece = sc.add.image(l.img.x, l.img.y, l.img.texture.key, l.img.frame.name).setOrigin(l.img.originX, l.img.originY)
+			.setScale(l.img.scaleX, l.img.scaleY).setAngle(l.img.angle).setDepth(img.depth + 0.4);
+		l.img.setVisible(false);
+		sc.tweens.add({ targets: piece, x: piece.x + side * Phaser.Math.Between(140, 230), angle: piece.angle + side * Phaser.Math.Between(200, 400),
+			duration: 800, ease: "Cubic.easeOut" });
+		sc.tweens.add({ targets: piece, y: piece.y - 90, duration: 260, ease: "Quad.easeOut",
+			onComplete: () => sc.tweens.add({ targets: piece, y: piece.y + 380, alpha: 0, duration: 560, ease: "Quad.easeIn", onComplete: () => piece.destroy() }) });
 	}
 
 	/** Toque o golpe en el punto débil (k = fuerza). */
@@ -338,6 +375,8 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
 			new RockBossKind(scene, { tex: ROCK_GOLEM_TEX, bodyTex: ROCK_GOLEM_BODY, legsTex: ROCK_GOLEM_LEGS, bodyW: 270, theme: 1, tag: "golem",
 				noGlow: true, crack: (r, g, b) => r > 70 && r < 150 && g < r * 0.58 && b < 45 }),   // grietas = juntas oscuras entre bloques
+			new RockBossKind(scene, { tex: ROCK_CRAB_TEX, bodyTex: ROCK_CRAB_BODY, legsTex: ROCK_CRAB_LEGS, bodyW: 300, theme: 2, tag: "crab",
+				noGlow: true, bodyCracks: true, crack: (r, g, b) => b > 190 && g > 170 }),          // puntos débiles sobre su estrella de cuarzo
 		].filter(k => k.available);
 		// guardianes con arte propio (por ahora solo el dragón)
 		this.finals = [
@@ -385,4 +424,6 @@ export class RockBossFx {
 		return this.of(img)?.weakPoint(img, y0, y1, xMin, xMax) ?? null;
 	}
 	shatter(img: Phaser.GameObjects.Image, maxY: number) { this.of(img)?.shatter(img, maxY); }
+	clawTips(img: Phaser.GameObjects.Image) { return this.of(img)?.clawTips(img) ?? []; }
+	breakClaw(img: Phaser.GameObjects.Image, i: number) { this.of(img)?.breakClaw(img, i); }
 }

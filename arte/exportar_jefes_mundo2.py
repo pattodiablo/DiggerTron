@@ -4,6 +4,7 @@ Jefes del mundo 2 (Valle de Ceniza), arte de Pat sobre verde croma -> static/ass
   golemCeniza.png (+ _cuerpo, _patas.png/.json: los brazos se mueven aparte)  jefe de roca
   volcanGuardian.png                                                          guardián (sin piezas: se quitan las brasas sueltas)
 Y del mundo 3 (Cuevas de Cristal):
+  cangrejoCuarzo.png (+ _cuerpo, _patas: 8 patas aparte, las 2 de arriba son pinzas)  jefe de roca
   reinaCristal.png                                                            guardián (una pieza; quedan los cristales de la corona)
 Uso (desde la raíz): python3 arte/exportar_jefes_mundo2.py
 Requiere Pillow y numpy.
@@ -116,3 +117,34 @@ for i, n in enumerate(sizes):
 solid, col = crop(solid, col)
 save(solid, col, "reinaCristal.png")
 print("reina", solid.shape[1], "x", solid.shape[0])
+
+# --- cangrejo de cuarzo (mundo 3, jefe de roca): cada pata es una pieza aparte (lo que queda fuera de un óvalo
+# algo más grande que el caparazón; el arranque de la pata queda pintado en el cuerpo y la pata gira sobre él).
+# Las dos patas de arriba son las PINZAS (mode "claw"): DigTest las hace romper con un toque.
+solid, col = load("cangrejoCuarzo")
+lab, sizes = comps(solid)
+for i, n in enumerate(sizes):
+    if i and n < 12: solid[lab == i] = False
+solid, col = crop(solid, col)
+h, w = solid.shape
+yy, xx = np.mgrid[0:h, 0:w]
+CX, CY, RX, RY = w / 2, 120, 66, 72          # óvalo del caparazón en px del arte reducido y recortado
+e = ((xx - CX) / RX) ** 2 + ((yy - CY) / RY) ** 2
+lab, sizes = comps(solid & (e > 1.2))
+info = []; legs = np.zeros_like(solid)
+for i, n in enumerate(sizes):
+    if not i or n < 200: continue            # la puntita de abajo del caparazón se queda en el cuerpo
+    m = lab == i
+    py_, px_ = np.nonzero(m)
+    d = (px_ - CX) ** 2 + (py_ - CY) ** 2
+    k0, k1 = int(np.argmin(d)), int(np.argmax(d))
+    info.append(dict(x=int(px_.min()), y=int(py_.min()), w=int(px_.max() - px_.min() + 1), h=int(py_.max() - py_.min() + 1),
+                     px=float(px_[k0]) + 0.5, py=float(py_[k0]) + 0.5, tx=float(px_[k1]) + 0.5, ty=float(py_[k1]) + 0.5,
+                     side=1 if px_[k0] > CX else -1))
+    legs |= m
+for j in sorted(range(len(info)), key=lambda j: info[j]["ty"])[:2]: info[j]["mode"] = "claw"
+save(solid, col, "cangrejoCuarzo.png")
+save(solid & ~legs, col, "cangrejoCuarzo_cuerpo.png")
+save(legs, col, "cangrejoCuarzo_patas.png")
+json.dump({"w": w, "h": h, "legs": info}, open(os.path.join(OUT, "cangrejoCuarzo_patas.json"), "w"), indent=1)
+print("cangrejo", w, "x", h, "patas", len(info), [(round(L["tx"]), round(L["ty"]), L.get("mode")) for L in info])

@@ -143,6 +143,26 @@
                 "key": "rockQueen"
             },
             {
+                "url": "assets/jefes/cangrejoCuarzo.png",
+                "type": "image",
+                "key": "rockCrab"
+            },
+            {
+                "url": "assets/jefes/cangrejoCuarzo_cuerpo.png",
+                "type": "image",
+                "key": "rockCrabBody"
+            },
+            {
+                "url": "assets/jefes/cangrejoCuarzo_patas.png",
+                "type": "image",
+                "key": "rockCrabLegs"
+            },
+            {
+                "url": "assets/jefes/cangrejoCuarzo_patas.json",
+                "type": "json",
+                "key": "rockCrabLegs"
+            },
+            {
                 "url": "assets/bichos/escarabajoBrasa.png",
                 "type": "image",
                 "key": "emberBug"
