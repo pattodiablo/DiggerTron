@@ -168,6 +168,11 @@
                 "key": "emberBug"
             },
             {
+                "url": "assets/bichos/erizoCristal.png",
+                "type": "image",
+                "key": "urchinBug"
+            },
+            {
                 "url": "assets/base_fondo.jpg",
                 "type": "image",
                 "key": "launchBase"

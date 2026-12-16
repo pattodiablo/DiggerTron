@@ -520,6 +520,11 @@ const BUG_COINS = 2;
 const EMBER_BUG_TEX = "emberBug";
 const EMBER_HEAT = 0.55;            // calor que mete al molerlo (× mejora de calor); dos seguidos funden el núcleo
 const EMBER_TAP_COINS = 4;          // monedas por aplastarlo en el túnel
+// Erizo de cristal (mundo 3, arte de Pat): reemplaza a la cucarachita. Al reventarlo en el tablero se parte en 2 erizos
+// chiquitos que saltan a casilleros libres; cada uno muere de 1 toque y da sus monedas (más monedas en total).
+const URCHIN_BUG_TEX = "urchinBug";
+const URCHIN_SPLIT = 2;
+const URCHIN_MINI_SCALE = 0.6;
 // Gólem (jefe de roca): en fase roja calienta el doble; tocar sus grietas (puntos débiles celestes) enfría más.
 const GOLEM_HEAT = 2, GOLEM_COOL = 2.5;
 // Volcán (guardián): apoyado en él, escupe lava que tapa casillas vacías del tablero. Cada fusión apaga una,
@@ -767,7 +772,9 @@ export default class DigTest extends Phaser.Scene {
 	private queen: { r: Rock; facets: (Phaser.GameObjects.Image | null)[]; regrowAt: number } | null = null;
 	private crab: { r: Rock; rings: Map<number, Phaser.GameObjects.Arc>; bounceAt: number; hintAt: number } | null = null;
 	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
-	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics } | null)[] = [];
+	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics;
+		/** erizo de cristal: "urchin" se parte al morir; "mini" es uno de sus pedazos */
+		kind?: "urchin" | "mini" } | null)[] = [];
 	private bugTipShown = false;
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
 
@@ -2920,12 +2927,16 @@ export default class DigTest extends Phaser.Scene {
 		if (rng.frac() >= BUG_CHANCE) return;
 		const x = rng.between(SHAFT_L, SHAFT_R) * T + T / 2;
 		const ember = this.themeIdx() === 1 && this.textures.exists(EMBER_BUG_TEX);
-		const img = this.add.image(x, -200, ember ? EMBER_BUG_TEX : "bug").setScale(0.75).setDepth(2.5).setData("x", x);
+		const urchin = !ember && this.urchinWorld();
+		const img = this.add.image(x, -200, ember ? EMBER_BUG_TEX : urchin ? URCHIN_BUG_TEX : "bug").setScale(0.75).setDepth(2.5).setData("x", x);
 		const b = { img, row, ember };
 		if (ember) img.setInteractive(new Phaser.Geom.Circle(img.width / 2, img.height / 2, img.width * 0.75), Phaser.Geom.Circle.Contains)
 			.on("pointerdown", () => this.squashEmberInTunnel(b));
 		this.worldBugs.push(b);
 	}
+
+	/** Mundo con erizos de cristal en vez de cucarachitas (Cuevas de Cristal). */
+	private urchinWorld() { return this.themeIdx() === 2 && this.textures.exists(URCHIN_BUG_TEX); }
 
 	/** Escarabajo brasa tocado en el túnel antes de que llegue el taladro: revienta en brasas y da monedas. */
 	private squashEmberInTunnel(b: { img: Phaser.GameObjects.Image; row: number }) {
@@ -2967,9 +2978,12 @@ export default class DigTest extends Phaser.Scene {
 			return;
 		}
 		const r = this.slotRect(slot);
-		const hp = bugHp(b.row);
+		const urchin = b.img.texture.key === URCHIN_BUG_TEX;
+		// erizo: sus 2 pedazos piden un toque cada uno, así que él pide 2 menos (en total, el mismo tope de toques)
+		const hp = urchin ? Math.max(1, bugHp(b.row) - URCHIN_SPLIT) : bugHp(b.row);
 		const hpText = this.add.graphics().setDepth(36);
-		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText };
+		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText,
+			kind: urchin ? "urchin" as const : undefined };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({
 			targets: b.img, x: r.cx, y: r.cy, scale: 1, duration: 450, ease: "Cubic.easeIn",
@@ -3132,9 +3146,11 @@ export default class DigTest extends Phaser.Scene {
 		if (slot < 0) return;
 		// entra caminando desde el costado de la pantalla
 		const r = this.slotRect(slot);
-		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
+		const urchin = this.urchinWorld();
+		const img = this.add.image(-50, r.cy, urchin ? URCHIN_BUG_TEX : "bug").setDepth(35).setAngle(90);
 		const hpText = this.add.graphics().setDepth(36);
-		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
+		const rhp = urchin ? Math.max(1, RESCUE_BUG_HP - URCHIN_SPLIT) : RESCUE_BUG_HP;
+		const bug = { img, hp: rhp, maxHp: rhp, ready: false, hpText, kind: urchin ? "urchin" as const : undefined };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({ targets: img, y: { from: r.cy - 6, to: r.cy + 6 }, duration: 90, yoyo: true, repeat: 4 });
 		this.tweens.add({
@@ -3189,7 +3205,8 @@ export default class DigTest extends Phaser.Scene {
 			if (!bug || !bug.ready) return;
 			const r = this.slotRect(i);
 			const t = time / 1000 + i * 1.7;
-			bug.img.setPosition(r.cx + Math.sin(t * 1.3) * 12, r.cy + Math.cos(t * 0.9) * 8)
+			const k = bug.kind === "mini" ? 0.6 : 1;
+			bug.img.setPosition(r.cx + Math.sin(t * 1.3) * 12 * k, r.cy + Math.cos(t * 0.9) * 8 * k)
 				.setAngle(Math.sin(t * 1.3 + Math.PI / 2) * 25 + Math.sin(time / 45) * 4);
 			this.drawBugPips(bug.hpText, r.x + r.w - 6, r.y + r.h - 6, bug.hp, bug.maxHp);
 		});
@@ -3208,8 +3225,9 @@ export default class DigTest extends Phaser.Scene {
 			sfx.play("bugHit");
 			// golpe: se aplasta un momento y parpadea en rojo
 			this.tweens.killTweensOf(bug.img);
-			bug.img.setScale(1);
-			this.tweens.add({ targets: bug.img, scaleX: 1.25, scaleY: 0.6, duration: 70, yoyo: true });
+			const s0 = bug.kind === "mini" ? URCHIN_MINI_SCALE : 1;
+			bug.img.setScale(s0);
+			this.tweens.add({ targets: bug.img, scaleX: 1.25 * s0, scaleY: 0.6 * s0, duration: 70, yoyo: true });
 			bug.img.setTint(0xff7a6a);
 			this.time.delayedCall(70, () => bug.img.clearTint());
 			return;
@@ -3231,17 +3249,62 @@ export default class DigTest extends Phaser.Scene {
 		const splat = this.add.circle(x, y, 30, 0x8a4a1a, 0.85).setDepth(34).setScale(0.3);
 		this.tweens.add({ targets: splat, scale: 1.2, duration: 120, ease: "Back.easeOut" });
 		this.tweens.add({ targets: splat, alpha: 0, delay: 500, duration: 600, onComplete: () => splat.destroy() });
-		this.burstFx.setParticleTint(0x9be35a);
+		const crystal = !!bug.kind;
+		this.burstFx.setParticleTint(crystal ? 0x9ff3ff : 0x9be35a);
 		this.burstFx.explode(14, x, y);
-		this.burstFx.setParticleTint(0xc77b30);
+		this.burstFx.setParticleTint(crystal ? 0xc9b6ff : 0xc77b30);
 		this.burstFx.explode(12, x, y);
+		if (crystal) { splat.setFillStyle(0x7fd8e6, 0.7); sfx.play("glassTink"); }
 		this.shakeCam(140, 0.005);
-		for (let k = 0; k < BUG_COINS; k++) {
+		if (bug.kind === "urchin") this.time.delayedCall(120, () => this.splitUrchin(x, y));
+		const coins = bug.kind === "mini" ? Math.ceil(BUG_COINS * 0.75) : BUG_COINS;
+		for (let k = 0; k < coins; k++) {
 			const coin = this.add.image(x, y, "coin").setDepth(46);
 			this.tweens.add({
 				targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 120 + k * 80, ease: "Cubic.easeIn",
 				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); }
 			});
+		}
+		this.updateSlots();
+	}
+
+	/** El erizo reventado se parte en URCHIN_SPLIT erizos chiquitos que saltan a casilleros libres (1 toque cada uno). */
+	private splitUrchin(x: number, y: number) {
+		if (!this.scene.isActive()) return;
+		for (let k = 0; k < URCHIN_SPLIT; k++) {
+			const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
+			const side = k ? 1 : -1;
+			const img = this.add.image(x, y, URCHIN_BUG_TEX).setDepth(35).setScale(0.2);
+			if (slot < 0) {
+				// sin lugar: salta afuera y suelta sus monedas en el aire
+				this.tweens.add({ targets: img, x: x + side * 120, y: y - 80, scale: URCHIN_MINI_SCALE, angle: side * 200, alpha: 0, duration: 520,
+					ease: "Cubic.easeOut", onComplete: () => img.destroy() });
+				for (let c = 0; c < BUG_COINS; c++) {
+					const coin = this.add.image(x + side * 60, y - 50, "coin").setDepth(46);
+					this.tweens.add({ targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 300 + c * 80,
+						ease: "Cubic.easeIn", onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); } });
+				}
+				continue;
+			}
+			const r = this.slotRect(slot);
+			const hpText = this.add.graphics().setDepth(36);
+			const bug = { img, hp: 1, maxHp: 1, ready: false, hpText, kind: "mini" as const };
+			this.boardBugs[slot] = bug;
+			// salto en arco hasta su casillero
+			const o = { t: 0 }, peak = Math.min(y, r.cy) - 90;
+			this.tweens.add({ targets: o, t: 1, duration: 420, delay: k * 90, ease: "Sine.easeInOut",
+				onUpdate: () => {
+					if (this.boardBugs[slot] !== bug) return;   // la bomba/rayo lo mató en el aire
+					const t = o.t, u = 1 - t;
+					img.setPosition(Phaser.Math.Linear(x, r.cx, t), u * u * y + 2 * u * t * peak + t * t * r.cy)
+						.setScale(Phaser.Math.Linear(0.2, URCHIN_MINI_SCALE, Math.min(1, t * 2))).setAngle(side * 360 * t);
+				},
+				onComplete: () => {
+					if (this.boardBugs[slot] !== bug) return;
+					bug.ready = true;
+					sfx.play("bugLand");
+					this.tweens.add({ targets: img, scaleX: URCHIN_MINI_SCALE * 1.2, scaleY: URCHIN_MINI_SCALE * 0.85, duration: 90, yoyo: true });
+				} });
 		}
 		this.updateSlots();
 	}
