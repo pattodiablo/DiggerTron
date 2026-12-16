@@ -113,6 +113,36 @@
                 "key": "rockDragonLegs"
             },
             {
+                "url": "assets/jefes/golemCeniza.png",
+                "type": "image",
+                "key": "rockGolem"
+            },
+            {
+                "url": "assets/jefes/golemCeniza_cuerpo.png",
+                "type": "image",
+                "key": "rockGolemBody"
+            },
+            {
+                "url": "assets/jefes/golemCeniza_patas.png",
+                "type": "image",
+                "key": "rockGolemLegs"
+            },
+            {
+                "url": "assets/jefes/golemCeniza_patas.json",
+                "type": "json",
+                "key": "rockGolemLegs"
+            },
+            {
+                "url": "assets/jefes/volcanGuardian.png",
+                "type": "image",
+                "key": "rockVolcano"
+            },
+            {
+                "url": "assets/bichos/escarabajoBrasa.png",
+                "type": "image",
+                "key": "emberBug"
+            },
+            {
                 "url": "assets/base_fondo.jpg",
                 "type": "image",
                 "key": "launchBase"

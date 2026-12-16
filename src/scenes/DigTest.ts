@@ -514,6 +514,20 @@ const BUG_CHANCE = 0.035;           // por fila
 const BUG_MAX_HP = 4;
 const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 4, antes 7: se volvían tediosas)
 const BUG_COINS = 2;
+// ---------- Mundo 2 "Valle de Ceniza" (arte de Pat, 16 dic) ----------
+// Escarabajo brasa: reemplaza a la cucarachita. En el túnel brilla y se aplasta de UN toque (más monedas);
+// si el taladro lo muele, calienta el taladro de golpe y además salta al tablero como la cucarachita.
+const EMBER_BUG_TEX = "emberBug";
+const EMBER_HEAT = 0.55;            // calor que mete al molerlo (× mejora de calor); dos seguidos funden el núcleo
+const EMBER_TAP_COINS = 4;          // monedas por aplastarlo en el túnel
+// Gólem (jefe de roca): en fase roja calienta el doble; tocar sus grietas (puntos débiles celestes) enfría más.
+const GOLEM_HEAT = 2, GOLEM_COOL = 2.5;
+// Volcán (guardián): apoyado en él, escupe lava que tapa casillas vacías del tablero. Cada fusión apaga una,
+// el mega láser las apaga todas, y si nadie la apaga se enfría sola. (En vez de los drones del guardián de siempre.)
+const LAVA_EVERY: [number, number] = [5.5, 8.5];   // s entre escupitajos
+const LAVA_FIRST = 2.5;             // s hasta el primero
+const LAVA_MAX = 3;                 // casillas con lava a la vez
+const LAVA_LIFE = 22000;            // ms hasta que se enfría sola
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
 const RESCUE_DELAY = 2500;          // ms sin combustible antes de que caiga una gema básica (Cuarzo)
@@ -733,7 +747,10 @@ export default class DigTest extends Phaser.Scene {
 	private hiddenSlots = new Set<number>();   // casilleros con una gema "en vuelo"
 
 	// bichos
-	private worldBugs: { img: Phaser.GameObjects.Image; row: number }[] = [];
+	private worldBugs: { img: Phaser.GameObjects.Image; row: number; ember?: boolean }[] = [];
+	private boardLava: ({ img: Phaser.GameObjects.Image; until: number } | null)[] = [];   // lava del volcán en el tablero
+	private lavaT = 0;
+	private emberHinted = false;
 	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics } | null)[] = [];
 	private bugTipShown = false;
@@ -945,7 +962,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.emberHinted = false; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -1303,7 +1320,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!buffed) this.wearBit((rock.red && !rock.green ? BIT_GRIND_RED * (1 + 2 * this.heat) : BIT_GRIND) * this.throttle * dt);
 				// roca roja en fase roja: por encima de la zona segura, el taladro se calienta
 				if (rock.red && !rock.green && this.throttle > SAFE_THROTTLE && !buffed) {
-					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt;
+					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt * (this.bossFx.tagOf(rock.img) === "golem" ? GOLEM_HEAT : 1);
 					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
 				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
@@ -1416,6 +1433,11 @@ export default class DigTest extends Phaser.Scene {
 			if (y < -T * 2) { b.img.destroy(); return false; }
 			b.img.setPosition(b.img.getData("x") + Math.sin(time / 300 + b.row) * 10, y)
 				.setAngle(Math.sin(time / 120 + b.row) * 12).setVisible(y < UI_Y - 40);
+			if (b.ember) {
+				// brasa: late naranja (invita a tocarla); la primera vez, anillo de "tócalo"
+				b.img.setTint(Math.sin(time / 110 + b.row) > 0 ? 0xffffff : 0xffb070);
+				if (!this.emberHinted && y < UI_Y - 60 && y > TIP_Y + 30) { this.emberHinted = true; this.tapHint(b.img.x, y, 0xff8a2a); }
+			}
 			return true;
 		});
 		this.animateBoardBugs(time);
@@ -2257,6 +2279,7 @@ export default class DigTest extends Phaser.Scene {
 				.setInteractive({ useHandCursor: true })
 				.on("pointerdown", (p: Phaser.Input.Pointer) => {
 					if (i < SLOTS && this.boardBugs[i]) this.squashBug(i);
+					else if (i < SLOTS && this.boardLava[i]) this.knockLava(i);
 					else if (i < SLOTS && this.boardRepairs[i]) this.popRepairGem(i);
 					else if (i < SLOTS && !this.slotOpen[i]) { if (i !== this.lockBreaking) this.tryBuySlot(i); }
 					else this.startDrag(i, p);
@@ -2881,12 +2904,47 @@ export default class DigTest extends Phaser.Scene {
 		const rng = new Phaser.Math.RandomDataGenerator([`bug-${row}`]);
 		if (rng.frac() >= BUG_CHANCE) return;
 		const x = rng.between(SHAFT_L, SHAFT_R) * T + T / 2;
-		const img = this.add.image(x, -200, "bug").setScale(0.75).setDepth(2.5).setData("x", x);
-		this.worldBugs.push({ img, row });
+		const ember = this.themeIdx() === 1 && this.textures.exists(EMBER_BUG_TEX);
+		const img = this.add.image(x, -200, ember ? EMBER_BUG_TEX : "bug").setScale(0.75).setDepth(2.5).setData("x", x);
+		const b = { img, row, ember };
+		if (ember) img.setInteractive(new Phaser.Geom.Circle(img.width / 2, img.height / 2, img.width * 0.75), Phaser.Geom.Circle.Contains)
+			.on("pointerdown", () => this.squashEmberInTunnel(b));
+		this.worldBugs.push(b);
 	}
 
-	private collectBug(b: { img: Phaser.GameObjects.Image; row: number }) {
+	/** Escarabajo brasa tocado en el túnel antes de que llegue el taladro: revienta en brasas y da monedas. */
+	private squashEmberInTunnel(b: { img: Phaser.GameObjects.Image; row: number }) {
+		if (!this.worldBugs.includes(b) || !b.img.visible) return;
 		this.worldBugs = this.worldBugs.filter(x => x !== b);
+		const x = b.img.x, y = b.img.y;
+		b.img.disableInteractive();
+		sfx.play("bugSquash");
+		this.tweens.killTweensOf(b.img);
+		this.tweens.add({ targets: b.img, scaleX: 1.3, scaleY: 0.15, alpha: 0, duration: 220, ease: "Cubic.easeOut", onComplete: () => b.img.destroy() });
+		this.burstFx.setParticleTint(0xff8a2a); this.burstFx.explode(16, x, y);
+		this.sparkFx.explode(10, x, y);
+		this.shakeCam(90, 0.003);
+		for (let k = 0; k < EMBER_TAP_COINS; k++) {
+			const coin = this.add.image(x, y, "coin").setDepth(46);
+			this.tweens.add({
+				targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, delay: 80 + k * 70, ease: "Cubic.easeIn",
+				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); }
+			});
+		}
+	}
+
+	private collectBug(b: { img: Phaser.GameObjects.Image; row: number; ember?: boolean }) {
+		this.worldBugs = this.worldBugs.filter(x => x !== b);
+		b.img.disableInteractive();
+		if (b.ember) {
+			// molido caliente: el taladro se calienta de golpe
+			this.heat = Math.min(1, this.heat + EMBER_HEAT * upg.heat());
+			this.burstFx.setParticleTint(0xff8a2a); this.burstFx.explode(18, W / 2, TIP_Y);
+			this.sparkFx.explode(14, W / 2, TIP_Y);
+			this.iconPop(W / 2 + 60, TIP_Y - 40, "♨", "#ff8a2a", 44);
+			sfx.play("rockSmash");
+			if (this.heat >= 1) this.overheat();
+		}
 		const slot = this.tokens.slice(0, SLOTS).findIndex((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i));
 		if (slot < 0) {
 			// sin sitio: se escapa por el costado
@@ -3729,6 +3787,7 @@ export default class DigTest extends Phaser.Scene {
 	private shootBeam() {
 		sfx.play("laserFire");
 		this.zapAllDrones();
+		this.coolAllLava();
 		const beam = this.laserBeam = this.add.graphics().setPosition(W / 2, 0).setDepth(9.7).setBlendMode(Phaser.BlendModes.ADD);
 		const y0 = TIP_Y - 20, len = H - y0;
 		beam.fillStyle(LASER_COLOR, 0.3); beam.fillRect(-85, y0, 170, len);
@@ -3853,8 +3912,11 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- modificadores ----------
 
 	private slotBlocked(i: number) {
-		return !!this.boardBugs[i] || !!this.boardRepairs[i];
+		return !!this.boardBugs[i] || !!this.boardRepairs[i] || !!this.boardLava[i];
 	}
+
+	/** Paisaje del mundo actual en WORLDS (0 Tierra Firme, 1 Valle de Ceniza, 2 Cristal, 3 Musgoso); -1 en las eras dulces. */
+	private themeIdx() { return eraOf(this.world) < 5 ? (this.world - 1) % 4 : -1; }
 
 	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
 	private modRect(k: number) {
@@ -4239,7 +4301,7 @@ export default class DigTest extends Phaser.Scene {
 		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
 		// los tipos de jefe se turnan (bicho, araña, tardígrado…) según el número aproximado de jefe en el mundo;
 		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
-		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1) : -1;
+		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1, this.themeIdx()) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
 		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
@@ -4287,7 +4349,7 @@ export default class DigTest extends Phaser.Scene {
 		const x = W / 2;
 		const src = this.textures.get(FINAL_BOSS_TEX).getSourceImage() as { width: number };
 		// guardián con arte propio según el mundo (dragón en "Tierra Firme"); si no, el de siempre
-		const fk = this.bossFx.finalKind(eraOf(this.world) < 5 ? (this.world - 1) % 4 : -1);
+		const fk = this.bossFx.finalKind(this.themeIdx());
 		const scale = fk >= 0 ? this.bossFx.finalScale(fk) : FINAL_BOSS_W / src.width;
 		const img = this.add.image(x, -900, FINAL_BOSS_TEX).setOrigin(0.5, 0).setScale(scale).setDepth(3).setTint(0xff6a55);
 		const rows = fk >= 0 ? this.bossFx.dressFinal(img, T, fk) : Math.ceil(img.displayHeight / T);
@@ -4445,7 +4507,7 @@ export default class DigTest extends Phaser.Scene {
 		const y = wp ? wp.y : Phaser.Math.Between(y0, y1);
 		const scale = r.final ? 1.25 : 1.1;
 		const img = this.add.image(x, y, "weakSpot").setDepth(6).setScale(0).setAngle(Phaser.Math.Between(0, 359))
-			.setBlendMode(Phaser.BlendModes.ADD)
+			.setBlendMode(Phaser.BlendModes.ADD).setTint(this.bossFx.tagOf(r.img) === "golem" ? 0x7ff6ff : 0xffffff)
 			.setInteractive(new Phaser.Geom.Circle(32, 32, 42), Phaser.Geom.Circle.Contains);
 		img.on("pointerdown", () => this.hitWeak());
 		const ring = this.add.graphics().setDepth(6.1);
@@ -4481,7 +4543,9 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
 		this.lastTapAt = now; this.tapsDone++;
 		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG);
-		this.heat = Math.max(0, this.heat - WEAK_COOL);
+		const golem = this.bossFx.tagOf(r.img) === "golem";
+		this.heat = Math.max(0, this.heat - WEAK_COOL * (golem ? GOLEM_COOL : 1));
+		if (golem) this.steamFx.explode(12, x, y);   // el gólem: la grieta celeste suelta vapor (enfría)
 		sfx.play("weakHit");
 		this.recoil = Math.min(this.recoil, -3 * DP);
 		this.kickCabin(45);
@@ -4724,9 +4788,11 @@ export default class DigTest extends Phaser.Scene {
 	private updateDrones(time: number, dt: number) {
 		const r = this.blockingRock();
 		const fighting = !!r && !!r.final && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive && !this.laserBurning;
-		const from = fighting ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
+		const volcano = fighting && this.bossFx.tagOf(r!.img) === "volcano";
+		this.updateLava(dt, volcano ? r! : null);
+		const from = fighting && !volcano ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
 		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
-		if (this.drones.update(dt, fighting, from, rig, time) && from) {
+		if (this.drones.update(dt, fighting && !volcano, from, rig, time) && from) {
 			// aviso: la boca del guardián se abre un instante (anillo rojo) y sale el bicho
 			sfx.play("bossDrop");
 			const ring = this.add.circle(from.x, from.y, 16).setStrokeStyle(5, 0xff3b30, 1).setDepth(9.9);
@@ -4746,6 +4812,109 @@ export default class DigTest extends Phaser.Scene {
 		for (const d of this.drones.pick(n)) {
 			if (Math.random() < dt * 1.2) { this.sparkFx.explode(2, d.img.x, d.img.y + 6); if (Math.random() < 0.3) sfx.play("bugHit"); }
 		}
+	}
+
+	// ---------- Lava del volcán ----------
+
+	/** Cada frame: el volcán (si `r`) escupe lava cada tanto; la lava vieja se enfría sola. */
+	private updateLava(dt: number, r: Rock | null) {
+		const now = this.time.now;
+		this.boardLava.forEach((l, i) => { if (l && now >= l.until) this.coolLava(i, false); });
+		if (!r) { this.lavaT = Math.min(this.lavaT, LAVA_EVERY[0] - LAVA_FIRST); return; }
+		this.lavaT += dt;
+		if (this.lavaT < LAVA_EVERY[0]) return;
+		if (this.boardLava.filter(Boolean).length >= LAVA_MAX) return;
+		const free = [...Array(SLOTS).keys()].filter(i => this.slotOpen[i] && !this.tokens[i] && !this.slotBlocked(i) && this.arriving[i] < 0.001);
+		if (!free.length) return;
+		this.lavaT = LAVA_EVERY[0] - Phaser.Math.FloatBetween(LAVA_EVERY[0], LAVA_EVERY[1]);   // próximo en 5,5–8,5 s
+		this.spitLava(r, Phaser.Utils.Array.GetRandom(free));
+	}
+
+	private buildLavaTexture() {
+		if (this.textures.exists("lavaSlab")) return;
+		this.canvasTex("lavaSlab", 32, 32, ctx => {
+			const P = (c: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+			P("#3a1408", 2, 2, 28, 28); P("#7a2410", 3, 3, 26, 26);
+			P("#d84a14", 5, 5, 22, 22); P("#ff8a2a", 7, 8, 18, 15); P("#ffd060", 10, 11, 9, 7); P("#fff2a8", 12, 12, 4, 3);
+			// costra oscura
+			for (const [x, y, w, h] of [[4, 4, 6, 3], [22, 5, 6, 4], [5, 22, 5, 5], [20, 23, 7, 4], [14, 26, 5, 2], [25, 13, 3, 6]]) P("#4a1a0c", x, y, w, h);
+		});
+	}
+
+	/** El volcán escupe una bola de lava que cae en el casillero `slot` y lo tapa. */
+	private spitLava(r: Rock, slot: number) {
+		this.buildLavaTexture();
+		const s = this.slotRect(slot);
+		const x0 = r.x + Phaser.Math.Between(-30, 30), y0 = Math.max(TIP_Y + 20, Math.min(r.img.y + 20, UI_Y - 40));
+		sfx.play("bossDrop");
+		this.burstFx.setParticleTint(0xff8a2a); this.burstFx.explode(10, x0, y0);
+		const blob = this.add.circle(x0, y0, 14, 0xff8a2a).setStrokeStyle(4, 0xffd060).setDepth(47);
+		const lava = { img: this.add.image(s.cx, s.cy, "lavaSlab").setDisplaySize(s.w - 10, s.h - 10).setDepth(34.5).setVisible(false), until: Infinity };
+		this.boardLava[slot] = lava;   // reservado ya: que no caiga otra cosa mientras vuela
+		const o = { t: 0 };
+		this.tweens.add({
+			targets: o, t: 1, duration: 650, ease: "Sine.easeIn",
+			onUpdate: () => blob.setPosition(Phaser.Math.Linear(x0, s.cx, o.t), Phaser.Math.Linear(y0, s.cy, o.t) - Math.sin(o.t * Math.PI) * 160),
+			onComplete: () => {
+				blob.destroy();
+				if (this.boardLava[slot] !== lava) { lava.img.destroy(); return; }
+				lava.until = this.time.now + LAVA_LIFE;
+				const sx = lava.img.scaleX, sy = lava.img.scaleY;
+				lava.img.setVisible(true).setScale(sx * 0.4, sy * 0.4);
+				this.tweens.add({ targets: lava.img, scaleX: sx, scaleY: sy, duration: 160, ease: "Back.easeOut" });
+				this.burstFx.setParticleTint(0xff8a2a); this.burstFx.explode(12, s.cx, s.cy);
+				sfx.play("rockSmash");
+				this.shakeCam(80, 0.003);
+				this.updateSlots();
+			}
+		});
+		this.updateSlots();
+	}
+
+	/** Apaga la lava del casillero `i` (vapor). */
+	private coolLava(i: number, fx = true) {
+		const l = this.boardLava[i];
+		if (!l) return;
+		this.boardLava[i] = null;
+		const s = this.slotRect(i);
+		this.tweens.killTweensOf(l.img);
+		this.tweens.add({ targets: l.img, alpha: 0, duration: fx ? 260 : 700, onComplete: () => l.img.destroy() });
+		if (l.img.visible) {
+			l.img.setTint(0x6a6a6a);
+			this.steamFx.explode(fx ? 14 : 6, s.cx, s.cy);
+			if (fx) sfx.play("glassTink");
+		}
+		this.updateSlots();
+	}
+
+	private coolAllLava() { this.boardLava.forEach((_, i) => this.coolLava(i)); }
+
+	/** Cada fusión manda una chispa que apaga la lava más cercana. */
+	private mergeCoolLava(slot: number, type: number) {
+		const s = this.slotRect(slot);
+		let best = -1, bd = Infinity;
+		this.boardLava.forEach((l, i) => {
+			if (!l || !l.img.visible || l.img.getData("cooling")) return;
+			const r = this.slotRect(i), d = (r.cx - s.cx) ** 2 + (r.cy - s.cy) ** 2;
+			if (d < bd) { bd = d; best = i; }
+		});
+		if (best < 0) return;
+		const l = this.boardLava[best]!, t = this.slotRect(best), col = lvColor(type);
+		l.img.setData("cooling", true);
+		const orb = this.add.image(s.cx, s.cy, "star").setTint(col).setDepth(48).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: orb, x: t.cx, y: t.cy, duration: 260, delay: 60, ease: "Cubic.easeIn", onComplete: () => {
+			orb.destroy();
+			if (this.boardLava[best] === l) this.coolLava(best);
+		} });
+	}
+
+	/** Tocar la lava: está caliente, no se puede (tiembla). */
+	private knockLava(i: number) {
+		const l = this.boardLava[i];
+		if (!l || !l.img.visible || this.tweens.isTweening(l.img)) return;
+		sfx.play("nope");
+		const x = l.img.x;
+		this.tweens.add({ targets: l.img, x: { from: x - 3, to: x + 3 }, duration: 40, yoyo: true, repeat: 2, onComplete: () => l.img.setX(x) });
 	}
 
 	/** El mega láser fríe a todos los drones pegados. */
@@ -5101,6 +5270,7 @@ export default class DigTest extends Phaser.Scene {
 		this.towing = true;
 		poki.measure("hull", `w${this.world}-${Math.floor(this.depthPx / T)}m`, "breakdown");
 		this.drones.killAll(0xffffff);
+		this.coolAllLava();
 		this.grinding = false;
 		sfx.play("coreShatter"); sfx.play("rockSmash");
 		this.chunkFx.explode(26, W / 2, TIP_Y - 200);
@@ -5326,7 +5496,7 @@ export default class DigTest extends Phaser.Scene {
 		this.shakeCam(220, 0.008);
 		// boost
 		this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
-		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); }
+		if (r.final) { this.chunkFx.explode(40, cx, cy - 60); this.shakeCam(600, 0.014); this.coolAllLava(); }
 		// a veces, con el casco dañado: gema de reparación
 		if (!r.final && this.hullHp < 0.98 && !this.towing && Math.random() < (r.red ? REPAIR_GEM_BOSS : REPAIR_GEM_CHANCE)) this.dropRepairGem(cx, cy);
 		// con la broca dañada: gema de reparación de broca (rota y sin ninguna esperando en el tablero, sale seguro)
@@ -5537,7 +5707,7 @@ export default class DigTest extends Phaser.Scene {
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (this.grinding && rock && slot >= 0) this.mergeStrike(rock, slot, type);
-		if (slot >= 0) this.mergeZapDrones(slot, type);
+		if (slot >= 0) { this.mergeZapDrones(slot, type); this.mergeCoolLava(slot, type); }
 	}
 
 	/**

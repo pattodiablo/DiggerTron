@@ -28,9 +28,13 @@ export const ROCK_TARDI_TEX = "rockTardigrade", ROCK_TARDI_BODY = "rockTardigrad
 // dragón de roca (arte de Pat, arte/dragonRoca.png → arte/exportar_dragon_roca.py): GUARDIÁN de los mundos "Tierra Firme".
 // Sus "patas" son las alas (aletean) y la cola (se mece); ver LegInfo.mode.
 export const ROCK_DRAGON_TEX = "rockDragon", ROCK_DRAGON_BODY = "rockDragonBody", ROCK_DRAGON_LEGS = "rockDragonLegs";
+// mundo 2 "Valle de Ceniza" (arte de Pat, arte/exportar_jefes_mundo2.py): gólem dorado = jefe de roca (brazos aparte),
+// volcán = guardián. DigTest les da su mecánica según tagOf(): "golem" calienta el doble, "volcano" escupe lava al tablero.
+export const ROCK_GOLEM_TEX = "rockGolem", ROCK_GOLEM_BODY = "rockGolemBody", ROCK_GOLEM_LEGS = "rockGolemLegs";
+export const ROCK_VOLCANO_TEX = "rockVolcano";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
 
-interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" }
+interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" | "arm" }
 
 interface BossKind {
 	tex: string;          // arte completo: medidas, grietas y trozos
@@ -41,6 +45,12 @@ interface BossKind {
 	crack?: (r: number, g: number, b: number) => boolean;
 	/** grietas solo sobre el cuerpo (las de las piezas que se mueven quedarían fuera de lugar) */
 	bodyCracks?: boolean;
+	/** sin brillo de grietas (las grietas solo marcan dónde salen los puntos débiles) */
+	noGlow?: boolean;
+	/** jefe propio de un paisaje (índice en WORLDS: 0 Tierra Firme, 1 Valle de Ceniza…); sin theme, entra en el turno general */
+	theme?: number;
+	/** mecánica especial para DigTest */
+	tag?: string;
 }
 const greyCrack = (r: number, g: number, b: number) => r > 150 && r - b > 90 && r > g + 30;
 
@@ -76,6 +86,8 @@ class RockBossKind {
 	}
 
 	get available() { return this.w > 0; }
+	get theme() { return this.kind.theme; }
+	get tag() { return this.kind.tag; }
 
 	/** Escala para que el bicho ocupe bodyW px de ancho (patas sobre las paredes del canal). */
 	get scale() { return this.kind.bodyW / Math.max(1, this.contentW); }
@@ -160,6 +172,7 @@ class RockBossKind {
 		if (tm.exists(GLOW_TEX)) tm.remove(GLOW_TEX);
 		const glow = tm.createCanvas(GLOW_TEX, w, h)!;
 		const g = glow.getContext();
+		if (K.noGlow) g.globalAlpha = 0;
 		g.fillStyle = "rgba(255,110,20,0.45)";
 		for (const p of this.cracks) g.fillRect(p.x - 1, p.y - 1, 3, 3);
 		g.fillStyle = "rgb(255,215,110)";
@@ -238,6 +251,10 @@ class RockBossKind {
 				const flap = 0.5 + 0.5 * Math.sin(time / (grinding ? 110 : 330 - 90 * lost) + p.phase);
 				const fold = (grinding ? 0.22 : 0.14) * flap + 0.25 * hurt;
 				l.img.setScale(img.scaleX * (1 - fold), img.scaleY * (1 - 0.04 * flap)).setAngle((flap - 0.5) * 8 * L.side);
+			} else if (L.mode === "arm") {
+				// brazo: sube y baja lento como amenazando; al molerlo golpea rápido, con los golpes se sacude
+				const pump = Math.sin(time / (grinding ? 90 : 420) + p.phase + (L.side > 0 ? 0 : 1.3));
+				l.img.setScale(img.scaleX, img.scaleY).setAngle(pump * (grinding ? 10 : 5) * L.side - 14 * hurt * L.side);
 			} else if (L.mode === "tail") {
 				// cola: se mece lento; con golpes da un latigazo
 				const sway = Math.sin(time / (grinding ? 160 : 520) + p.phase);
@@ -317,19 +334,21 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_BOSS_TEX, bodyW: 250 }),
 			new RockBossKind(scene, { tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285 }),
 			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
+			new RockBossKind(scene, { tex: ROCK_GOLEM_TEX, bodyTex: ROCK_GOLEM_BODY, legsTex: ROCK_GOLEM_LEGS, bodyW: 270, theme: 1, tag: "golem",
+				noGlow: true, crack: (r, g, b) => r > 70 && r < 150 && g < r * 0.58 && b < 45 }),   // grietas = juntas oscuras entre bloques
 		].filter(k => k.available);
 		// guardianes con arte propio (por ahora solo el dragón)
 		this.finals = [
 			new RockBossKind(scene, { tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
-				crack: (r, g, b) => r > 190 && g > 90 && b < g * 0.6, bodyCracks: true }),
+				crack: (r, g, b) => r > 190 && g > 90 && b < g * 0.6, bodyCracks: true, theme: 0 }),
+			new RockBossKind(scene, { tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
 		];
 	}
 	private finals: RockBossKind[];
 
 	/** Guardián con arte para este mundo, o -1 (sigue el guardián de siempre). Dragón: mundos "Tierra Firme" (1, 5, 9…). */
 	finalKind(themeIdx: number) {
-		const k = themeIdx === 0 ? 0 : -1;
-		return k >= 0 && this.finals[k]?.available ? k : -1;
+		return this.finals.findIndex(k => k.available && k.theme === themeIdx);
 	}
 	finalScale(kind: number) { return this.finals[kind]?.scale ?? 1; }
 	dressFinal(img: Phaser.GameObjects.Image, rowPx: number, kind: number) { return this.finals[kind].dress(img, rowPx); }
@@ -337,7 +356,15 @@ export class RockBossFx {
 	get available() { return this.kinds.length > 0; }
 
 	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
-	pick(n: number) { return this.kinds.length ? ((n % this.kinds.length) + this.kinds.length) % this.kinds.length : -1; }
+	pick(n: number, themeIdx = -1) {
+		const own = this.kinds.findIndex(k => k.theme !== undefined && k.theme === themeIdx);
+		if (own >= 0) return own;   // el paisaje tiene su propio jefe (p. ej. el gólem en Valle de Ceniza)
+		const pool = this.kinds.map((k, i) => k.theme === undefined ? i : -1).filter(i => i >= 0);
+		return pool.length ? pool[((n % pool.length) + pool.length) % pool.length] : -1;
+	}
+
+	/** Mecánica especial del jefe que vistió esta imagen ("golem", "volcano"…), o undefined. */
+	tagOf(img: Phaser.GameObjects.Image) { return this.of(img)?.tag; }
 
 	scaleOf(kind: number) { return this.kinds[kind]?.scale ?? 1; }
 

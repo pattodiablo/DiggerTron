@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""
+Quita el verde croma de un bicho de Pat (pixel art) y lo deja a su resolución de píxel.
+Uso (desde la raíz): python3 arte/exportar_bicho_croma.py arte/escarabajoBrasa.png static/assets/bichos/escarabajoBrasa.png [DOWN] [ANCHO]
+DOWN: tamaño aproximado de cada "píxel" del dibujo en la imagen (por defecto 8).
+ANCHO: si se da, reduce al final a ese ancho (el escarabajo brasa va a 66 px, como bug.png). Requiere Pillow y numpy.
+"""
+import sys
+import numpy as np
+from PIL import Image
+
+src, out = sys.argv[1], sys.argv[2]
+DOWN = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+a = np.asarray(Image.open(src).convert("RGB")).astype(np.float32)
+r, g, b = a[..., 0], a[..., 1], a[..., 2]
+green = g - np.maximum(r, b)
+alpha = np.clip((110 - green) / 60, 0, 1)
+g2 = np.where((alpha < 1) | (green > 25), np.minimum(g, np.maximum(r, b) + 8), g)
+rgb = np.stack([r, g2, b], -1)
+H, W = alpha.shape
+h, w = H // DOWN, W // DOWN
+pm = (rgb * alpha[..., None])[:h * DOWN, :w * DOWN].reshape(h, DOWN, w, DOWN, 3).mean((1, 3))
+al = alpha[:h * DOWN, :w * DOWN].reshape(h, DOWN, w, DOWN).mean((1, 3))
+solid = al > 0.5
+col = np.where(solid[..., None], pm / np.maximum(al, 1e-3)[..., None], 0)
+col[..., 1] = np.minimum(col[..., 1], np.maximum(col[..., 0], col[..., 2]) + 6)
+ys, xs = np.nonzero(solid)
+M = 1
+y0, y1, x0, x1 = max(ys.min() - M, 0), ys.max() + M + 1, max(xs.min() - M, 0), xs.max() + M + 1
+solid, col = solid[y0:y1, x0:x1], col[y0:y1, x0:x1]
+o = np.zeros(solid.shape + (4,), np.uint8)
+o[..., :3] = np.clip(col, 0, 255).astype(np.uint8)
+o[..., 3] = np.where(solid, 255, 0)
+o[~solid, :3] = 0
+import os; os.makedirs(os.path.dirname(out), exist_ok=True)
+im = Image.fromarray(o, "RGBA")
+if len(sys.argv) > 4:
+    nw = int(sys.argv[4]); im = im.resize((nw, round(im.height * nw / im.width)), Image.LANCZOS)
+im.save(out)
+o = np.asarray(im)
+print(out, o.shape[1], "x", o.shape[0])
