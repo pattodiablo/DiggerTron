@@ -93,6 +93,26 @@
                 "key": "rockTardigradeLegs"
             },
             {
+                "url": "assets/jefes/dragonRoca.png",
+                "type": "image",
+                "key": "rockDragon"
+            },
+            {
+                "url": "assets/jefes/dragonRoca_cuerpo.png",
+                "type": "image",
+                "key": "rockDragonBody"
+            },
+            {
+                "url": "assets/jefes/dragonRoca_patas.png",
+                "type": "image",
+                "key": "rockDragonLegs"
+            },
+            {
+                "url": "assets/jefes/dragonRoca_patas.json",
+                "type": "json",
+                "key": "rockDragonLegs"
+            },
+            {
                 "url": "assets/base_fondo.jpg",
                 "type": "image",
                 "key": "launchBase"
@@ -123,6 +143,11 @@
                 "url": "assets/ui/btnMusic_on.png",
                 "type": "image",
                 "key": "btnMusic_on"
+            },
+            {
+                "url": "assets/ui/tapaPalanca.png",
+                "type": "image",
+                "key": "leverLid"
             },
             {
                 "url": "assets/ui/btnMusic_off.png",

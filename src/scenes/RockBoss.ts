@@ -25,16 +25,24 @@ export const ROCK_SPIDER_BODY = "rockSpiderBody";          // solo cuerpo (mismo
 export const ROCK_SPIDER_LEGS = "rockSpiderLegs";          // solo patas (mismo lienzo) + json con cada pata
 // tardígrado de roca (arte/tardigradoRoca.png, mismo script con radio 14): igual que la araña
 export const ROCK_TARDI_TEX = "rockTardigrade", ROCK_TARDI_BODY = "rockTardigradeBody", ROCK_TARDI_LEGS = "rockTardigradeLegs";
+// dragón de roca (arte de Pat, arte/dragonRoca.png → arte/exportar_dragon_roca.py): GUARDIÁN de los mundos "Tierra Firme".
+// Sus "patas" son las alas (aletean) y la cola (se mece); ver LegInfo.mode.
+export const ROCK_DRAGON_TEX = "rockDragon", ROCK_DRAGON_BODY = "rockDragonBody", ROCK_DRAGON_LEGS = "rockDragonLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
 
-interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number }
+interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" }
 
 interface BossKind {
 	tex: string;          // arte completo: medidas, grietas y trozos
 	bodyTex?: string;     // si hay patas animadas: lo que se ve como imagen principal
 	legsTex?: string;     // patas (con el json de la misma clave)
 	bodyW: number;        // ancho en pantalla del bicho con patas (sin márgenes transparentes)
+	/** qué píxel del arte es grieta (por defecto: naranja sobre piedra gris) */
+	crack?: (r: number, g: number, b: number) => boolean;
+	/** grietas solo sobre el cuerpo (las de las piezas que se mueven quedarían fuera de lugar) */
+	bodyCracks?: boolean;
 }
+const greyCrack = (r: number, g: number, b: number) => r > 150 && r - b > 90 && r > g + 30;
 
 interface Parts {
 	legs: { img: Phaser.GameObjects.Image; info: LegInfo; phase: number }[];
@@ -99,24 +107,13 @@ class RockBossKind {
 				const i = (y * w + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
 				if (!d[i + 3]) continue;
 				n++; minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-				if (r > 150 && r - b > 90 && r > g + 30) this.cracks.push({ x, y });
+				if ((K.crack ?? greyCrack)(r, g, b)) this.cracks.push({ x, y });
 			}
 			if (this.headTop < 0 && n > 20) this.headTop = y;   // primera fila "gorda": la cabeza (encima solo antenas)
 		}
 		this.w = w; this.h = h;
 		this.contentW = maxX - minX + 1;
 		if (this.headTop < 0) this.headTop = 0;
-
-		// brillo: cada píxel naranja con un halo de 1 px
-		if (tm.exists(GLOW_TEX)) tm.remove(GLOW_TEX);
-		const glow = tm.createCanvas(GLOW_TEX, w, h)!;
-		const g = glow.getContext();
-		g.fillStyle = "rgba(255,110,20,0.45)";
-		for (const p of this.cracks) g.fillRect(p.x - 1, p.y - 1, 3, 3);
-		g.fillStyle = "rgb(255,215,110)";
-		for (const p of this.cracks) g.fillRect(p.x, p.y, 1, 1);
-		glow.refresh();
-		glow.setFilter(Phaser.Textures.FilterMode.NEAREST);
 
 		// trozos para el estallido (solo celdas con algo pintado)
 		this.pieces = [];
@@ -156,7 +153,19 @@ class RockBossKind {
 				for (let x = 0; x < w; x++) if (bd[(y * w + x) * 4 + 3]) n++;
 				if (n > 6) { this.headTop = y; break; }
 			}
+			if (K.bodyCracks) this.cracks = this.cracks.filter(p => bd[(p.y * w + p.x) * 4 + 3] > 0);
 		}
+
+		// brillo: cada píxel naranja con un halo de 1 px
+		if (tm.exists(GLOW_TEX)) tm.remove(GLOW_TEX);
+		const glow = tm.createCanvas(GLOW_TEX, w, h)!;
+		const g = glow.getContext();
+		g.fillStyle = "rgba(255,110,20,0.45)";
+		for (const p of this.cracks) g.fillRect(p.x - 1, p.y - 1, 3, 3);
+		g.fillStyle = "rgb(255,215,110)";
+		for (const p of this.cracks) g.fillRect(p.x, p.y, 1, 1);
+		glow.refresh();
+		glow.setFilter(Phaser.Textures.FilterMode.NEAREST);
 	}
 
 	/** Convierte una roca roja recién creada en el bicho. Devuelve las filas que ocupa por debajo de su fila. */
@@ -223,11 +232,22 @@ class RockBossKind {
 			const L = l.info;
 			const x = img.x + (L.px - this.w * img.originX) * sx;
 			const y = img.y + (L.py - this.h * img.originY) * sy;
-			const wave = Math.sin(time / speed + l.phase + p.phase);
-			// un leve "paso": la pata gira y se encoge un poco al levantarse
-			const lift = Math.max(0, wave);
-			l.img.setPosition(x, y).setScale(img.scaleX * (1 - 0.04 * lift), img.scaleY * (1 - 0.06 * lift))
-				.setAngle(wave * amp * L.side).setVisible(img.visible);
+			l.img.setPosition(x, y).setVisible(img.visible);
+			if (L.mode === "wing") {
+				// ala: se pliega hacia el cuerpo (vista desde arriba = se angosta) y gira un poco en el hombro
+				const flap = 0.5 + 0.5 * Math.sin(time / (grinding ? 110 : 330 - 90 * lost) + p.phase);
+				const fold = (grinding ? 0.22 : 0.14) * flap + 0.25 * hurt;
+				l.img.setScale(img.scaleX * (1 - fold), img.scaleY * (1 - 0.04 * flap)).setAngle((flap - 0.5) * 8 * L.side);
+			} else if (L.mode === "tail") {
+				// cola: se mece lento; con golpes da un latigazo
+				const sway = Math.sin(time / (grinding ? 160 : 520) + p.phase);
+				l.img.setScale(img.scaleX, img.scaleY).setAngle(sway * (grinding ? 9 : 6) + 16 * hurt * Math.sign(sway || 1));
+			} else {
+				const wave = Math.sin(time / speed + l.phase + p.phase);
+				// un leve "paso": la pata gira y se encoge un poco al levantarse
+				const lift = Math.max(0, wave);
+				l.img.setScale(img.scaleX * (1 - 0.04 * lift), img.scaleY * (1 - 0.06 * lift)).setAngle(wave * amp * L.side);
+			}
 			if (hurt > 0.35) l.img.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
 			else l.img.setTint(tint).setTintMode(Phaser.TintModes.MULTIPLY);
 		}
@@ -298,7 +318,21 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285 }),
 			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
 		].filter(k => k.available);
+		// guardianes con arte propio (por ahora solo el dragón)
+		this.finals = [
+			new RockBossKind(scene, { tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
+				crack: (r, g, b) => r > 190 && g > 90 && b < g * 0.6, bodyCracks: true }),
+		];
 	}
+	private finals: RockBossKind[];
+
+	/** Guardián con arte para este mundo, o -1 (sigue el guardián de siempre). Dragón: mundos "Tierra Firme" (1, 5, 9…). */
+	finalKind(themeIdx: number) {
+		const k = themeIdx === 0 ? 0 : -1;
+		return k >= 0 && this.finals[k]?.available ? k : -1;
+	}
+	finalScale(kind: number) { return this.finals[kind]?.scale ?? 1; }
+	dressFinal(img: Phaser.GameObjects.Image, rowPx: number, kind: number) { return this.finals[kind].dress(img, rowPx); }
 
 	get available() { return this.kinds.length > 0; }
 
@@ -311,7 +345,7 @@ export class RockBossFx {
 		return this.kinds[kind].dress(img, rowPx);
 	}
 
-	private of(img: Phaser.GameObjects.Image) { return this.kinds.find(k => k.isBoss(img)); }
+	private of(img: Phaser.GameObjects.Image) { return this.kinds.find(k => k.isBoss(img)) ?? this.finals.find(k => k.isBoss(img)); }
 
 	isBoss(img: Phaser.GameObjects.Image) { return !!this.of(img); }
 	update(r: BossRockLike, time: number) { this.of(r.img)?.update(r, time); }
