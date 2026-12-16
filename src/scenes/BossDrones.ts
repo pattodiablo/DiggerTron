@@ -8,6 +8,8 @@ import Phaser from "phaser";
  * Arte de PRUEBA: si Preload carga una imagen con la clave DRONE_TEX, se usa esa (de frente, ~32 px).
  */
 export const DRONE_TEX = "bossDrone";
+/** granizo de azúcar del malvavisco gigante: mismos "drones", con forma de terrón y se derriten al morir */
+export const HAIL_TEX = "sugarHail";
 export const DRONE_MAX = 6;                       // como mucho pegados a la vez
 export const DRONE_GAP_S: [number, number] = [5.5, 8.5];   // entre lanzamientos (s)
 export const DRONE_FIRST_S = 3;                   // primer lanzamiento tras apoyarse en el guardián
@@ -27,10 +29,16 @@ export type { Drone };
 export class BossDrones {
 	private list: Drone[] = [];
 	private nextAt = DRONE_FIRST_S;
+	private tex = DRONE_TEX;
 
 	constructor(private scene: Phaser.Scene, private depth = 10.4) {
 		if (!scene.textures.exists(DRONE_TEX)) BossDrones.buildTexture(scene);
+		if (!scene.textures.exists(HAIL_TEX)) BossDrones.buildHail(scene);
 	}
+
+	/** Qué lanza el guardián: drones (por defecto) o granizo de azúcar (HAIL_TEX). */
+	setLook(tex: string) { this.tex = tex; }
+	private get hail() { return this.tex === HAIL_TEX; }
 
 	/** Drones pegados ahora (los que van volando todavía no muerden). */
 	get stuck() { return this.list.filter(d => d.stuck && !d.dead).length; }
@@ -55,7 +63,7 @@ export class BossDrones {
 			const t = time / 1000 + d.phase;
 			const bite = Math.sin(t * 22) > 0.6 ? 1 : 0;
 			d.img.setPosition(rig.x + d.ox + Math.sin(t * 9) * 1.5, rig.top + d.oy + bite * 2);
-			d.img.setAngle((d.ox < 0 ? -1 : 1) * (25 + Math.sin(t * 7) * 8));
+			d.img.setAngle(this.hail ? d.phase * 30 + Math.sin(t * 7) * 3 : (d.ox < 0 ? -1 : 1) * (25 + Math.sin(t * 7) * 8));
 			d.img.setScale(SC * (1 + bite * 0.08), SC * (1 - bite * 0.06));
 		}
 		return launched;
@@ -65,7 +73,7 @@ export class BossDrones {
 		const side = Math.random() < 0.5 ? -1 : 1;
 		const ox = side * Phaser.Math.Between(22, 62);
 		const oy = Phaser.Math.Between(110, 320);
-		const img = this.scene.add.image(from.x, from.y, DRONE_TEX).setDepth(this.depth).setScale(0.3);
+		const img = this.scene.add.image(from.x, from.y, this.tex).setDepth(this.depth).setScale(0.3);
 		const d: Drone = { img, ox, oy, stuck: false, phase: Math.random() * 10, dead: false };
 		this.list.push(d);
 		// arco: sube por el costado del túnel y cae sobre el vehículo
@@ -98,6 +106,14 @@ export class BossDrones {
 		d.dead = true; d.stuck = false;
 		const img = d.img;
 		this.scene.tweens.killTweensOf(img);
+		if (img.texture.key === HAIL_TEX) {
+			// el terrón se derrite: se achata, chorrea hacia abajo y se desvanece
+			img.setTint(0xffd6ea);
+			this.scene.tweens.add({ targets: img, scaleX: SC * 1.5, scaleY: SC * 0.15, y: img.y + 34, alpha: 0, duration: 520,
+				ease: "Quad.easeIn", onComplete: () => img.destroy() });
+			this.list = this.list.filter(x => x !== d);
+			return;
+		}
 		img.setTint(tint).setTintMode(Phaser.TintModes.FILL);
 		this.scene.time.delayedCall(70, () => { if (img.active) img.setTintMode(Phaser.TintModes.MULTIPLY).setTint(0x555555); });
 		this.scene.tweens.add({
@@ -119,6 +135,33 @@ export class BossDrones {
 		this.list.forEach(d => { this.scene.tweens.killTweensOf(d.img); d.img.destroy(); });
 		this.list = [];
 		this.nextAt = DRONE_FIRST_S;
+	}
+
+	/** Terrón de azúcar (pixel art por código): cubo blanco con brillo y granitos. */
+	static buildHail(scene: Phaser.Scene) {
+		const S = 3;
+		const rows = [
+			"..kkkkkkk..",
+			".kwwwwwwwk.",
+			"kwWWwwwwwpk",
+			"kwWwwwwswpk",
+			"kwwwwswwwpk",
+			"kwwswwwwwpk",
+			"kwwwwwwswpk",
+			"kwswwwwwwpk",
+			"kppppppppPk",
+			".kPPPPPPPk.",
+			"..kkkkkkk..",
+		];
+		const C: Record<string, string> = { k: "#7a4a63", w: "#fff6fb", W: "#ffffff", s: "#e9d4e2", p: "#f1c9dc", P: "#d9a3bd" };
+		const tex = scene.textures.createCanvas(HAIL_TEX, 11 * S, 11 * S)!;
+		const ctx = tex.getContext();
+		rows.forEach((row, y) => [...row].forEach((ch, x) => {
+			if (ch === ".") return;
+			ctx.fillStyle = C[ch]; ctx.fillRect(x * S, y * S, S, S);
+		}));
+		tex.refresh();
+		tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
 	}
 
 	/** Bichito mecánico de prueba: caparazón metálico, ojo rojo, mandíbulas y 6 patitas. */

@@ -74,7 +74,7 @@ import { ERA_WORLDS, eraOf } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
-import { BossDrones, DRONE_BITE } from "./BossDrones";
+import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
@@ -3993,8 +3993,11 @@ export default class DigTest extends Phaser.Scene {
 		return !!this.boardBugs[i] || !!this.boardRepairs[i] || !!this.boardLava[i];
 	}
 
-	/** Paisaje del mundo actual en WORLDS (0 Tierra Firme, 1 Valle de Ceniza, 2 Cristal, 3 Musgoso); -1 en las eras dulces. */
-	private themeIdx() { return eraOf(this.world) < 5 ? (this.world - 1) % 4 : -1; }
+	/**
+	 * Paisaje del mundo actual: 0 Tierra Firme, 1 Valle de Ceniza, 2 Cristal, 3 Musgoso (eras de piedra, se repiten);
+	 * 4–7 era Marshmallow (4 Nubes de Malvavisco … 7 Lago de Gomitas); 8–11 era Cake (y las siguientes se quedan en Cake).
+	 */
+	private themeIdx() { const e = eraOf(this.world), k = (this.world - 1) % 4; return e < 5 ? k : e === 5 ? 4 + k : 8 + k; }
 
 	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
 	private modRect(k: number) {
@@ -4443,6 +4446,8 @@ export default class DigTest extends Phaser.Scene {
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 		if (this.bossFx.tagOf(img) === "queen") this.queen = { r: rock, facets: [], regrowAt: 0 };
+		// malvavisco gigante: en vez de drones lanza granizo de azúcar al casco (la fusión lo derrite, el láser todo)
+		this.drones.setLook(this.bossFx.tagOf(img) === "mallow" ? HAIL_TEX : DRONE_TEX);
 	}
 
 	/** La roca viva más cercana por delante de la punta. */

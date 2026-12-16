@@ -34,6 +34,8 @@ export const ROCK_GOLEM_TEX = "rockGolem", ROCK_GOLEM_BODY = "rockGolemBody", RO
 export const ROCK_VOLCANO_TEX = "rockVolcano";
 // mundo 3 "Cuevas de Cristal": reina de cristal = guardián (escudo de facetas, ver DigTest)
 export const ROCK_QUEEN_TEX = "rockQueen";
+// era Marshmallow, "Nubes de Malvavisco": malvavisco gigante = guardián (lanza granizo de azúcar al casco, ver DigTest)
+export const ROCK_MALLOW_TEX = "rockMallow";
 // cangrejo de cuarzo = jefe de roca del mundo 3; sus dos patas de arriba son pinzas (mode "claw") que se rompen con un toque
 export const ROCK_CRAB_TEX = "rockCrab", ROCK_CRAB_BODY = "rockCrabBody", ROCK_CRAB_LEGS = "rockCrabLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
@@ -385,6 +387,8 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
 			new RockBossKind(scene, { tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
 				crack: (r, g, b) => b > 190 && g > 170 }),   // puntos débiles sobre sus cristales
+			new RockBossKind(scene, { tex: ROCK_MALLOW_TEX, bodyW: 420, theme: 4, tag: "mallow", noGlow: true,
+				crack: (r, g, b) => r > 200 && g < r - 80 && b < r - 60 && b > g - 10 }),   // puntos débiles en sus ojos rosados
 		];
 	}
 	private finals: RockBossKind[];

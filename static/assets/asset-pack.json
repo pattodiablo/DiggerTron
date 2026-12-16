@@ -143,6 +143,11 @@
                 "key": "rockQueen"
             },
             {
+                "url": "assets/jefes/malvaviscoGuardian.png",
+                "type": "image",
+                "key": "rockMallow"
+            },
+            {
                 "url": "assets/jefes/cangrejoCuarzo.png",
                 "type": "image",
                 "key": "rockCrab"

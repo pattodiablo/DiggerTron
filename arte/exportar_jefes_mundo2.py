@@ -148,3 +148,10 @@ save(solid & ~legs, col, "cangrejoCuarzo_cuerpo.png")
 save(legs, col, "cangrejoCuarzo_patas.png")
 json.dump({"w": w, "h": h, "legs": info}, open(os.path.join(OUT, "cangrejoCuarzo_patas.json"), "w"), indent=1)
 print("cangrejo", w, "x", h, "patas", len(info), [(round(L["tx"]), round(L["ty"]), L.get("mode")) for L in info])
+
+# --- malvavisco gigante (era Marshmallow, mundo "Nubes de Malvavisco"): guardián de una pieza
+solid, col = load("malvaviscoGuardian")
+solid = biggest(solid)
+solid, col = crop(solid, col)
+save(solid, col, "malvaviscoGuardian.png")
+print("malvavisco", solid.shape[1], "x", solid.shape[0])
