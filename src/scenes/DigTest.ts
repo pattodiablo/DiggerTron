@@ -6867,7 +6867,7 @@ export default class DigTest extends Phaser.Scene {
 		if (over) this.coreGem.setTint(red);
 	}
 
-	/** Sin lugar en el tablero: la gema vuela hacia él, choca contra el borde (que se ilumina en rojo) y se rompe en esquirlas. */
+	/** Sin lugar en el tablero: la gema vuela hacia él, choca contra el borde (un destello blanco corto) y se rompe en esquirlas. */
 	private bounceOffFullBoard(g: WorldGem) {
 		const color = lvColor(g.type);
 		const tx = Phaser.Math.Clamp(g.img.x, MATCH_X + 40, MATCH_X + MATCH_W - 40), ty = UI_Y - 4;
@@ -6876,10 +6876,9 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => {
 				g.img.destroy();
 				sfx.play("tapRock");
-				// el borde del tablero se enciende en rojo: "no cabe"
-				const edge = this.add.rectangle(MATCH_X + MATCH_W / 2, UI_Y + UI_H / 2, MATCH_W, UI_H)
-					.setStrokeStyle(5, 0xff6b5e, 1).setFillStyle(0xff6b5e, 0.12).setDepth(37);
-				this.tweens.add({ targets: edge, alpha: 0, duration: 380, ease: "Quad.easeIn", onComplete: () => edge.destroy() });
+				// "no cabe": solo un destello corto en el borde de arriba donde choca (Pat no quiere el tablero teñido de rojo)
+				const edge = this.add.rectangle(tx, ty + 4, 90, 6, 0xffffff, 0.85).setDepth(37).setBlendMode(Phaser.BlendModes.ADD);
+				this.tweens.add({ targets: edge, alpha: 0, scaleX: 1.6, duration: 260, ease: "Quad.easeOut", onComplete: () => edge.destroy() });
 				// destello y esquirlas que rebotan hacia arriba y caen
 				const flash = this.add.circle(tx, ty, 18, 0xffffff, 0.9).setDepth(81).setBlendMode(Phaser.BlendModes.ADD);
 				this.tweens.add({ targets: flash, scale: 1.7, alpha: 0, duration: 160, onComplete: () => flash.destroy() });
