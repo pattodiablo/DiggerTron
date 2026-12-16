@@ -3,6 +3,8 @@
 Jefes del mundo 2 (Valle de Ceniza), arte de Pat sobre verde croma -> static/assets/jefes/:
   golemCeniza.png (+ _cuerpo, _patas.png/.json: los brazos se mueven aparte)  jefe de roca
   volcanGuardian.png                                                          guardián (sin piezas: se quitan las brasas sueltas)
+Y del mundo 3 (Cuevas de Cristal):
+  reinaCristal.png                                                            guardián (una pieza; quedan los cristales de la corona)
 Uso (desde la raíz): python3 arte/exportar_jefes_mundo2.py
 Requiere Pillow y numpy.
 """
@@ -105,3 +107,12 @@ solid = biggest(solid)
 solid, col = crop(solid, col)
 save(solid, col, "volcanGuardian.png")
 print("volcán", solid.shape[1], "x", solid.shape[0])
+
+# --- reina de cristal (mundo 3): una pieza; se quitan solo pelusas (los cristales de la corona pueden ir sueltos)
+solid, col = load("reinaCristal")
+lab, sizes = comps(solid)
+for i, n in enumerate(sizes):
+    if i and n < 12: solid[lab == i] = False
+solid, col = crop(solid, col)
+save(solid, col, "reinaCristal.png")
+print("reina", solid.shape[1], "x", solid.shape[0])

@@ -32,6 +32,8 @@ export const ROCK_DRAGON_TEX = "rockDragon", ROCK_DRAGON_BODY = "rockDragonBody"
 // volcán = guardián. DigTest les da su mecánica según tagOf(): "golem" calienta el doble, "volcano" escupe lava al tablero.
 export const ROCK_GOLEM_TEX = "rockGolem", ROCK_GOLEM_BODY = "rockGolemBody", ROCK_GOLEM_LEGS = "rockGolemLegs";
 export const ROCK_VOLCANO_TEX = "rockVolcano";
+// mundo 3 "Cuevas de Cristal": reina de cristal = guardián (escudo de facetas, ver DigTest)
+export const ROCK_QUEEN_TEX = "rockQueen";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
 
 interface LegInfo { x: number; y: number; w: number; h: number; px: number; py: number; side: number; mode?: "wing" | "tail" | "arm" }
@@ -342,6 +344,8 @@ export class RockBossFx {
 			new RockBossKind(scene, { tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
 				crack: (r, g, b) => r > 190 && g > 90 && b < g * 0.6, bodyCracks: true, theme: 0 }),
 			new RockBossKind(scene, { tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
+			new RockBossKind(scene, { tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
+				crack: (r, g, b) => b > 190 && g > 170 }),   // puntos débiles sobre sus cristales
 		];
 	}
 	private finals: RockBossKind[];

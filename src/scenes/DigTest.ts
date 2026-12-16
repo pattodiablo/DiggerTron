@@ -528,6 +528,14 @@ const LAVA_EVERY: [number, number] = [5.5, 8.5];   // s entre escupitajos
 const LAVA_FIRST = 2.5;             // s hasta el primero
 const LAVA_MAX = 3;                 // casillas con lava a la vez
 const LAVA_LIFE = 22000;            // ms hasta que se enfría sola
+// ---------- Mundo 3 "Cuevas de Cristal": reina de cristal (guardián, arte de Pat) ----------
+// La protege un escudo de facetas de cristal: mientras quede alguna, todo (salvo el láser) le hace QUEEN_SHIELD_ARMOR
+// de lo normal. Cada fusión rompe una faceta (en vez de los drones). Sin escudo, el mega láser le pega doble.
+// El escudo vuelve a crecer al rato.
+const QUEEN_FACETS = 6;
+const QUEEN_SHIELD_ARMOR = 0.4;
+const QUEEN_LASER_BARE = 2;
+const QUEEN_REGROW_MS = 16000;
 // rescate: sin combustible (ni gema en el núcleo ni gemas con carga en el tablero) llega un bicho al tablero;
 // al aplastarlo, si sigues sin gemas, suelta gemas de bajo nivel para volver a arrancar
 const RESCUE_DELAY = 2500;          // ms sin combustible antes de que caiga una gema básica (Cuarzo)
@@ -751,6 +759,7 @@ export default class DigTest extends Phaser.Scene {
 	private boardLava: ({ img: Phaser.GameObjects.Image; until: number } | null)[] = [];   // lava del volcán en el tablero
 	private lavaT = 0;
 	private emberHinted = false;
+	private queen: { r: Rock; facets: (Phaser.GameObjects.Image | null)[]; regrowAt: number } | null = null;
 	private boardRepairs: ({ img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; ready: boolean; bit?: boolean } | null)[] = [];   // gemas de reparación en el tablero (casco o broca)
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics } | null)[] = [];
 	private bugTipShown = false;
@@ -962,7 +971,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.emberHinted = false; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.emberHinted = false; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -1309,7 +1318,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? FINAL_ARMOR : 1);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * (rock.final ? this.finalArmor(rock) : 1);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -3836,7 +3845,7 @@ export default class DigTest extends Phaser.Scene {
 			if (boss && this.rocks.includes(boss)) {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
-				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser(), beam, d.prev); return; }
+				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1), beam, d.prev); return; }
 				this.damageRock(boss, LASER_BOSS * upg.laser(), LASER_COLOR, true);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
@@ -4192,7 +4201,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Daño de un modificador a una roca: fracción de su vida máxima, con destello (la barrita de vida muestra cuánto). */
 	private damageRock(r: Rock, frac: number, col: number, pierce = false) {
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
-		if (r.final && !pierce) frac *= FINAL_ARMOR;   // el guardián está blindado (salvo contra el láser)
+		if (r.final && !pierce) frac *= this.finalArmor(r);   // el guardián está blindado (salvo contra el láser)
 		const tx = r.x, ty = r.img.y + r.img.displayHeight * 0.45;
 		r.hp -= r.maxHp * frac;
 		const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
@@ -4363,6 +4372,7 @@ export default class DigTest extends Phaser.Scene {
 			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
+		if (this.bossFx.tagOf(img) === "queen") this.queen = { r: rock, facets: [], regrowAt: 0 };
 	}
 
 	/** La roca viva más cercana por delante de la punta. */
@@ -4790,9 +4800,11 @@ export default class DigTest extends Phaser.Scene {
 		const fighting = !!r && !!r.final && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive && !this.laserBurning;
 		const volcano = fighting && this.bossFx.tagOf(r!.img) === "volcano";
 		this.updateLava(dt, volcano ? r! : null);
-		const from = fighting && !volcano ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
+		this.updateQueen();
+		const noDrones = volcano || (fighting && this.bossFx.tagOf(r!.img) === "queen");
+		const from = fighting && !noDrones ? { x: r!.x + Phaser.Math.Between(-140, 140), y: Math.min(r!.img.y + Phaser.Math.Between(60, 140), UI_Y - 50) } : null;
 		const rig = { x: this.drill.x, top: this.drill.y + this.rigBase.y };
-		if (this.drones.update(dt, fighting && !volcano, from, rig, time) && from) {
+		if (this.drones.update(dt, fighting && !noDrones, from, rig, time) && from) {
 			// aviso: la boca del guardián se abre un instante (anillo rojo) y sale el bicho
 			sfx.play("bossDrop");
 			const ring = this.add.circle(from.x, from.y, 16).setStrokeStyle(5, 0xff3b30, 1).setDepth(9.9);
@@ -4812,6 +4824,96 @@ export default class DigTest extends Phaser.Scene {
 		for (const d of this.drones.pick(n)) {
 			if (Math.random() < dt * 1.2) { this.sparkFx.explode(2, d.img.x, d.img.y + 6); if (Math.random() < 0.3) sfx.play("bugHit"); }
 		}
+	}
+
+	// ---------- Reina de cristal: escudo de facetas ----------
+
+	/** Multiplicador de daño del guardián (blindado; la reina con escudo, más). */
+	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
+	private queenFacets() { return this.queen ? this.queen.facets.filter(Boolean).length : 0; }
+	/** ¿La reina está sin escudo? (el láser le pega doble) */
+	private queenBare(r: Rock) { return this.queen?.r === r && this.queen.facets.length > 0 && this.queenFacets() === 0; }
+
+	private buildFacetTexture() {
+		if (this.textures.exists("facet")) return;
+		this.canvasTex("facet", 14, 18, ctx => {
+			const P = (c: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+			// rombo de cristal: borde oscuro, cuerpo celeste/lila y brillo
+			const rows = [[6, 2], [5, 4], [4, 6], [3, 8], [2, 10], [1, 12], [1, 12], [2, 10], [2, 10], [3, 8], [3, 8], [4, 6], [4, 6], [5, 4], [5, 4], [6, 2]];
+			rows.forEach(([x, w], y) => P("#2a1e4a", x, y + 1, w, 1));
+			rows.forEach(([x, w], y) => { if (w > 2) P(y < 7 ? "#bff6ff" : "#9a7af0", x + 1, y + 1, w - 2, 1); });
+			P("#ffffff", 5, 4, 2, 4); P("#7fe8ff", 7, 6, 2, 5);
+		});
+	}
+
+	/** Posición de la faceta k (arco sobre el cuerpo de la reina). */
+	private facetPos(r: Rock, k: number, time: number) {
+		const n = QUEEN_FACETS, t = (k + 0.5) / n * 2 - 1;   // -1..1
+		const x = r.x + t * r.img.displayWidth * 0.36;
+		const y = r.img.y + r.img.displayHeight * 0.3 + t * t * 34 + Math.sin(time / 380 + k) * 4;
+		return { x, y };
+	}
+
+	/** Cada frame: aparece/vuelve a crecer el escudo y las facetas siguen a la reina. */
+	private updateQueen() {
+		const q = this.queen;
+		if (!q) return;
+		const r = q.r, now = this.time.now;
+		if (!this.rocks.includes(r) || r.hp <= 0) {   // murió: el escudo se deshace
+			q.facets.forEach(f => f?.destroy()); this.queen = null; return;
+		}
+		const near = r.img.y < UI_Y + 40;
+		if (!q.facets.length && near) this.growShield(q, false);
+		else if (q.facets.length && this.queenFacets() === 0 && now >= q.regrowAt) this.growShield(q, true);
+		q.facets.forEach((f, k) => {
+			if (!f) return;
+			const p = this.facetPos(r, k, now);
+			f.setPosition(p.x, p.y).setVisible(p.y < UI_Y - 20).setAngle(Math.sin(now / 500 + k) * 8);
+		});
+	}
+
+	private growShield(q: NonNullable<typeof this.queen>, regrow: boolean) {
+		this.buildFacetTexture();
+		const now = this.time.now;
+		q.facets.forEach(f => f?.destroy());
+		q.facets = [...Array(QUEEN_FACETS).keys()].map(k => {
+			const p = this.facetPos(q.r, k, now);
+			const f = this.add.image(p.x, p.y, "facet").setScale(0).setDepth(6.5);
+			this.tweens.add({ targets: f, scale: 3, duration: 260, delay: k * 70, ease: "Back.easeOut" });
+			return f;
+		});
+		if (regrow) { sfx.play("weakSpawn"); this.sparkFx.explode(10, q.r.x, q.r.img.y + 60); }
+	}
+
+	/** Cada fusión manda una chispa que rompe la faceta más cercana; sin facetas, la reina queda expuesta al láser. */
+	private mergeBreakFacet(slot: number, type: number) {
+		const q = this.queen;
+		if (!q || !this.finalInContact()) return;
+		const k = q.facets.findIndex(f => f && f.visible && !f.getData("hit"));
+		if (k < 0) return;
+		const f = q.facets[k]!, s = this.slotRect(slot), col = lvColor(type);
+		f.setData("hit", true);
+		const orb = this.add.image(s.cx, s.cy, "star").setTint(col).setDepth(48).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
+		const o = { t: 0 };
+		this.tweens.add({ targets: o, t: 1, duration: 300, delay: 60, ease: "Cubic.easeIn",
+			onUpdate: () => orb.setPosition(Phaser.Math.Linear(s.cx, f.x, o.t), Phaser.Math.Linear(s.cy, f.y, o.t)),
+			onComplete: () => {
+				orb.destroy();
+				if (this.queen !== q || q.facets[k] !== f) return;
+				q.facets[k] = null;
+				this.starFx.setParticleTint(0x9ff3ff); this.starFx.explode(12, f.x, f.y);
+				this.sparkFx.explode(8, f.x, f.y);
+				sfx.play("glassTink");
+				this.tweens.add({ targets: f, scale: 4.5, alpha: 0, angle: 90, duration: 220, onComplete: () => f.destroy() });
+				if (this.queenFacets() === 0) {
+					// sin escudo: destello y la reina tiembla; el láser ahora le pega doble
+					q.regrowAt = this.time.now + QUEEN_REGROW_MS;
+					sfx.play("coreShatter");
+					this.shakeCam(200, 0.006);
+					this.bossFx.hit(q.r.img, 2);
+					this.starFx.explode(24, q.r.x, q.r.img.y + 60);
+				}
+			} });
 	}
 
 	// ---------- Lava del volcán ----------
@@ -5358,7 +5460,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
-		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * (r.final ? FINAL_ARMOR : 1);
+		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * (r.final ? this.finalArmor(r) : 1);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
 		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
@@ -5707,7 +5809,7 @@ export default class DigTest extends Phaser.Scene {
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (this.grinding && rock && slot >= 0) this.mergeStrike(rock, slot, type);
-		if (slot >= 0) { this.mergeZapDrones(slot, type); this.mergeCoolLava(slot, type); }
+		if (slot >= 0) { this.mergeZapDrones(slot, type); this.mergeCoolLava(slot, type); this.mergeBreakFacet(slot, type); }
 	}
 
 	/**
@@ -5759,7 +5861,7 @@ export default class DigTest extends Phaser.Scene {
 				trail.stop();
 				this.time.delayedCall(300, () => trail.destroy());
 				if (!this.rocks.includes(r) || r.hp <= 0) return;
-				const frac = (MERGE_STRIKE + 0.02 * gemStep(type)) * (r.final ? FINAL_ARMOR : 1);
+				const frac = (MERGE_STRIKE + 0.02 * gemStep(type)) * (r.final ? this.finalArmor(r) : 1);
 				r.hp -= r.maxHp * frac;
 				const boom = this.add.circle(tx, ty, 40, col, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 				this.tweens.add({ targets: boom, scale: 2.6, alpha: 0, duration: 260, onComplete: () => boom.destroy() });

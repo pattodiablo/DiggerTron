@@ -138,6 +138,11 @@
                 "key": "rockVolcano"
             },
             {
+                "url": "assets/jefes/reinaCristal.png",
+                "type": "image",
+                "key": "rockQueen"
+            },
+            {
                 "url": "assets/bichos/escarabajoBrasa.png",
                 "type": "image",
                 "key": "emberBug"
