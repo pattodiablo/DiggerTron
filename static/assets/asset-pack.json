@@ -145,11 +145,6 @@
                 "key": "btnMusic_on"
             },
             {
-                "url": "assets/ui/tapaPalanca.png",
-                "type": "image",
-                "key": "leverLid"
-            },
-            {
                 "url": "assets/ui/btnMusic_off.png",
                 "type": "image",
                 "key": "btnMusic_off"

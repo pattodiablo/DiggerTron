@@ -77,7 +77,6 @@ import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } fro
 import { BossDrones, DRONE_BITE } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
-import { leverLid } from "./LeverLid";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -555,8 +554,6 @@ const MOD_HINT_LEARNED = 3;
 // botón "auto" (Pat, 15 dic) entre el velocímetro y la palanca: prende/apaga la palanca automática (prendido por defecto)
 const AUTO_BTN = { x: LEVER_X, y: UI_Y - 64, w: LEVER_W, h: 40 };
 const AUTO_KEY = "diggertron.autoLever";
-const LID_TEX = "leverLid";
-const LID_REVEAL_DELAY = 1400;      // ms tras empezar la 2.ª partida (ver LeverLid.ts)
 const SPEEDO = { x: LEVER_X, y: UI_Y - 172 - 50, w: LEVER_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
 const MINI_Y = WL ? 150 : 384 + DY;   // WL: en el costado hay lugar para un minimapa más alto
@@ -677,8 +674,6 @@ export default class DigTest extends Phaser.Scene {
 	private autoGlow?: Phaser.GameObjects.Rectangle;
 	private autoUp = false;
 	private autoOn = true;              // botón "auto": palanca automática prendida
-	private autoZone?: Phaser.GameObjects.Zone;
-	private lid?: Phaser.GameObjects.Image;   // tapa sobre la palanca (1.ª partida)
 	private autoBtnG!: Phaser.GameObjects.Graphics;
 	private autoBtnText!: Phaser.GameObjects.Text;
 	private greenSlamRock: Rock | null = null;   // jefe verde que ya recibió el golpe a fondo
@@ -1114,7 +1109,6 @@ export default class DigTest extends Phaser.Scene {
 		if (process.env.NODE_ENV === "development") {
 			this.input.keyboard!.on("keydown-D", () => this.showDebug = !this.showDebug);
 			(window as any).__dig = this;   // para depurar desde la consola
-			(window as any).__lid = leverLid;
 			// atajo de prueba: N salta al mundo siguiente (sin guardián ni taller)
 			this.input.keyboard!.on("keydown-N", () => { save.flush(this.coins); this.scene.start("DigTest", this.nextWorldCarry()); });
 			// atajo de prueba: L pone un Diamante en el tablero y llena el mega láser
@@ -1522,66 +1516,7 @@ export default class DigTest extends Phaser.Scene {
 
 		this.buildAutoButton();
 		this.setThrottle(0);
-		this.buildLeverLid();
-		if (!this.lid) this.startLeverHint();
-	}
-
-	/** Tapa sobre la palanca: cerrada en la 1.ª partida; en la 2.ª salta al empezar (ver LeverLid.ts). */
-	private buildLeverLid() {
-		this.lid = undefined;
-		const st = leverLid.state;
-		if (st === "open" || !this.textures.exists(LID_TEX)) return;
-		this.textures.get(LID_TEX).setFilter(Phaser.Textures.FilterMode.LINEAR);
-		this.lid = this.add.image(LEVER_X + LEVER_W / 2, UI_Y + UI_H / 2, LID_TEX).setDisplaySize(LEVER_W + 12, UI_H + 14).setDepth(34)
-			.setInteractive().on("pointerdown", (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
-				e?.stopPropagation?.(); this.knockLid();
-			});
-		this.autoOn = true;   // tapada, la palanca va sola (sin guardar: el botón vuelve como estaba)
-		this.showAutoButton(false);
-		if (st === "reveal") this.time.delayedCall(LID_REVEAL_DELAY, () => this.revealLid());
-	}
-
-	private showAutoButton(on: boolean) {
-		this.autoBtnG.setVisible(on); this.autoBtnText.setVisible(on);
-		if (on) this.autoZone?.setInteractive({ useHandCursor: true }); else this.autoZone?.disableInteractive();
-	}
-
-	/** Tocar la tapa cerrada: tiembla, está trabada. */
-	private knockLid() {
-		const lid = this.lid;
-		if (!lid || this.tweens.isTweening(lid)) return;
-		sfx.play("locked");
-		const x = lid.x;
-		this.tweens.add({ targets: lid, x: { from: x - 4, to: x + 4 }, duration: 45, yoyo: true, repeat: 2, onComplete: () => lid.setX(x) });
-	}
-
-	/** 2.ª partida: la tapa da tres golpes desde adentro, salta y cae; aparece la palanca con su pista y el botón auto. */
-	private revealLid() {
-		const lid = this.lid;
-		if (!lid || !lid.active || lid.getData("opening")) return;
-		lid.setData("opening", true).disableInteractive();
-		const x0 = lid.x, y0 = lid.y;
-		[0, 380, 700].forEach((d, i) => this.time.delayedCall(d, () => {
-			if (!lid.active) return;
-			sfx.play("bugHit");
-			this.tweens.add({ targets: lid, y: y0 - 6 - 4 * i, angle: (i % 2 ? 1 : -1) * (1.5 + i), duration: 70, yoyo: true, ease: "Quad.easeOut" });
-		}));
-		this.time.delayedCall(1100, () => {
-			if (!lid.active) return;
-			sfx.play("unlock");
-			this.tweens.add({ targets: lid, y: y0 - 80, angle: 8, duration: 200, ease: "Quad.easeOut", onComplete: () =>
-				this.tweens.add({ targets: lid, y: H + lid.displayHeight, x: x0 + 160, angle: 50, duration: 750, ease: "Quad.easeIn",
-					onComplete: () => lid.destroy() }) });
-			const fl = this.add.rectangle(LEVER_X + LEVER_W / 2, UI_Y + UI_H / 2, LEVER_W, UI_H, 0xffffff, 0.8).setDepth(33.5)
-				.setBlendMode(Phaser.BlendModes.ADD);
-			this.tweens.add({ targets: fl, alpha: 0, duration: 450, onComplete: () => fl.destroy() });
-			this.lid = undefined;
-			leverLid.opened();
-			this.autoOn = store.get(AUTO_KEY) !== "0";
-			this.drawAutoButton(); this.showAutoButton(true);
-			this.tweens.add({ targets: this.autoBtnText, scale: { from: 0.4, to: 1 }, duration: 300, ease: "Back.easeOut" });
-			this.startLeverHint();
-		});
+		this.startLeverHint();
 	}
 
 	/** Botón "auto" sobre la palanca: luz verde = la palanca se ajusta sola; gris = manda solo el jugador. */
@@ -1592,7 +1527,7 @@ export default class DigTest extends Phaser.Scene {
 		this.autoBtnText = this.add.text(x + w / 2 + 12, y + h / 2, "auto", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(24), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 		}).setOrigin(0.5).setDepth(30.2);
-		this.autoZone = this.add.zone(x, y - 4, w, h + 6).setOrigin(0, 0).setDepth(33).setInteractive({ useHandCursor: true })
+		this.add.zone(x, y - 4, w, h + 6).setOrigin(0, 0).setDepth(33).setInteractive({ useHandCursor: true })
 			.on("pointerdown", (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => { e?.stopPropagation?.(); this.toggleAuto(); });
 		this.drawAutoButton();
 	}
@@ -1747,9 +1682,9 @@ export default class DigTest extends Phaser.Scene {
 	private onBossGreen(r: Rock) {
 		this.greenHandAt = this.time.now + 900;
 		const n = [0, 1, 2].filter(i => tut.done(`greenAuto${i}` as TutStep)).length;
-		if (!this.autoOn || (n >= GREEN_AUTO_TIMES && !this.lid) || this.throttle >= 1) return;
+		if (!this.autoOn || n >= GREEN_AUTO_TIMES || this.throttle >= 1) return;
 		if (this.laserDive || this.mergeGate || this.exiting || this.towing || this.leverDrag || !this.inContact(r)) return;
-		if (!this.lid) tut.mark(`greenAuto${n}` as TutStep);   // tapada no cuenta: al destaparla, las primeras veces sigue subiendo sola
+		tut.mark(`greenAuto${n}` as TutStep);
 		this.startAutoLever(true);
 	}
 
@@ -1761,7 +1696,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.throttle >= LEVER_MAX_RED && this.greenSlamRock !== r && !this.autoUp) {
 			this.greenSlamRock = r;
 			this.greenSlam(r);
-		} else if (this.throttle < LEVER_MAX_RED && !this.autoUp && now >= this.greenHandAt && !this.leverDrag && !this.lid) {
+		} else if (this.throttle < LEVER_MAX_RED && !this.autoUp && now >= this.greenHandAt && !this.leverDrag) {
 			this.greenHandAt = now + GREEN_HAND_EVERY;
 			const cx = LEVER_X + LEVER_W / 2;
 			this.dragHand(cx, this.handle.y, cx, this.leverY(1) + HANDLE_H / 2);
@@ -1796,11 +1731,11 @@ export default class DigTest extends Phaser.Scene {
 		this.autoUp = up;
 		this.autoUpTo = upTo;
 		this.autoLv = this.throttle;
-		if (!this.lid) sfx.play("lever", up ? 1 : AUTO_TARGET);
+		sfx.play("lever", up ? 1 : AUTO_TARGET);
 		this.autoArrow?.destroy(); this.autoGlow?.destroy();
 		this.autoGlow = this.add.rectangle(LEVER_X + LEVER_W / 2, this.handle.y, LEVER_W + 14, HANDLE_H + 14, 0x7ff6ff, 0.22)
 			.setRounded(22).setStrokeStyle(8, 0x7ff6ff, 1).setDepth(32.5);
-		this.autoArrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y + (up ? -1 : 1) * (HANDLE_H / 2 + 22), up ? "icoUp" : "icoDown", 0x7ff6ff, 46).setDepth(40).setVisible(!this.lid);
+		this.autoArrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y + (up ? -1 : 1) * (HANDLE_H / 2 + 22), up ? "icoUp" : "icoDown", 0x7ff6ff, 46).setDepth(40);
 	}
 
 	private stopAutoLever() {
@@ -2928,11 +2863,9 @@ export default class DigTest extends Phaser.Scene {
 			this.gearUp(1 / k);
 			// más potente: la palanca baja y se invita a subirla
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
-			if (!this.lid) {
-				const arrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0x7ff6ff, 38).setDepth(40);
-				this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 300, yoyo: true, repeat: 3,
-					onComplete: () => arrow.destroy() });
-			}
+			const arrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0x7ff6ff, 38).setDepth(40);
+			this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 300, yoyo: true, repeat: 3,
+				onComplete: () => arrow.destroy() });
 		}
 	}
 
@@ -4389,7 +4322,7 @@ export default class DigTest extends Phaser.Scene {
 			r.img.setTint(0x7dff8a);
 			const ring = this.add.circle(r.x, r.img.y + r.img.displayHeight / 2, 60).setStrokeStyle(6, 0x7dff8a, 1).setDepth(7);
 			this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
-			if (!this.lid) this.iconPop(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 10, "▲", "#9dff6b", 40);
+			this.iconPop(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 10, "▲", "#9dff6b", 40);
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			this.onBossGreen(r);
 		}
@@ -6505,7 +6438,7 @@ export default class DigTest extends Phaser.Scene {
 		// Al comienzo, con las primeras gemas, la manito enseña PRIMERO a unir las iguales; si tampoco subió la palanca,
 		// se turnan: fusión → palanca → fusión… La fusión insiste hasta que la logre (aunque toque otras cosas).
 		const mergePair = tut.done("merge") ? null : this.tutMergePair(this.tutPrefer);
-		const powerTodo = !tut.done("power") && !this.mergeGate && !this.lid && now - this.tutStart > 0 && this.firstLaunchAt > 0 && now - this.firstLaunchAt > POWER_HINT_AFTER_LAUNCH;
+		const powerTodo = !tut.done("power") && !this.mergeGate && now - this.tutStart > 0 && this.firstLaunchAt > 0 && now - this.firstLaunchAt > POWER_HINT_AFTER_LAUNCH;
 		if (mergePair && (!powerTodo || this.tutLast !== "merge")) {
 			const since = now - Math.max(this.lastInputAt, this.tutStart);
 			const after = this.mergeGate ? 500 : this.tutShown.has("merge") ? TUT_MERGE_AFTER_TOUCH : TUT_FIRST;
@@ -6567,7 +6500,7 @@ export default class DigTest extends Phaser.Scene {
 		const rock = this.grinding ? this.blockingRock() : null;
 		const want: Partial<Record<DemoId, boolean>> = {
 			rock: need("rock", tut.done("rock")) && this.grinding && !!rock && !rock.red,
-			heat: need("heat") && !this.lid && !!rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE,
+			heat: need("heat") && !!rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE,
 			bug: need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready),
 			lock: need("lock", this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0,
 			repair: need("repair") && this.bitHp < DEMO_REPAIR_HP,

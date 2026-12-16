@@ -7,7 +7,6 @@ import { sfx } from "./Sfx";
 import { save } from "./Upgrades";
 import { progress } from "./Progress";
 import { tut } from "./Tutorial";
-import { leverLid } from "./LeverLid";
 import { poki } from "./Poki";
 import { easy } from "./EasyMode";
 import { FONT, fs } from "./Fonts";
@@ -133,7 +132,7 @@ export function confirmReset(scene: Phaser.Scene, onNo?: () => void) {
 		sfx.play("nope");
 		progress.setSource(null);
 		poki.measure("settings", "restart", "interact");
-		save.reset(); progress.reset(); tut.reset(); leverLid.reset();
+		save.reset(); progress.reset(); tut.reset();
 		scene.input.enabled = false;
 		poki.commercialBreak().then(() => {
 			if (!scene.scene.isActive() && !scene.scene.isPaused()) return;
