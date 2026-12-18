@@ -93,7 +93,11 @@ const DY = WL ? -WL_LIFT : EXTRA;   // alto extra de esta pantalla (Screen.ts): 
 // temblor de cámara: los golpes fuertes se suavizan (Pat, dic 2026) y dejan grietas en la "lente"
 const SHAKE_SOFT_FROM = 0.004;   // hasta aquí la intensidad queda igual
 const SHAKE_MAX = 0.005;         // tope tras suavizar
-const CRACK_FROM = 0.01;         // solo los temblores originalmente extremos dejan grietas
+const CRACK_FROM = 0.01;         // escala de intensidad de las grietas (0 leve … CRACK_FROM+0,01 brutal)
+// Grietas (Pat, 18 dic): ya no salen con cualquier temblor fuerte. Son el AVISO de que falta potencia de giro: chocar o
+// moler una roca/jefe con la palanca baja (POWER_CRACK_LEVER) la agrieta, y la palanca muestra una flecha para subirla.
+// Nunca contra un jefe rojo en fase roja (ahí subirla calienta). Como mucho una cada POWER_CRACK_GAP. También al romperse la broca o el casco.
+const POWER_CRACK_LEVER = 0.7, POWER_CRACK_GAP = 10000, POWER_CRACK_GRIND_MS = 3500;
 const CRACK_MAX = 3, CRACK_HOLD = 900, CRACK_FADE = 1700, CRACK_DEPTH = 78;
 const T = 40, PX = 4, N = T / PX;   // tiles de 40 px con "pixeles" de 4 px (10×10)
 const COLS = 18;                    // 18 × 40 = 720
@@ -1406,6 +1410,11 @@ export default class DigTest extends Phaser.Scene {
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
 				}
 				this.grindRock(rock, rock.dps * dt, time);
+				// moliendo un buen rato con poco giro (no contra el jefe rojo que calienta): grieta de aviso
+				if (!(rock.red && !rock.green) && this.throttle < POWER_CRACK_LEVER) {
+					this.underPowerMs += delta;
+					if (this.underPowerMs >= POWER_CRACK_GRIND_MS) { this.underPowerMs = 0; this.powerCrack(); }
+				} else this.underPowerMs = 0;
 				if (Math.random() < 0.15 + 0.6 * this.throttle) this.sparkFx.explode(1 + Math.round(3 * this.throttle), W / 2 + Phaser.Math.Between(-45, 45), TIP_Y + 4);   // más giro, más chispas
 				// desgaste: moler roca normal casi nada; jefe en fase roja bastante más, y más aún caliente
 				// (la broca diamante del modificador protege la broca mientras dura)
@@ -4777,7 +4786,7 @@ export default class DigTest extends Phaser.Scene {
 		this.steamFx.explode(12, W / 2, TIP_Y - 120);
 		this.recoil = -5 * DP;
 		this.kickCabin(90);
-		this.shakeCam(380, 0.011);
+		this.shakeCam(380, 0.011, true);
 	}
 
 	/**
@@ -5607,7 +5616,7 @@ export default class DigTest extends Phaser.Scene {
 		this.sparkFx.explode(50, W / 2, TIP_Y - 160);
 		this.hullSmokeFx.explode(24, W / 2, TIP_Y - 240);
 		this.kickCabin(120);
-		this.shakeCam(420, 0.011);
+		this.shakeCam(420, 0.011, true);
 		save.flush(this.coins);
 		progress.flush();
 		this.time.delayedCall(1300, () => this.towAway());
@@ -5697,6 +5706,7 @@ export default class DigTest extends Phaser.Scene {
 		if (crit) this.critFx(r, dmg);
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
+		if (!oneShot && !(r.red && !r.green) && this.throttle < POWER_CRACK_LEVER) this.powerCrack();   // choque flojo: falta giro
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
 			this.recoil = -1 * DP;
@@ -7405,7 +7415,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Temblor de cámara suavizado; los golpes extremos dejan grietas en pantalla. */
-	private shakeCam(ms: number, i: number, crack = i >= CRACK_FROM) {
+	private shakeCam(ms: number, i: number, crack = false) {
 		const soft = i <= SHAKE_SOFT_FROM ? i : Math.min(SHAKE_MAX, SHAKE_SOFT_FROM + (i - SHAKE_SOFT_FROM) * 0.25);
 		this.cameras.main.shake(ms, soft);
 		if (crack) this.screenCrack(i);
@@ -7415,12 +7425,26 @@ export default class DigTest extends Phaser.Scene {
 	private crackAt = -9999;
 
 	/** Grietas de vidrio sobre la cámara: aparecen de golpe y se desvanecen en ~2,5 s. */
-	private screenCrack(power: number) {
+	/** Falta potencia de giro: grieta en pantalla (siempre, sin importar la broca) y flecha en la palanca para subirla. */
+	private powerCrack() {
+		const now = this.time.now;
+		if (now - this.powerCrackAt < POWER_CRACK_GAP || this.laserDive || this.exiting) return;
+		this.powerCrackAt = now;
+		this.screenCrack(CRACK_FROM + 0.004, true);
+		const cx = LEVER_X + LEVER_W / 2;
+		const arrow = this.glyph(cx, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0xffd23f, 42).setDepth(40);
+		this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 280, yoyo: true, repeat: 4, onComplete: () => arrow.destroy() });
+		this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
+	}
+	private powerCrackAt = -99999;
+	private underPowerMs = 0;
+
+	private screenCrack(power: number, force = false) {
 		const now = this.time.now;
 		if (this.crackCount >= CRACK_MAX || now - this.crackAt < 350) return;
 		// mejores brocas aguantan más: Acero siempre, Oro 70 %, Cristal 45 %, Magma 25 %, Titanio 18 % … Rubí 5 % (y con menos rayos)
 		const bit = Math.max(0, BITS.findIndex(b => b.id === save.equipped("bit")));
-		if (Math.random() > [1, 0.7, 0.45, 0.25, 0.18, 0.12, 0.08, 0.05][Math.min(bit, 7)]) return;
+		if (!force && Math.random() > [1, 0.7, 0.45, 0.25, 0.18, 0.12, 0.08, 0.05][Math.min(bit, 7)]) return;
 		this.crackAt = now;
 		this.crackCount++;
 		const R = Phaser.Math.Between, F = Phaser.Math.FloatBetween;
