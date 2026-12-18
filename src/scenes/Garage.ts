@@ -4,6 +4,9 @@
 // pinturas en dos columnas a los lados del taladro, 4 tarjetas de mejoras, brocas abajo, "Mundo N" + anuncio (+200) y ajustes.
 // Reparar: tocando el taladro (placa con llave, % y precio al costado): cada toque repara un tramo del casco por monedas, hasta 100 %.
 // También se llega aquí remolcado si el casco llega a 0 (data.tow = la partida en curso): al salir se sigue en el mismo lugar.
+// Primera visita: mini tutorial con manito + cartel corto (traducido): 1) tocar el taladro para repararlo (si está dañado
+// y alcanza), 2) comprar una mejora (la más barata que alcance). No bloquea nada: "Excavar" sigue andando; si se va sin
+// comprar, se repite en la próxima visita. Pasos guardados en Tutorial.ts ("repair", "upgrade").
 // Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
 import { t as tl, upper } from "./I18n";
@@ -56,6 +59,9 @@ export default class Garage extends Phaser.Scene {
 	private repairPill!: Phaser.GameObjects.Graphics;
 	private repairWrench!: Phaser.GameObjects.Graphics;
 	private repairHint: Phaser.GameObjects.GameObject[] = [];
+	private upgHint: Phaser.GameObjects.GameObject[] = [];
+	private tutBanner?: Phaser.GameObjects.Text;
+	private tutStep: "" | "repair" | "upgrade" = "";
 	private hullShown = 1;
 	private coinText!: Phaser.GameObjects.Text;
 	private coinIcon!: Phaser.GameObjects.Image;
@@ -91,7 +97,7 @@ export default class Garage extends Phaser.Scene {
 		this.parked = []; this.raised = [];
 		this.world = this.carry ? this.carry.world : this.tow ? this.tow.world : this.resume ? this.resume.world : 1;
 		this.hullShown = save.hull();
-		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.landed = false; this.adUsed = false; this.adBusy = false;
+		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.upgHint = []; this.tutBanner = undefined; this.tutStep = ""; this.landed = false; this.adUsed = false; this.adBusy = false;
 		poki.gameplayStop();
 		// Poki: llegó al taller y por qué (mundo superado, remolcado, salió desde ajustes, al abrir el juego)
 		poki.measure("garage", this.carry ? "world" : this.tow ? (this.quit ? "quit" : "tow") : this.welcome ? "welcome" : "other", "visit");
@@ -228,7 +234,99 @@ export default class Garage extends Phaser.Scene {
 			wait = 120 + i * 140 + 420;
 		});
 		this.parked = [];
-		if (this.offline > 0) { const n = this.offline; this.offline = 0; this.time.delayedCall(wait + 200, () => this.spillOffline(n)); }
+		if (this.offline > 0) { const n = this.offline; this.offline = 0; this.time.delayedCall(wait + 200, () => this.spillOffline(n)); wait += 3200; }
+		// mini tutorial del taller (después de que las monedas llegaron al contador)
+		this.time.delayedCall(wait + 500, () => this.tutRepair());
+	}
+
+	// ------------------------------------------------------------------ mini tutorial del taller
+
+	/** Paso 1: casco dañado y alcanza para un toque → cartel "¡TOCA PARA REPARAR!" + manito en el taladro. */
+	private tutRepair() {
+		if (!this.scene.isActive()) return;
+		this.ensureTapHand();
+		if (tut.done("repair") || save.hull() >= 0.999 || save.get().coins < save.repairPrice(this.world)) return this.tutUpgrade();
+		this.tutStep = "repair";
+		this.showTutBanner(tl("¡TOCA PARA REPARAR!"));
+		this.repairHand();
+	}
+
+	/** Paso 2: alguna mejora alcanza → cartel "¡MEJORA TU TALADRO!" + tarjeta brillando + manito tocándola. */
+	private tutUpgrade() {
+		if (!this.scene.isActive()) return;
+		this.tutStep = "";
+		// ya compró mejoras antes de que existiera este paso: no hace falta enseñarle
+		if (!tut.done("upgrade") && UPGRADES.some(u => save.level(u.id) > 0)) tut.mark("upgrade");
+		if (tut.done("upgrade")) return this.hideTutBanner();
+		const coins = save.get().coins;
+		let best: UpgCard | null = null, bp = Infinity;
+		for (const c of this.cards) {
+			const p = save.nextPrice(c.id);
+			if (p >= 0 && p <= coins && p < bp) { best = c; bp = p; }
+		}
+		if (!best || !this.textures.exists("tapHand")) return this.hideTutBanner();
+		this.tutStep = "upgrade";
+		this.showTutBanner(tl("¡MEJORA TU TALADRO!"));
+		const { x, y } = best.box, CW = 310, CH = 126;
+		const glow = this.add.graphics().setPosition(x, y).setDepth(39).setBlendMode(Phaser.BlendModes.ADD);
+		glow.lineStyle(10, GOLD, 0.35); glow.strokeRoundedRect(-CW / 2 - 6, -CH / 2 - 6, CW + 12, CH + 12, 30);
+		glow.lineStyle(4, 0xfff3a0, 1); glow.strokeRoundedRect(-CW / 2 - 2, -CH / 2 - 2, CW + 4, CH + 4, 27);
+		this.tweens.add({ targets: glow, alpha: { from: 1, to: 0.25 }, duration: 520, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+		const hx = x + 70, hy = y + 6;
+		const ring = this.add.circle(hx - 14, hy - 22, 26).setStrokeStyle(5, 0xffffff, 0.9).setDepth(40).setAlpha(0);
+		const hand = this.add.image(hx, hy + 30, "tapHand").setOrigin(0.25, 0.05).setDepth(41).setAlpha(0);
+		this.upgHint = [glow, hand, ring];
+		this.tweens.add({ targets: hand, alpha: 1, y: hy, duration: 300 });
+		this.tweens.add({
+			targets: hand, y: hy + 10, scale: 0.9, duration: 220, yoyo: true, repeat: -1, repeatDelay: 500, delay: 400,
+			onYoyo: () => { ring.setAlpha(1).setScale(0.6); this.tweens.add({ targets: ring, scale: 1.3, alpha: 0, duration: 380 }); }
+		});
+	}
+
+	/** La manito se dibuja en DigTest; si se abrió el juego directo en el taller todavía no existe: se dibuja igual aquí. */
+	private ensureTapHand() {
+		if (this.textures.exists("tapHand")) return;
+		const tex = this.textures.createCanvas("tapHand", 56, 56);
+		if (!tex) return;
+		const ctx = tex.getContext();
+		const rows = [".....oo.......", "....owwo......", "....owwo......", "....owwo......", "....owwooo....", "....owwowwooo.",
+			".oo.owwowwowwo", "owwoowwwwwwwwo", "owwwowwwwwwwwo", ".owwwwwwwwwwwo", "..owwwwwwwwwwo", "...owwwwwwwwo.", "....owwwwwwo..", "....oooooooo.."];
+		rows.forEach((row, y) => [...row].forEach((ch, x) => {
+			if (ch === ".") return;
+			ctx.fillStyle = ch === "o" ? "#1a1a1a" : "#ffffff"; ctx.fillRect(x * 4, y * 4, 4, 4);
+		}));
+		tex.refresh();
+		tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+	}
+
+	private clearUpgHint() {
+		this.upgHint.forEach(o => { this.tweens.killTweensOf(o); o.destroy(); });
+		this.upgHint = [];
+	}
+
+	/** Cartel grande y corto (como "MATCH FOR SPEED!") entre el taladro y las tarjetas de mejoras. */
+	private showTutBanner(label: string) {
+		const y = 512 + Math.round(DY / 3) - 34;
+		const old = this.tutBanner;
+		if (old) { this.tweens.killTweensOf(old); old.destroy(); }
+		const t = this.add.text(W / 2, y, label, {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(44), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10, align: "center",
+		}).setOrigin(0.5).setDepth(45);
+		t.setShadow(0, 5, "#000000", 0, true, true);
+		if (t.width > W - 40) t.setScale((W - 40) / t.width);
+		const s1 = t.scaleX;
+		t.setScale(s1 * 2.2).setAlpha(0);
+		this.tweens.add({ targets: t, scale: s1, alpha: 1, duration: 320, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t, y: y - 6, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: 320 });
+		this.tutBanner = t;
+	}
+
+	private hideTutBanner() {
+		const t = this.tutBanner;
+		if (!t) return;
+		this.tutBanner = undefined;
+		this.tweens.killTweensOf(t);
+		this.tweens.add({ targets: t, scale: t.scaleX * 1.5, alpha: 0, y: t.y - 30, duration: 380, ease: "Cubic.easeOut", onComplete: () => t.destroy() });
 	}
 
 	/** "Mientras no estabas": el taladro suelta una pila de monedas que juntó solo y vuelan al contador. */
@@ -525,8 +623,7 @@ export default class Garage extends Phaser.Scene {
 		this.tweens.add({ targets: this.repairWrench, angle: { from: -12, to: 12 }, duration: 600, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.tweens.add({ targets: this.repairBtn, y: y - 6, duration: 900, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.refreshRepair();
-		// primera vez con el casco dañado: la manito toca el taladro (se aprende al reparar)
-		if (save.hull() < 0.999 && !tut.done("repair")) this.time.delayedCall(1300, () => this.repairHand());
+		// primera vez con el casco dañado: la manito toca el taladro (mini tutorial, cuando el taladro ya aterrizó)
 	}
 
 	/** Manito que toca el taladro un par de veces (pista de "tócalo para repararlo"). */
@@ -599,6 +696,7 @@ export default class Garage extends Phaser.Scene {
 		const price = save.repairPrice(this.world);
 		tut.mark("repair");
 		this.clearRepairHint();
+		if (this.tutStep === "repair") { this.tutStep = ""; this.hideTutBanner(); this.time.delayedCall(900, () => this.tutUpgrade()); }
 		sfx.play("pay");
 		this.time.delayedCall(90, () => sfx.play("merge", Math.round(save.hull() * 4)));
 		this.bumpCoins();
@@ -695,6 +793,8 @@ export default class Garage extends Phaser.Scene {
 		if (p < 0) return;
 		if (!save.buyLevel(card.id)) return this.deny(card.box, card.price);
 		poki.measure("upgrade", card.id, "buy");
+		tut.mark("upgrade");
+		if (this.upgHint.length || this.tutStep === "upgrade") { this.tutStep = ""; this.clearUpgHint(); this.hideTutBanner(); }
 		sfx.play("merge");
 		this.bumpCoins();
 		const u = UPGRADES.find(x => x.id === card.id)!;

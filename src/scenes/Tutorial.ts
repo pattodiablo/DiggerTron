@@ -3,7 +3,7 @@
 // Pasos al inicio, en orden: "power" (subir la palanca) → "merge" (fusionar dos gemas iguales).
 // "rock" se aprende al tocar rocas (ya existía la mano de la roca; aquí solo se recuerda).
 // Avisos de una sola vez, cuando aparecen por primera vez: "mod", "bug", "crush", "laser" (Diamante → mega láser),
-// "repair" (taller: tocar el taladro para reparar el casco), "lock" (compró su primer candado: la manito deja de insistir).
+// "repair" (taller: tocar el taladro para reparar el casco), "upgrade" (taller: comprar la 1.ª mejora), "lock" (compró su primer candado: la manito deja de insistir).
 // El núcleo se carga solo (autoCore), así que no hay paso de "gema al núcleo".
 // Dev: tut.reset() desde la consola (window.__tut) vuelve a mostrar todo.
 
@@ -12,7 +12,7 @@ import { poki } from "./Poki";
 
 const KEY = "diggertron.tutorial.v1";
 
-export type TutStep = "power" | "merge" | "rock" | "mod" | "bug" | "crush" | "laser" | "repair" | "lock" | "bossGem";
+export type TutStep = "power" | "merge" | "rock" | "mod" | "bug" | "crush" | "laser" | "repair" | "lock" | "bossGem" | "upgrade";
 
 let done = new Set<TutStep>(load());
 
