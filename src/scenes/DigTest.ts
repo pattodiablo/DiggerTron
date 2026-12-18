@@ -257,6 +257,13 @@ const AUTO_MERGE_WAIT = 14000;      // par disponible (y sin fusiones propias) d
 const AUTO_MERGE_WAIT_PRO = 40000;  // …cuando ya fusionó solo varias veces en esta partida, espera mucho más
 const AUTO_MERGE_PRO = 6;           // fusiones propias para considerarlo "aprendido"
 const AUTO_MERGE_GAP = 25000;       // mínimo entre dos fusiones de ejemplo
+// 1.ª partida (Pat, test con alumnos: al inicio no se entendía qué hacer): antes de su turno, el juego hace una cadena
+// de fusiones de ejemplo (dos Cuarzos → Ámbar, otro par → Ámbar, los dos Ámbar → Jade) y el taladro acelera con cada una,
+// con el cartel "MATCH FOR SPEED!". Un toque del jugador la corta y pasa directo a su par.
+const INTRO_PAIRS: [number, number][] = [[5, 6], [10, 11], [11, 6]];
+const INTRO_FIRST = 1100;           // ms desde el inicio hasta la 1.ª fusión de ejemplo
+const INTRO_GAP = 450;              // pausa entre una fusión de ejemplo y la siguiente
+const INTRO_END = 2300;             // tras la última: el taladro se frena y le toca al jugador
 // modo fácil (EasyMode.ts): tocar una gema la une sola. El juego lo ofrece si nota que el jugador no fusiona:
 const EASY_GATE_FAILS = 3;          // 1.ª fusión obligatoria: arrastres sin lograrla…
 const EASY_GATE_MS = 25000;         // …o este tiempo sin lograrla
@@ -817,6 +824,10 @@ export default class DigTest extends Phaser.Scene {
 	private tutPrefer = -1;
 	// fusión de ejemplo (la hace el juego si el jugador no fusiona)
 	private autoMerge: { a: number; b: number; objs: Phaser.GameObjects.GameObject[] } | null = null;
+	private introDemo = false;         // 1.ª partida: cadena de fusiones de ejemplo antes del turno del jugador
+	private introStep = 0;
+	private introNextAt = 0;
+	private speedBanner?: Phaser.GameObjects.Text;
 	private autoPairSince = 0;         // desde cuándo hay algún par fusionable sin interrupción (0 = no hay)
 	private autoPairSeen = 0;          // última vez que hubo un par
 	private lastOwnMergeAt = 0;        // última fusión hecha por el jugador
@@ -985,7 +996,11 @@ export default class DigTest extends Phaser.Scene {
 		this.tokens = Array(SLOTS + 1).fill(null);
 		// 1.ª partida (aún no fusionó nunca): solo dos gemas iguales y el taladro espera a que las una
 		this.mergeGate = !tut.done("merge") && !data?.resume && !(data && data.world);
-		const start: [number, number, number][] = this.mergeGate ? [[0, 0, 1], [1, 0, 1]] : [[0, 0, 1], [1, 0, 0.5], [5, 0, 0.3]];   // [casillero, tipo, carga]
+		// …pero antes el juego muestra una cadena de fusiones de ejemplo (la compuerta se cierra al terminar)
+		this.introDemo = this.mergeGate; this.introStep = 0; this.introNextAt = 0; this.speedBanner = undefined;
+		if (this.introDemo) this.mergeGate = false;
+		const start: [number, number, number][] = this.introDemo ? [[0, 0, 1], [1, 0, 1], [5, 0, 1], [6, 0, 1], [10, 0, 1], [11, 0, 1]]
+			: [[0, 0, 1], [1, 0, 0.5], [5, 0, 0.3]];   // [casillero, tipo, carga]
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
@@ -1157,7 +1172,7 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
-		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); });
+		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
 		this.input.keyboard!.on("keydown-SPACE", () => this.userThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
 		this.input.keyboard!.on("keydown-UP", () => this.userThrottle(this.throttle + 0.1));
 		this.input.keyboard!.on("keydown-DOWN", () => this.userThrottle(this.throttle - 0.1));
@@ -1459,6 +1474,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 		this.updateTapHelp(time);
 		this.updateTutorial();
+		this.updateIntroDemo(time);
 		this.updateAutoMerge(time);
 		this.updateEasyOffer(time);
 		this.updateDemos(time);
@@ -2571,6 +2587,7 @@ export default class DigTest extends Phaser.Scene {
 	// ---------- arrastre ----------
 
 	private startDrag(i: number, p: Phaser.Input.Pointer) {
+		this.endIntroDemo();                          // el jugador toca: se corta la demostración del inicio
 		if (this.autoMerge) this.cancelAutoMerge();   // el jugador toma el control: se corta la fusión de ejemplo
 		if (this.drag || !this.canDrag(i)) return;
 		const img = this.add.image(p.worldX, p.y, gemKey(this.tokens[i]!.color)).setScale(GS * 1.2).setDepth(80);
@@ -2726,7 +2743,7 @@ export default class DigTest extends Phaser.Scene {
 			const discovering = !this.unlocked[next];
 			this.mergedNow = true;
 			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
-			tut.mark("merge");
+			if (!this.introDemo) tut.mark("merge");   // las fusiones de ejemplo del inicio no cuentan como aprendido
 			if (this.mergeGate) this.time.delayedCall(250, () => this.launchAfterFirstMerge(b));
 			if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
 			else sfx.play("merge", gemStep(next));
@@ -6928,7 +6945,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Cada frame: si toca un paso del tutorial y el jugador no hace nada, la manita lo enseña. */
 	private updateTutorial() {
 		const now = this.time.now;
-		if (this.drag || this.exiting || this.catalog.visible || now < this.tutHintAt) return;
+		if (this.introDemo || this.drag || this.exiting || this.catalog.visible || now < this.tutHintAt) return;
 		const idle = now - Math.max(this.lastInputAt, this.tutHintAt, this.tutStart);
 		const wait = (step: string) => idle >= (this.tutShown.has(step) ? TUT_IDLE : TUT_FIRST);
 
@@ -7006,7 +7023,7 @@ export default class DigTest extends Phaser.Scene {
 			if (!want[id]) this.demoSince.delete(id);
 			else if (!this.demoSince.has(id)) this.demoSince.set(id, time);
 		}
-		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.mergeGate) return;
+		if (this.drag || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.mergeGate || this.introDemo) return;
 		if (time - this.lastInputAt < 250) return;   // no interrumpir un toque
 		// el calor es el único urgente (sobrecalentarse para el taladro): sale enseguida, solo respeta una pausa corta
 		if (want.heat && time >= this.demoUrgentAt) return this.showDemo("heat");
@@ -7070,6 +7087,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.mergeGate) return;
 		this.mergeGate = false;
 		this.firstLaunchAt = this.time.now;
+		this.hideSpeedBanner();
 		const g = this.gateShade; this.gateShade = undefined;
 		if (g) this.tweens.add({ targets: g, alpha: 0, duration: 300, onComplete: () => g.destroy() });
 		this.setThrottle(Math.max(this.throttle, 0.6), true);
@@ -7134,14 +7152,14 @@ export default class DigTest extends Phaser.Scene {
 	private updateEasyOffer(time: number) {
 		if (easy.on) {
 			// recién activado: la manito muestra que basta con tocar (una vez)
-			if (!this.easyTapHinted && !this.drag && !this.autoMerge && time - this.lastInputAt > 1200 && time >= this.tutHintAt) {
+			if (!this.easyTapHinted && !this.introDemo && !this.drag && !this.autoMerge && time - this.lastInputAt > 1200 && time >= this.tutHintAt) {
 				const pair = this.tutMergePair(-1);
 				if (pair) { this.easyTapHinted = true; const r = this.slotRect(pair[0]); this.tutHintAt = time + 1900; this.tapHand(r.cx, r.cy); }
 			}
 			return;
 		}
 		if (easy.asked) return;
-		if (this.drag || this.autoMerge || this.exiting || this.towing || this.laserDive || this.catalog.visible) return;
+		if (this.introDemo || this.drag || this.autoMerge || this.exiting || this.towing || this.laserDive || this.catalog.visible) return;
 		if (this.scene.isActive("Demo") || this.scene.isActive("EasyOffer") || this.alertLevel > 0.2) return;
 		let reason = "";
 		if (this.mergeGate) {
@@ -7193,7 +7211,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** La manito levanta la gema real de `a`, la lleva hasta `b` y las fusiona (con todo el festejo y el impulso). */
-	private startAutoMerge(a: number, b: number) {
+	private startAutoMerge(a: number, b: number, k = 1, done?: () => void) {
 		const t = this.tokens[a];
 		if (!t) return;
 		this.clearTutHand();
@@ -7205,18 +7223,18 @@ export default class DigTest extends Phaser.Scene {
 		const ring = this.add.circle(rb.cx, rb.cy, 34).setStrokeStyle(5, 0x9dff6b, 1).setDepth(84).setAlpha(0);
 		const objs: Phaser.GameObjects.GameObject[] = [gem, hand, ring];
 		this.autoMerge = { a, b, objs };
-		this.tutHintAt = this.time.now + 2000;   // que la manito del tutorial no se cruce
+		this.tutHintAt = this.time.now + 2000 * k;   // que la manito del tutorial no se cruce
 		sfx.play("pickup");
 		// la manito aparece y aprieta la gema; la gema se levanta
-		this.tweens.add({ targets: hand, alpha: 1, y: ra.cy + 6, duration: 260, ease: "Cubic.easeOut" });
-		this.tweens.add({ targets: hand, scale: 1.08, duration: 120, delay: 320 });
-		this.tweens.add({ targets: gem, scale: GS * 1.32, duration: 140, delay: 340, yoyo: true, hold: 60 });
-		this.tweens.add({ targets: ring, alpha: { from: 0, to: 1 }, scale: { from: 1.7, to: 1 }, duration: 300, delay: 420 });
+		this.tweens.add({ targets: hand, alpha: 1, y: ra.cy + 6, duration: 260 * k, ease: "Cubic.easeOut" });
+		this.tweens.add({ targets: hand, scale: 1.08, duration: 120 * k, delay: 320 * k });
+		this.tweens.add({ targets: gem, scale: GS * 1.32, duration: 140 * k, delay: 340 * k, yoyo: true, hold: 60 * k });
+		this.tweens.add({ targets: ring, alpha: { from: 0, to: 1 }, scale: { from: 1.7, to: 1 }, duration: 300 * k, delay: 420 * k });
 		// la lleva hasta la igual
-		const move = { duration: 800, delay: 560, ease: "Sine.easeInOut" };
+		const move = { duration: 800 * k, delay: 560 * k, ease: "Sine.easeInOut" };
 		this.tweens.add({ targets: gem, x: rb.cx, y: rb.cy, ...move });
 		this.tweens.add({ targets: hand, x: rb.cx, y: rb.cy + 6, ...move });
-		this.time.delayedCall(560 + 800, () => {
+		this.time.delayedCall((560 + 800) * k, () => {
 			if (this.autoMerge?.objs !== objs) return;   // cancelada
 			this.autoMerge = null;
 			this.hiddenSlots.delete(a);
@@ -7226,10 +7244,76 @@ export default class DigTest extends Phaser.Scene {
 				this.mergedNow = false;
 				this.lastAutoMergeAt = this.time.now;
 				this.autoSinceOwn++;
+				done?.();
 			}
 			this.updateSlots();
 			this.tweens.add({ targets: hand, scale: 1.25, alpha: 0, duration: 260, delay: 120, onComplete: () => hand.destroy() });
 		});
+	}
+
+	/** 1.ª partida: cartel, cadena de fusiones de ejemplo (el taladro acelera con cada una) y luego el turno del jugador. */
+	private updateIntroDemo(time: number) {
+		if (!this.introDemo || this.autoMerge || this.catalog.visible || this.settingsOpen) return;
+		if (this.introNextAt === 0) { this.introNextAt = this.tutStart + INTRO_FIRST; this.time.delayedCall(250, () => this.showSpeedBanner()); }
+		if (time < this.introNextAt) return;
+		if (this.introStep >= INTRO_PAIRS.length) { this.endIntroDemo(); return; }
+		const [a, b] = INTRO_PAIRS[this.introStep];
+		if (!this.canMergeInto(a, b) || !this.canDrag(a)) { this.endIntroDemo(); return; }
+		const step = this.introStep++;
+		this.introNextAt = Infinity;   // espera a que termine esta fusión
+		this.startAutoMerge(a, b, step === 0 ? 1 : 0.7, () => {
+			// fusión = velocidad: el taladro arranca y acelera más con cada una
+			this.setThrottle(Math.max(this.throttle, 0.45 + 0.15 * step), true);
+			this.pulseSpeedBanner();
+			this.introNextAt = this.time.now + (this.introStep >= INTRO_PAIRS.length ? INTRO_END : INTRO_GAP);
+		});
+	}
+
+	/** Termina la demostración del inicio (sola o porque el jugador tocó) y cierra la compuerta: ahora le toca a él. */
+	private endIntroDemo() {
+		if (!this.introDemo) return;
+		this.introDemo = false;
+		this.cancelAutoMerge();
+		this.autoSinceOwn = 0; this.lastAutoMergeAt = 0;
+		this.mergeGate = true;
+		this.tutStart = this.time.now;   // la manito y la oferta del modo fácil cuentan desde aquí
+		this.boostMs = 0;
+		this.setThrottle(0, true);
+		if (!this.speedBanner) this.showSpeedBanner();
+		this.buildMergeGate();
+	}
+
+	/** Cartel grande "MATCH FOR SPEED!" sobre el tablero; se queda hasta la 1.ª fusión del jugador. */
+	private showSpeedBanner() {
+		if (this.speedBanner || (!this.introDemo && !this.mergeGate)) return;
+		const x = MATCH_X + MATCH_W / 2, y = UI_Y - 110;
+		const t = this.add.text(x, y, tl("¡UNE PARA ACELERAR!"), {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(46), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10, align: "center",
+		}).setOrigin(0.5).setDepth(90);
+		t.setShadow(0, 5, "#000000", 0, true, true);
+		if (t.width > W - 40) t.setScale((W - 40) / t.width);
+		const s1 = t.scaleX;
+		t.setScale(s1 * 2.4).setAlpha(0);
+		this.tweens.add({ targets: t, scale: s1, alpha: 1, duration: 320, ease: "Back.easeOut" });
+		this.tweens.add({ targets: t, y: y - 6, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: 320 });
+		t.setData("s1", s1);
+		this.speedBanner = t;
+	}
+
+	/** Cada fusión de ejemplo: el cartel late. */
+	private pulseSpeedBanner() {
+		const t = this.speedBanner;
+		if (!t) return;
+		const s1 = t.getData("s1") as number;
+		this.tweens.add({ targets: t, scale: s1 * 1.22, duration: 110, yoyo: true, ease: "Quad.easeOut" });
+	}
+
+	private hideSpeedBanner() {
+		const t = this.speedBanner;
+		if (!t) return;
+		this.speedBanner = undefined;
+		this.tweens.killTweensOf(t);
+		this.tweens.add({ targets: t, scale: t.scaleX * 1.5, alpha: 0, y: t.y - 30, duration: 380, ease: "Cubic.easeOut", onComplete: () => t.destroy() });
 	}
 
 	/** El jugador tocó una gema en medio de la fusión de ejemplo: todo vuelve a su lugar. */

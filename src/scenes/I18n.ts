@@ -32,6 +32,7 @@ const DICT: Record<string, string[]> = {
 	"Sí": ["Yes", "Sim", "Oui", "Ja", "Sì", "Evet", "Tak", "Ja", "Да"],
 	"Efectos": ["Sounds", "Efeitos", "Effets", "Effekte", "Effetti", "Efektler", "Efekty", "Effecten", "Звуки"],
 	"Salir": ["Quit", "Sair", "Quitter", "Beenden", "Esci", "Çık", "Wyjdź", "Stoppen", "Выйти"],
+	"¡UNE PARA ACELERAR!": ["MATCH FOR SPEED!", "JUNTE PARA ACELERAR!", "FUSIONNE POUR ACCÉLÉRER !", "VERBINDE FÜR TEMPO!", "UNISCI PER ACCELERARE!", "HIZ İÇİN BİRLEŞTİR!", "ŁĄCZ, BY PRZYSPIESZYĆ!", "COMBINEER VOOR SNELHEID!", "СОЕДИНЯЙ ДЛЯ СКОРОСТИ!"],
 	"Modo fácil": ["Easy mode", "Modo fácil", "Mode facile", "Einfach", "Modalità facile", "Kolay mod", "Tryb łatwy", "Makkelijk", "Лёгкий режим"],
 	"¿Modo fácil?": ["Easy mode?", "Modo fácil?", "Mode facile ?", "Einfacher Modus?", "Modalità facile?", "Kolay mod?", "Tryb łatwy?", "Makkelijke modus?", "Лёгкий режим?"],
 	"Toca una gema y se une sola": ["Tap a gem and it merges by itself", "Toque uma gema e ela se junta sozinha", "Touche une gemme, elle fusionne toute seule", "Tippe auf ein Juwel, es verbindet sich allein", "Tocca una gemma e si unisce da sola", "Bir mücevhere dokun, kendi birleşsin", "Dotknij klejnot, a połączy się sam", "Tik op een edelsteen, hij voegt zelf samen", "Нажми на камень — он сам соединится"],
