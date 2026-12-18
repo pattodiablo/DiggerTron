@@ -1057,7 +1057,7 @@ export default class DigTest extends Phaser.Scene {
 		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];
 		this.lockCanPrev = Array(SLOTS).fill(false); this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
-		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
+		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = []; this.slotSil = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.gemTopSeen = -1; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
