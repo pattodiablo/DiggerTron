@@ -650,9 +650,9 @@ const coinPieces = (n: number): number[] => {
 const pileKey = (v: number) => v <= 1 ? "coin" : "coinBig";
 /** El tamaño dice cuánto vale (pedido de Pat): 1 → ×1, 5 → ×1,2, 10 → ×1,3, 50 → ×1,5, 100 → ×1,6, 1000+ → ×1,9. */
 const coinScale = (v: number) => v <= 1 ? 1 : Math.min(1.9, 1 + 0.3 * Math.log10(v));
-const SPEED_BARS = [
-	{ color: 0x8bd35f, h: 54 }, { color: 0xe6bb35, h: 76 }, { color: 0xd23b22, h: 100 },
-];
+// Velocímetro de barritas (Pat, 18 dic): una barrita por nivel de gema (20), en escalera. Solo se encienden las de los
+// niveles ya conseguidos en la partida (color de esa gema); las demás quedan apagadas. Palanca a fondo = todas las habilitadas.
+const SPEED_N = 20, SPEED_BW = 4, SPEED_GAP = 1, SPEED_HMIN = 22;
 
 interface Band {
 	name: string; from: number;
@@ -733,8 +733,13 @@ export default class DigTest extends Phaser.Scene {
 	private speedFeel = 0;              // 0..1: qué tan rápido "se siente" (líneas, temblor, polvo)
 	private topMarker = 0;              // m/s máximos con el núcleo actual (marca en el velocímetro)
 	private topMarkerShown = 0;
+	private speedWellG!: Phaser.GameObjects.Graphics;
+	private speedWellsFor = -2;
+	private speedBarFlashAt = -9999;
+	private speedBarFlashI = -1;
 	private throttle = 0;               // 0..1
 	private autoUpTo = 1;               // hasta dónde sube sola la palanca (1 = a fondo; AUTO_TARGET = tras gema nueva)
+	private gemTopSeen = -1;            // gema más alta vista en la partida: marca la velocidad máxima (Pat, 18 dic)
 	private gearDropAt = 0;             // cuándo una gema nueva bajó la palanca (para subirla sola si nadie la toca)
 	private lastThrottle = 1;
 	private leverDrag = false;
@@ -1024,7 +1029,7 @@ export default class DigTest extends Phaser.Scene {
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
-		this.throttle = 0; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
+		this.throttle = 0; this.gemTopSeen = -1; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
@@ -1325,6 +1330,7 @@ export default class DigTest extends Phaser.Scene {
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
 		const core = this.tokens[CORE];
+		this.updateGemTop();
 		const moving = this.drilling && core !== null && !this.exiting && !this.towing && !this.mergeGate;
 		// sin combustible no muele, pero avanza despacio hasta la próxima roca (nunca se queda parado del todo)
 		const creeping = this.drilling && !this.mergeGate && core === null && !this.exiting && !this.towing && !this.laserDive && !this.blockingRockTouching();
@@ -1332,7 +1338,7 @@ export default class DigTest extends Phaser.Scene {
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
 		// líneas a tope solo con la palanca arriba (Pat, 16 dic): a media palanca se ven como mucho a medias
-		const leverFeel = 0.35 + 0.65 * (core ? leverSpeed(this.throttle, core.color) : this.throttle);
+		const leverFeel = 0.35 + 0.65 * (core ? leverSpeed(this.throttle, this.speedGem()) : this.throttle);
 		const feel = Math.min(1, Math.min(leverFeel, Math.max(0, (this.speedShown - 4) / 14)) + (boosting ? 0.5 : 0));
 		this.speedFeel += (feel - this.speedFeel) * Math.min(1, dt * 3);
 		this.warp?.update(dt, moving ? this.speedFeel : 0);
@@ -1371,7 +1377,8 @@ export default class DigTest extends Phaser.Scene {
 			this.drill.x = W / 2 + Phaser.Math.Between(-1, 1);
 			this.drill.y = this.dropY;
 		} else if (moving) {
-			const adv = (BASE_SPEED * leverSpeed(this.throttle, core!.color) * corePower(core!.color) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			const sg = this.speedGem();
+			const adv = (BASE_SPEED * leverSpeed(this.throttle, sg) * corePower(sg) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -2959,25 +2966,29 @@ export default class DigTest extends Phaser.Scene {
 		this.shakeCam(160, 0.004);
 	}
 
-	/** Si cambia la gema del núcleo, la palanca se reajusta para que la velocidad no salte. */
+	/** Pat (18 dic): la velocidad ya no depende de la gema del núcleo sino de la más alta vista; la palanca no se mueve. */
 	private rescaleLeverOnCoreChange() {
 		const core = this.tokens[CORE];
-		if (!core || core.color === this.lastCoreType) return;
-		const k = corePower(this.lastCoreType) / corePower(core.color);
-		const prevType = this.lastCoreType;
-		this.lastCoreType = core.color;
-		if (this.throttle <= 0) return;
-		// misma velocidad con la curva de la palanca de cada gema
-		this.setThrottle(Math.pow(leverSpeed(this.throttle, prevType) * k, 1 / leverExp(core.color)));
-		if (k < 1) {
-			this.gearDropAt = this.time.now;
-			this.gearUp(1 / k);
-			// más potente: la palanca baja y se invita a subirla
-			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
-			const arrow = this.glyph(LEVER_X + LEVER_W / 2, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0x7ff6ff, 38).setDepth(40);
-			this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 300, yoyo: true, repeat: 3,
-				onComplete: () => arrow.destroy() });
-		}
+		if (core) this.lastCoreType = core.color;
+	}
+
+	/** Gema con la que se calcula la velocidad máxima: la más alta que apareció en la partida (o la del núcleo, si es mayor). */
+	private speedGem() { return Math.max(this.gemTopSeen, this.tokens[CORE]?.color ?? 0); }
+
+	/** Sigue la gema más alta (tablero + núcleo). Una gema de nivel nuevo sube la velocidad máxima con un tirón. */
+	private updateGemTop() {
+		let top = -1;
+		for (const t of this.tokens) if (t && t.color > top) top = t.color;
+		if (top <= this.gemTopSeen) return;
+		const prev = this.gemTopSeen;
+		this.gemTopSeen = top;
+		if (prev >= 0 && !this.mergeGate) this.onNewTopGem(prev, top);
+	}
+
+	/** Nueva velocidad máxima: cartel ×N junto al velocímetro y empujón (lo visual del medidor va aparte). */
+	private onNewTopGem(prev: number, top: number) {
+		this.gearUp(corePower(top) / corePower(prev));
+		for (let i = prev + 1; i <= Math.min(top, SPEED_N - 1); i++) this.time.delayedCall((i - prev - 1) * 180, () => this.speedBarFx(i));
 	}
 
 	/** Boost corto al fusionar: más largo cuanto mayor la gema creada; se acumula. */
@@ -6754,22 +6765,18 @@ export default class DigTest extends Phaser.Scene {
 
 	private speedBarRect(i: number) {
 		const { x, y, w, h } = SPEEDO;
-		const bw = 30, gap = 8, x0 = x + (w - (bw * 3 + gap * 2)) / 2;
-		const bottom = y + h - 16;
-		return { x: x0 + i * (bw + gap), y: bottom - SPEED_BARS[i].h, w: bw, h: SPEED_BARS[i].h };
+		const total = SPEED_N * SPEED_BW + (SPEED_N - 1) * SPEED_GAP, x0 = Math.round(x + (w - total) / 2);
+		const bottom = y + h - 16, hMax = h - 16 - 56;
+		const bh = Math.round(SPEED_HMIN + (hMax - SPEED_HMIN) * i / (SPEED_N - 1));
+		return { x: x0 + i * (SPEED_BW + SPEED_GAP), y: bottom - bh, w: SPEED_BW, h: bh };
 	}
 
 	private buildSpeedometer() {
 		const { x, y, w, h } = SPEEDO;
 		const g = this.add.graphics().setDepth(30);
 		this.drawPanel(g, x, y, w, h, 18);
-		// ranuras oscuras de las barras
-		for (let i = 0; i < 3; i++) {
-			const r = this.speedBarRect(i);
-			g.fillStyle(UI_WELL_LIP, 1); g.fillRoundedRect(r.x - 1, r.y - 1, r.w + 2, r.h + 3, 6);
-			g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(r.x, r.y, r.w, r.h, 5);
-			g.fillStyle(SLOT, 1); g.fillRoundedRect(r.x + 2, r.y + 3, r.w - 4, r.h - 5, 4);
-		}
+		this.speedWellG = this.add.graphics().setDepth(30.2);
+		this.speedWellsFor = -2;
 		this.speedNeedle = this.add.graphics().setDepth(31);
 		this.speedText = this.add.text(x + w / 2, y + 30, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(26), color: "#ffffff", align: "center",
@@ -6779,46 +6786,73 @@ export default class DigTest extends Phaser.Scene {
 		this.boostRing = this.add.graphics().setDepth(32);
 	}
 
+	/** Ranuras de las barritas: las habilitadas con borde del color de su gema, las bloqueadas apenas marcadas. */
+	private drawSpeedWells() {
+		const top = this.gemTopSeen;
+		if (this.speedWellsFor === top) return;
+		this.speedWellsFor = top;
+		const g = this.speedWellG; g.clear();
+		for (let i = 0; i < SPEED_N; i++) {
+			const r = this.speedBarRect(i);
+			if (i <= top) {
+				g.fillStyle(lvColor(i), 0.45); g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+				g.fillStyle(UI_EDGE_DARK, 1); g.fillRect(r.x, r.y, r.w, r.h);
+			} else {
+				g.fillStyle(UI_EDGE_DARK, 0.55); g.fillRect(r.x, r.y + r.h - 4, r.w, 4);   // bloqueada: solo un piso gris
+				g.fillStyle(UI_WELL_LIP, 0.35); g.fillRect(r.x, r.y, r.w, r.h - 5);
+			}
+		}
+	}
+
+	/** Barrita nueva (gema de nivel nuevo): se enciende con destello blanco y estrellitas de su color. */
+	private speedBarFx(i: number) {
+		const r = this.speedBarRect(Math.min(i, SPEED_N - 1));
+		const cx = r.x + r.w / 2, cy = r.y + r.h / 2, color = lvColor(i);
+		const flash = this.add.rectangle(cx, cy, r.w + 6, r.h + 10, 0xffffff, 1).setDepth(33).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: flash, scaleX: 3, alpha: 0, duration: 600, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+		const beam = this.add.rectangle(cx, r.y, r.w + 2, 4, color, 1).setDepth(33);
+		this.tweens.add({ targets: beam, y: r.y - 26, alpha: 0, duration: 700, repeat: 1, onComplete: () => beam.destroy() });
+		this.starFx.setParticleTint(color);
+		this.starFx.explode(8, cx, r.y);
+		this.speedBarFlashAt = this.time.now;
+		this.speedBarFlashI = i;
+	}
+
 	private drawSpeedometer(time: number, boosting: boolean) {
 		const { max } = SPEEDO;
 		let v = Math.max(0, this.speedShown);
 		if (v < 0.05) v = 0;
+		this.drawSpeedWells();
 		const g = this.speedNeedle;
 		g.clear();
-		const seg = max / 3;
-		for (let i = 0; i < 3; i++) {
-			const r = this.speedBarRect(i);
-			let f = Phaser.Math.Clamp((v - i * seg) / seg, 0, 1);
-			if (f > 0 && v > 0) f = Math.min(1, f + Math.sin(time / 30 + i) * 0.03);   // tiembla un poco al moverse
-			if (f <= 0.02) continue;
-			const fh = Math.max(r.w - 4, (r.h - 5) * f);
-			const top = r.y + 3 + (r.h - 5) - fh;
-			g.fillStyle(SPEED_BARS[i].color, 1);
-			g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
-			g.fillStyle(0xffffff, 0.35);                       // brillo lateral
-			g.fillRoundedRect(r.x + 6, top + 4, 5, Math.max(2, fh - 10), 2);
-			// sobre velocidad / boost: la barra roja destella
-			if (i === 2 && (v > max || boosting) && Math.floor(time / 90) % 2 === 0) {
-				g.fillStyle(0xffffff, 0.35);
-				g.fillRoundedRect(r.x + 2, top, r.w - 4, fh, Math.min(4, fh / 2));
-			}
-		}
-		// marca: la velocidad máxima posible con este núcleo (palanca al 100 %, sin boost)
+		// velocidad máxima con la palanca a fondo (sin turbo): llena todas las barritas habilitadas
 		const core = this.tokens[CORE];
 		const band = BANDS[bandIndexForRow(Math.floor(this.depthPx / T))];
-		this.topMarker = core ? BASE_SPEED * corePower(core.color) / band.hardness / T : 0;
+		this.topMarker = core ? BASE_SPEED * corePower(this.speedGem()) / band.hardness / T : 0;
 		this.topMarkerShown += (this.topMarker - this.topMarkerShown) * 0.08;
-		if (this.topMarkerShown > 0.3) {
-			const mv = Math.min(this.topMarkerShown, max * 1.02);
-			const bi = Math.min(2, Math.floor(mv / seg));
-			const r = this.speedBarRect(bi);
-			const f = Phaser.Math.Clamp((mv - bi * seg) / seg, 0, 1);
-			const my = r.y + 3 + (r.h - 5) * (1 - f);
-			g.fillStyle(0xffffff, 0.95);
-			g.fillRect(r.x - 3, my - 1, r.w + 6, 3);
-			g.fillTriangle(r.x - 9, my - 6, r.x - 9, my + 6, r.x - 2, my);
+		const lit = Math.max(1, Math.min(SPEED_N, this.gemTopSeen + 1));
+		// cuántas barritas se llenan: proporción de la máxima; con turbo se pasa y asoma la siguiente (todavía bloqueada)
+		const ratio = this.topMarkerShown > 0.3 ? v / this.topMarkerShown : 0;
+		const fill = Math.min(lit + (boosting ? 1 : 0), ratio * lit);
+		const sinceNew = time - this.speedBarFlashAt;
+		for (let i = 0; i < SPEED_N; i++) {
+			if (i >= Math.ceil(fill - 0.001)) break;
+			const r = this.speedBarRect(i);
+			let f = Phaser.Math.Clamp(fill - i, 0, 1);
+			if (f > 0 && v > 0) f = Math.min(1, f + Math.sin(time / 30 + i) * 0.05);   // tiembla un poco al moverse
+			if (f <= 0.05) continue;
+			const fh = Math.max(2, r.h * f);
+			const locked = i >= lit;
+			const c = locked ? 0xffd23f : lvColor(i);
+			g.fillStyle(c, locked ? (Math.floor(time / 90) % 2 ? 0.9 : 0.35) : 1);
+			g.fillRect(r.x, r.y + r.h - fh, r.w, fh);
+			g.fillStyle(0xffffff, 0.35); g.fillRect(r.x, r.y + r.h - fh, 1, fh);   // brillo lateral
+			// turbo: las encendidas destellan; la nueva brilla un rato
+			if ((boosting && Math.floor(time / 90) % 2 === 0) || (i === this.speedBarFlashI && sinceNew < 1500 && Math.floor(time / 110) % 2 === 0)) {
+				g.fillStyle(0xffffff, 0.5); g.fillRect(r.x, r.y + r.h - fh, r.w, fh);
+			}
 		}
-		const color = boosting ? 0xffd23f : v > max * 2 / 3 ? 0xff8a70 : 0xffffff;
+		const color = boosting ? 0xffd23f : ratio > 0.97 ? 0xff8a70 : 0xffffff;
 		const num = v < 10 ? v.toFixed(1) : String(Math.round(v));
 		this.speedText.setText(`${num} m/s`).setColor(css(color))
 			.setFontSize(fs(num.length > 3 || boosting ? 22 : 26));
