@@ -215,6 +215,7 @@ const corePower = (t: number) => Math.pow(CORE_SPEED_GROWTH, t);
 // ×1,1 por nivel (Lv.1 3,3 m/s, Lv.5 4,8, Lv.9 7, Lv.13 10, Lv.20 20 en tierra). El daño de los choques no cambia
 // (rockImpact convierte la velocidad a la escala de antes).
 const SPEED_GROWTH = 1.1;
+const LEVER_IMPACT_MIN = 0.35;      // choque con la palanca al mínimo: 35 % de la fuerza que con la palanca a fondo
 const speedPower = (t: number) => Math.pow(SPEED_GROWTH, t);
 // las rocas siguen la curva antigua (+25 % por escalón) para no romper su balance
 const rockPower = (t: number) => 1 + 0.25 * t;
@@ -1346,7 +1347,7 @@ export default class DigTest extends Phaser.Scene {
 		if (boosting) this.boostMs = Math.max(0, this.boostMs - delta);
 		// sensación de velocidad: 0 a ~4 m/s nada; crece hasta ~18 m/s (y el boost la empuja al máximo)
 		// líneas a tope solo con la palanca arriba (Pat, 16 dic): a media palanca se ven como mucho a medias
-		const leverFeel = 0.35 + 0.65 * (core ? leverSpeed(this.throttle, this.speedGem()) : this.throttle);
+		const leverFeel = 1;   // la palanca ya no da velocidad (Pat, 18 dic): las líneas siguen solo a la velocidad real
 		const feel = Math.min(1, Math.min(leverFeel, Math.max(0, (this.speedShown - 4) / 14)) + (boosting ? 0.5 : 0));
 		this.speedFeel += (feel - this.speedFeel) * Math.min(1, dt * 3);
 		this.warp?.update(dt, moving ? this.speedFeel : 0);
@@ -1386,8 +1387,10 @@ export default class DigTest extends Phaser.Scene {
 			this.drill.y = this.dropY;
 		} else if (moving) {
 			const sg = this.speedGem();
-			// Pat (18 dic): nunca más rápido que lo desbloqueado. El turbo ya no multiplica: lleva la palanca efectiva a fondo un rato
-			const adv = (BASE_SPEED * leverSpeed(boosting ? 1 : this.throttle, sg) * speedPower(sg) * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			// Pat (18 dic): la palanca "power" es la POTENCIA DE GIRO de la broca, no la velocidad. El avance lo dan solo las
+			// gemas (máxima desbloqueada, sin Diamantes); la palanca en 0 apaga. A fondo: más daño a rocas/jefes (choque y
+			// molienda), la broca gira más rápido y saca más chispas, pero calienta contra jefes, gasta broca y combustible.
+			const adv = (BASE_SPEED * speedPower(sg) * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -1403,6 +1406,7 @@ export default class DigTest extends Phaser.Scene {
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
 				}
 				this.grindRock(rock, rock.dps * dt, time);
+				if (Math.random() < 0.15 + 0.6 * this.throttle) this.sparkFx.explode(1 + Math.round(3 * this.throttle), W / 2 + Phaser.Math.Between(-45, 45), TIP_Y + 4);   // más giro, más chispas
 				// desgaste: moler roca normal casi nada; jefe en fase roja bastante más, y más aún caliente
 				// (la broca diamante del modificador protege la broca mientras dura)
 				if (!buffed) this.wearBit((rock.red && !rock.green ? BIT_GRIND_RED * (1 + 2 * this.heat) : BIT_GRIND) * this.throttle * dt);
@@ -4687,7 +4691,7 @@ export default class DigTest extends Phaser.Scene {
 	private animateRig(time: number, dt: number, active: boolean, power: number) {
 		const snap = (v: number) => Math.round(v / DP) * DP;      // moverse en píxeles enteros del pixel art
 		// broca: gira con inercia según palanca × potencia (más rápido al moler)
-		const target = active ? Math.min(2.6, this.throttle * (1 + Math.log2(power) * 0.45) * (this.grinding ? 1.5 : 1)) : 0;
+		const target = active ? Math.min(3, (0.25 + 1.5 * this.throttle) * (1 + Math.log2(power) * 0.3) * (this.grinding ? 1.5 : 1)) : 0;   // la palanca = giro
 		this.bitSpin += (target - this.bitSpin) * Math.min(1, dt * (target > this.bitSpin ? 5 : 1.6));
 		this.bitPhase += this.bitSpin * 22 * dt;
 		this.rigBit.setFrame(`broca_${Math.floor(this.bitPhase) % BIT_FRAMES}`);
@@ -5682,6 +5686,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Primer contacto: la velocidad que traía el taladro se convierte en daño. */
 	private rockImpact(r: Rock, speed: number) {
 		speed *= corePower(this.speedGem()) / speedPower(this.speedGem());   // daño de choque en la escala de velocidad de antes
+		speed *= LEVER_IMPACT_MIN + (1 - LEVER_IMPACT_MIN) * this.throttle;   // la potencia de giro (palanca) pega más fuerte
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
