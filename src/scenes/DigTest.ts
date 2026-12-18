@@ -2565,7 +2565,7 @@ export default class DigTest extends Phaser.Scene {
 		const pair = this.tutMergePair(learned ? -1 : this.tutPrefer);
 		const key = pair ? pair.join(",") : "";
 		if (key !== this.pairKey) { this.pairKey = key; this.pairSince = Math.max(this.pairSince, time - PAIR_HINT_MS / 2); }
-		const hintPair = pair && !this.drag && (!learned || time - this.pairSince > PAIR_HINT_MS) ? pair : null;
+		const hintPair = pair && !this.drag && !this.mergeGate && (!learned || time - this.pairSince > PAIR_HINT_MS) ? pair : null;   // en la compuerta ya la marca el marco
 		// arrastrando: las gemas iguales (donde se puede fusionar) laten en verde
 		const dragColor = this.drag ? this.tokens[this.drag.from]?.color ?? -1 : -1;
 		for (let i = 0; i <= CORE; i++) {
@@ -4675,12 +4675,17 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Mano que toca sobre el punto (con el anillo de tapHint): enseña que se puede tocar. */
+	/** Manito que toca tres veces: un solo anillo fino que se abre con cada toque (Pat: la señal se veía sobrecargada). */
 	private tapHand(x: number, y: number) {
-		this.tapHint(x, y, 0xfff2a8);
+		this.clearTutHand();   // nunca dos manitos (ni sus anillos) encima
 		const hand = this.add.image(x, y + 18, "tapHand").setOrigin(0.4, 0).setDepth(85).setAlpha(0);
+		const ring = this.add.circle(x, y, 26).setStrokeStyle(3, 0xffffff, 1).setDepth(84).setAlpha(0);
+		const objs: Phaser.GameObjects.GameObject[] = [hand, ring];
+		this.tutObjs = objs;
 		this.tweens.add({ targets: hand, alpha: 1, duration: 150 });
 		this.tweens.add({ targets: hand, y, scaleX: 0.9, scaleY: 0.9, duration: 200, delay: 250, yoyo: true, hold: 120, repeat: 2, repeatDelay: 180,
-			onComplete: () => this.tweens.add({ targets: hand, alpha: 0, duration: 200, onComplete: () => hand.destroy() }) });
+			onYoyo: () => { ring.setScale(0.8).setAlpha(0.9); this.tweens.add({ targets: ring, scale: 1.6, alpha: 0, duration: 380, ease: "Cubic.easeOut" }); },
+			onComplete: () => this.tweens.add({ targets: hand, alpha: 0, duration: 200, onComplete: () => this.clearTutHand(objs) }) });
 	}
 
 	/** Borde rojo latiendo mientras una roca roja (aún no verde) está cerca o se está moliendo. */
@@ -7130,7 +7135,7 @@ export default class DigTest extends Phaser.Scene {
 			if (since < after || now - this.tutHintAt < (this.mergeGate ? 500 : TUT_MERGE_GAP)) return;
 			this.tutShown.add("merge"); this.tutLast = "merge";
 			const a = this.slotRect(mergePair[0]), b = this.slotRect(mergePair[1]);
-			if (easy.on) this.tapHand(a.cx, a.cy);   // modo fácil: basta con tocarla
+			if (easy.on) { this.tapHand(a.cx, a.cy); this.tutHintAt = now + 2400; }   // modo fácil: basta con tocarla (sin apilar manitos)
 			else this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[mergePair[0]]!.color);
 			return;
 		}
