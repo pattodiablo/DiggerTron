@@ -730,8 +730,14 @@ export default class Garage extends Phaser.Scene {
 			bg.lineStyle(3, EDGE, 0.75); bg.strokeRoundedRect(L, T, CW, CH, 26);
 			// marco del icono (borde cobre, como el boceto)
 			bg.lineStyle(3, COPPER, 1); bg.strokeRoundedRect(L + 16, T + 12, 66, CH - 24, 22);
-			const icon = this.add.graphics().setPosition(L + 49, 0).setScale(0.78);
-			this.drawUpgIcon(icon, u.id, u.color);
+			let icon: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image;
+			if (u.id === "luck" && this.textures.exists("laserIcon")) {
+				// láser: icono dibujado por Pat
+				icon = this.add.image(L + 49, 0, "laserIcon").setDisplaySize(62, 62);
+			} else {
+				icon = this.add.graphics().setPosition(L + 49, 0).setScale(0.78);
+				this.drawUpgIcon(icon, u.id, u.color);
+			}
 			const name = this.add.text(L + 96, T + 12, tl(u.name), txt(24, "#ffffff")).setOrigin(0, 0);
 			const eff = this.add.text(-L - 16, T + 12, "", txt(24, "#ffffff")).setOrigin(1, 0);
 			const pips = this.add.graphics().setPosition(L + 98, T + 56);

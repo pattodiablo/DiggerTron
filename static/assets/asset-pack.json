@@ -27,6 +27,11 @@
                 "key": "checkIcon"
             },
             {
+                "url": "assets/laser_icon.png",
+                "type": "image",
+                "key": "laserIcon"
+            },
+            {
                 "type": "atlas",
                 "key": "vehiculo",
                 "textureURL": "assets/vehiculo/vehiculo.png",
