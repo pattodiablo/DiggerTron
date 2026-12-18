@@ -535,7 +535,9 @@ const LASER_BRAKE_MS = 700;         // al disparar, primero frena solo (la palan
 const LASER_COUNT = 3, LASER_COUNT_MS = 650;   // …cuenta regresiva 3-2-1…
 const LASER_WINDUP_MS = 420;        // …dispara (el rayo se ve antes de que el taladro caiga por el hueco)
 const LASER_ACCEL = 6000, LASER_MAX_V = 2000;   // px/s² y px/s de la caída
-const LASER_BOSS = 0.35, LASER_FINAL = 0.34;     // vida que quita a un jefe rojo / al guardián (× mejora Láser)
+const LASER_BOSS = 0.35, LASER_FINAL = 0.34;     // vida mínima que quita a un jefe rojo / al guardián (× mejora Láser)
+// Pat, 18 dic: el láser revienta de un disparo a los jefes rocosos del mundo 1; en los mundos siguientes el jefe
+// tiene más vida (× WORLD_HP_GROWTH por mundo) y hacen falta mejoras de Láser para seguir tumbándolos de un tiro.
 const LASER_FINAL_FILL = 3;         // apoyado en el guardián, el láser se carga ×3 más rápido (30 s)
 const LASER_BURN_MS = 1500;         // el rayo se queda quemando al guardián este tiempo…
 const LASER_BURN_TICKS = 10;        // …en tantos golpes
@@ -3900,7 +3902,7 @@ export default class DigTest extends Phaser.Scene {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
 				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1), beam, d.prev); return; }
-				this.damageRock(boss, LASER_BOSS * upg.laser(), LASER_COLOR, true);
+				this.damageRock(boss, this.laserBossFrac(), LASER_COLOR, true);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
 			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
@@ -3909,6 +3911,12 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.killTweensOf(beam);
 			this.tweens.add({ targets: beam, scaleX: 0, alpha: 0, delay: d.boss ? 250 : 80, duration: 220, ease: "Cubic.easeIn", onComplete: () => beam.destroy() });
 		}
+	}
+
+	/** Vida que el láser le quita a un jefe rocoso: toda en el mundo 1 (de un disparo); después baja con la vida del mundo
+	 *  y la sube la mejora Láser (nunca menos que LASER_BOSS). */
+	private laserBossFrac() {
+		return Math.max(LASER_BOSS, 1 / this.worldHp()) * upg.laser();
 	}
 
 	/** El taladro está apoyado en el guardián final. */
