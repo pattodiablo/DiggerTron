@@ -659,7 +659,7 @@ const pileKey = (v: number) => v <= 1 ? "coin" : "coinBig";
 const coinScale = (v: number) => v <= 1 ? 1 : Math.min(1.9, 1 + 0.3 * Math.log10(v));
 // Velocímetro de barritas (Pat, 18 dic): una barrita por nivel de gema (20), en escalera. Solo se encienden las de los
 // niveles ya conseguidos en la partida (color de esa gema); las demás quedan apagadas. Palanca a fondo = todas las habilitadas.
-const SPEED_N = 20, SPEED_BW = 4, SPEED_GAP = 1, SPEED_HMIN = 22;
+const SPEED_N = GEM_TYPES.length - 1, SPEED_BW = 4, SPEED_GAP = 1, SPEED_HMIN = 22;
 
 interface Band {
 	name: string; from: number;
@@ -2981,12 +2981,13 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Gema con la que se calcula la velocidad máxima: la más alta que apareció en la partida (o la del núcleo, si es mayor). */
-	private speedGem() { return Math.max(this.gemTopSeen, this.tokens[CORE]?.color ?? 0); }
+	private speedGem() { const c = this.tokens[CORE]?.color ?? 0; return Math.max(0, this.gemTopSeen, c < FINAL_GEM ? c : 0); }
 
 	/** Sigue la gema más alta (tablero + núcleo). Una gema de nivel nuevo sube la velocidad máxima con un tirón. */
 	private updateGemTop() {
 		let top = -1;
-		for (const t of this.tokens) if (t && t.color > top) top = t.color;
+		// el Diamante es munición del láser (el 1.er jefe lo regala): no cuenta para la velocidad (Pat, 18 dic)
+		for (const t of this.tokens) if (t && t.color < FINAL_GEM && t.color > top) top = t.color;
 		if (top <= this.gemTopSeen) return;
 		const prev = this.gemTopSeen;
 		this.gemTopSeen = top;
