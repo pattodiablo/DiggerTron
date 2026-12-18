@@ -1378,7 +1378,8 @@ export default class DigTest extends Phaser.Scene {
 			this.drill.y = this.dropY;
 		} else if (moving) {
 			const sg = this.speedGem();
-			const adv = (BASE_SPEED * leverSpeed(this.throttle, sg) * corePower(sg) * boostMul * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			// Pat (18 dic): nunca más rápido que lo desbloqueado. El turbo ya no multiplica: lleva la palanca efectiva a fondo un rato
+			const adv = (BASE_SPEED * leverSpeed(boosting ? 1 : this.throttle, sg) * corePower(sg) * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -6833,7 +6834,7 @@ export default class DigTest extends Phaser.Scene {
 		const lit = Math.max(1, Math.min(SPEED_N, this.gemTopSeen + 1));
 		// cuántas barritas se llenan: proporción de la máxima; con turbo se pasa y asoma la siguiente (todavía bloqueada)
 		const ratio = this.topMarkerShown > 0.3 ? v / this.topMarkerShown : 0;
-		const fill = Math.min(lit + (boosting ? 1 : 0), ratio * lit);
+		const fill = Math.min(lit, ratio * lit);   // nunca pasa de las barritas desbloqueadas
 		const sinceNew = time - this.speedBarFlashAt;
 		for (let i = 0; i < SPEED_N; i++) {
 			if (i >= Math.ceil(fill - 0.001)) break;
