@@ -815,6 +815,10 @@ export default class DigTest extends Phaser.Scene {
 	private coreGlass!: Phaser.GameObjects.Graphics;      // vidrio sobre la gema del núcleo (no se toca)
 	private coreGlassShine!: Phaser.GameObjects.Graphics; // destello del vidrio (tink / al pasar una gema)
 	private coreGlassHover = false;
+	private slotSil: Phaser.GameObjects.Image[] = [];   // siluetas brillantes de las gemas iguales al arrastrar
+	private coreShade!: Phaser.GameObjects.Rectangle;   // arrastrando: el núcleo se ve cerrado (más oscuro)
+	private trickleMs = 0;                               // estelas que anuncian la próxima gema del núcleo
+	private streakSide = 1;
 	private gemsWithoutPair = 0;
 	private unlocked: boolean[] = [];
 	private unlockRow: number[] = [];    // fila (m) en que se descubrió cada gema
@@ -1470,6 +1474,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateLocks(time);
 		if (moving && !stalled && !this.laserDive) this.tickFreeLock(delta);
 		this.autoCore(delta);
+		this.updateCoreTrickle(delta);
 		this.rescueCheck(delta);
 		this.rescaleLeverOnCoreChange();
 
@@ -2371,6 +2376,8 @@ export default class DigTest extends Phaser.Scene {
 			this.drawWell(g, r.x, r.y, r.w, r.h, 14);
 			this.slotGlow.push(this.add.circle(r.cx, r.cy, 34, 0xffffff, 0).setDepth(30.5).setBlendMode(Phaser.BlendModes.ADD));
 			this.slotDim.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(GS).setAlpha(0.22).setDepth(31).setVisible(false));
+			this.slotSil.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(GS * 1.22).setDepth(31.5).setVisible(false)
+				.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL).setBlendMode(Phaser.BlendModes.ADD));
 			this.slotFill.push(this.add.image(r.cx, r.cy, gemKey(0)).setScale(GS).setDepth(32).setVisible(false));
 			this.slotText.push(this.add.text(r.x + r.w - 6, r.y + r.h - 4, "", {
 				fontFamily: FONT, fontStyle: "bold", fontSize: fs(15), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
@@ -2403,6 +2410,10 @@ export default class DigTest extends Phaser.Scene {
 
 		this.slotFrameG = this.add.graphics().setDepth(33);
 		this.coreEnergyG = this.add.graphics().setDepth(32.4);
+		{
+			const rc = this.slotRect(CORE);
+			this.coreShade = this.add.rectangle(rc.cx, rc.cy, rc.w - 8, rc.h - 8, 0x05070a, 0.5).setDepth(32.55).setAlpha(0);
+		}
 		this.buildCoreGlass();
 		this.lockGlowG = this.add.graphics().setDepth(32.5);
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
@@ -2574,6 +2585,19 @@ export default class DigTest extends Phaser.Scene {
 		const hintPair = pair && !this.drag && !this.mergeGate && (!learned || time - this.pairSince > PAIR_HINT_MS) ? pair : null;   // en la compuerta ya la marca el marco
 		// arrastrando: las gemas iguales (donde se puede fusionar) laten en verde
 		const dragColor = this.drag ? this.tokens[this.drag.from]?.color ?? -1 : -1;
+		// arrastrando: el núcleo se oscurece (cerrado) y las gemas iguales muestran su silueta brillante
+		const shadeTo = this.drag ? 1 : 0;
+		this.coreShade.setAlpha(this.coreShade.alpha + (shadeTo - this.coreShade.alpha) * Math.min(1, delta / 90));
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i], sil = this.slotSil[i];
+			const on = !!t && dragColor >= 0 && this.drag?.from !== i && t.color === dragColor && dragColor + 1 < GEM_TYPES.length
+				&& this.slotOpen[i] && !this.slotBlocked(i) && !this.hiddenSlots.has(i);
+			if (!on) { if (sil.visible) sil.setVisible(false); continue; }
+			const beat = 0.5 + 0.5 * Math.sin(time / 120 + i * 0.7);
+			const k = i === this.magnetTo ? 1.15 : 1;
+			sil.setTexture(gemKey(t!.color)).setVisible(true).setAlpha((0.45 + 0.4 * beat) * (i === this.magnetTo ? 1.2 : 1))
+				.setScale(GS * (1.16 + 0.1 * beat) * k);
+		}
 		for (let i = 0; i <= CORE; i++) {
 			const t = this.tokens[i];
 			const glow = this.slotGlow[i];
@@ -2715,7 +2739,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inDrill(p.worldX, p.y) && this.repairBit(from, img)) return;
 		const to = this.inCoreGlass(p.worldX, p.y) ? -1 : this.dropTarget(p.worldX, p.y, from);
 		if (this.coreGlassHover) { this.coreGlassHover = false; this.coreGlassShine.setAlpha(0); }
-		if (this.inCoreGlass(p.worldX, p.y)) this.tinkCoreGlass();   // el núcleo está tras un vidrio
+		if (this.inCoreGlass(p.worldX, p.y)) { this.tinkCoreGlass(); this.bounceOffCore(from, img); this.mergedNow = false; return; }   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
 		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; this.chainMerge(to); }
@@ -6296,12 +6320,22 @@ export default class DigTest extends Phaser.Scene {
 		const from = this.slotRect(best), to = this.slotRect(CORE);
 		this.hiddenSlots.add(CORE);
 		if (core) this.hiddenSlots.add(best);
-		const flyUp = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(GS).setDepth(80);
-		this.tweens.add({
-			targets: flyUp, x: to.cx, y: to.cy, duration: 380, ease: "Cubic.easeInOut",
-			onComplete: () => { flyUp.destroy(); this.hiddenSlots.delete(CORE); this.gemToEnergy(up.color); this.updateSlots(); this.coreEquipped(); }
+		// Pat: la gema se vuelve luz en su casillero y viaja SOLA al núcleo como estela de energía
+		// (antes volaba la gema entera y parecía que había que arrastrarla al núcleo)
+		const melt = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(GS).setDepth(80);
+		const meltW = this.add.image(from.cx, from.cy, gemKey(up.color)).setScale(GS).setDepth(80.1)
+			.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
+		this.tweens.add({ targets: meltW, alpha: 1, duration: 110 });
+		this.tweens.add({ targets: [melt, meltW], scale: GS * 0.25, duration: 170, delay: 60, ease: "Cubic.easeIn",
+			onComplete: () => { melt.destroy(); meltW.destroy(); } });
+		this.time.delayedCall(170, () => {
+			const color = lvColor(up.color);
+			this.energyStreak(from.cx, from.cy, to.cx, to.cy, color, 1, 420, () => {
+				this.hiddenSlots.delete(CORE); this.gemToEnergy(up.color); this.corePulse(color, 1); this.updateSlots(); this.coreEquipped();
+			});
+			this.energyStreak(from.cx, from.cy, to.cx, to.cy, color, 0.45, 380, undefined, 0.22);
+			this.energyStreak(from.cx, from.cy, to.cx, to.cy, 0xffffff, 0.4, 400, undefined, -0.18);
 		});
-		this.tweens.add({ targets: flyUp, scale: 1.6, duration: 190, yoyo: true });
 		if (core) {
 			// la energía que queda vuelve a ser gema al salir del núcleo
 			const flyDown = this.add.image(to.cx, to.cy, gemKey(core.color)).setScale(GS * 0.3).setDepth(79).setAlpha(0.85);
@@ -6313,6 +6347,100 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.autoCoreWait = AUTO_CORE_DELAY;
 		this.updateSlots();
+	}
+
+	/** Estela de energía (pixel art) que viaja sola de (x0,y0) al núcleo en una curva suave.
+	 *  size 1 = cometa principal; < 1 = hilo fino. bend: curvatura (± lado); por defecto alterna. */
+	private energyStreak(x0: number, y0: number, x1: number, y1: number, color: number, size: number, dur: number,
+		onArrive?: () => void, bend?: number) {
+		const side = bend ?? (this.streakSide = -this.streakSide) * 0.12;
+		const dx = x1 - x0, dy = y1 - y0, len = Math.max(1, Math.hypot(dx, dy));
+		const cx = (x0 + x1) / 2 - (dy / len) * len * side, cy = (y0 + y1) / 2 + (dx / len) * len * side - 24 * size;
+		const halo = this.add.image(x0, y0, "softGlow").setTint(color).setBlendMode(Phaser.BlendModes.ADD).setDepth(80.9)
+			.setScale(0.35 + 0.65 * size).setAlpha(0.9);
+		const head = this.add.circle(x0, y0, 13 * size + 3, color, 1).setDepth(81).setBlendMode(Phaser.BlendModes.ADD);
+		const core = this.add.circle(x0, y0, 6 * size + 2, 0xffffff, 1).setDepth(81.1);
+		let lastX = x0, lastY = y0;
+		const P = size >= 0.8 ? 9 : 5;
+		this.tweens.addCounter({
+			from: 0, to: 1, duration: dur, ease: "Sine.easeIn",
+			onUpdate: tw => {
+				const t = tw.getValue() ?? 0, u = 1 - t;
+				const x = u * u * x0 + 2 * u * t * cx + t * t * x1, y = u * u * y0 + 2 * u * t * cy + t * t * y1;
+				head.setPosition(x, y); core.setPosition(x, y); halo.setPosition(x, y);
+				// rastro: cuadraditos que se apagan, rellenando el tramo recorrido en este cuadro
+				const seg = Math.hypot(x - lastX, y - lastY), n = Math.max(1, Math.ceil(seg / (P * 1.2)));
+				for (let k = 1; k <= n; k++) {
+					const px = lastX + (x - lastX) * (k / n), py = lastY + (y - lastY) * (k / n);
+					const j = size >= 0.8 ? Phaser.Math.Between(-3, 3) : 0;
+					const sq = this.add.rectangle(Math.round(px + j), Math.round(py + j), P, P, (k + Math.round(t * 10)) % 4 ? color : 0xffffff, 1)
+						.setDepth(80.5).setBlendMode(Phaser.BlendModes.ADD);
+					this.tweens.add({ targets: sq, alpha: 0, scale: 0.3, duration: 260 + 240 * size, onComplete: () => sq.destroy() });
+				}
+				lastX = x; lastY = y;
+			},
+			onComplete: () => { head.destroy(); core.destroy(); halo.destroy(); onArrive?.(); }
+		});
+	}
+
+	/** Pulso del núcleo cuando llega energía: anillo que se abre y destello del marco. */
+	private corePulse(color: number, k: number) {
+		const r = this.slotRect(CORE);
+		const ring = this.add.rectangle(r.cx, r.cy, r.w + 6, r.h + 6).setStrokeStyle(6 * k + 2, color, 1).setDepth(33.5)
+			.setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: ring, scaleX: 1 + 0.35 * k, scaleY: 1 + 0.25 * k, alpha: 0, duration: 380 + 200 * k, ease: "Cubic.easeOut",
+			onComplete: () => ring.destroy() });
+		if (k >= 1) {
+			const ring2 = this.add.rectangle(r.cx, r.cy, r.w + 6, r.h + 6).setStrokeStyle(4, 0xffffff, 1).setDepth(33.5)
+				.setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: ring2, scaleX: 1.5, scaleY: 1.35, alpha: 0, duration: 700, delay: 120, ease: "Cubic.easeOut",
+				onComplete: () => ring2.destroy() });
+		}
+	}
+
+	/** Con poca energía en el núcleo, hilos de energía salen solos de la mejor gema del tablero hacia el núcleo:
+	 *  se ve que la siguiente ya está "conectada" y que nadie tiene que llevarla. */
+	private updateCoreTrickle(delta: number) {
+		const core = this.tokens[CORE];
+		if (this.drag || this.hiddenSlots.size || this.mergeGate || !core || this.throttle <= 0.01) { this.trickleMs = 0; return; }
+		if (core.charge - this.arriving[CORE] > 0.35) { this.trickleMs = 0; return; }
+		this.trickleMs -= delta;
+		if (this.trickleMs > 0) return;
+		this.trickleMs = 1500;
+		let best = -1;
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i];
+			if (!t || !this.landed(i) || t.charge < 0.01 || (i === this.giftSlot && t.color === FINAL_GEM)) continue;
+			if (best < 0 || t.color > this.tokens[best]!.color) best = i;
+		}
+		if (best < 0) return;
+		const a = this.slotRect(best), b = this.slotRect(CORE), color = lvColor(this.tokens[best]!.color);
+		this.energyStreak(a.cx, a.cy, b.cx, b.cy, color, 0.55, 520, () => this.corePulse(color, 0.5));
+	}
+
+	/** Gema soltada sobre el núcleo: rebota con un temblor de vuelta a su casillero
+	 *  y la manito muestra un par que sí se puede fusionar. */
+	private bounceOffCore(from: number, img: Phaser.GameObjects.Image) {
+		const r = this.slotRect(from), c = this.slotRect(CORE);
+		const dx = r.cx - c.cx, dy = r.cy - c.cy, d = Math.max(1, Math.hypot(dx, dy));
+		const kx = img.x + (dx / d) * 46, ky = img.y + (dy / d) * 46 - 20;
+		this.tweens.add({ targets: img, x: kx, y: ky, scale: GS * 1.1, duration: 130, ease: "Quad.easeOut",
+			onComplete: () => this.tweens.add({
+				targets: img, x: r.cx, y: r.cy, scale: GS, duration: 300, ease: "Back.easeOut",
+				onComplete: () => {
+					img.destroy(); this.updateSlots();
+					this.tweens.add({ targets: [this.slotFill[from]], angle: { from: -10, to: 10 }, duration: 50, yoyo: true, repeat: 2,
+						onComplete: () => this.slotFill[from].setAngle(0) });
+				}
+			}) });
+		this.updateSlots();
+		this.time.delayedCall(520, () => {
+			if (this.drag || this.mergeGate) return;
+			const pair = this.tutMergePair(from);
+			if (!pair) return;
+			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
+			this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]?.color);
+		});
 	}
 
 	/** Pat: la gema que entra al núcleo se convierte en energía. Destello del color de la gema,
