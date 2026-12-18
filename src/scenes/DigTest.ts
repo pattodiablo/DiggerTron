@@ -1904,8 +1904,9 @@ export default class DigTest extends Phaser.Scene {
 		this.handleIcon.setAlpha(t === 0 ? 0.6 : 1);
 		if (t > 0 && !auto) { this.stopLeverHint(); tut.mark("power"); }
 		this.handle.setTint(t === 0 ? 0x8c8c8c : t >= 0.8 ? 0xffffff : 0xe2e2e2);
-		this.handleText.setText(t === 0 ? "off" : "power")   // sin %: la altura de la palanca ya lo dice
-			.setFontSize(fs(t === 0 ? 32 : 28)).setLineSpacing(-6).setAlpha(t === 0 ? 0.7 : 1);
+		// Pat (18 dic): "drill power" (es la potencia de giro de la broca, no la velocidad)
+		this.handleText.setText(t === 0 ? "off" : "drill\npower")   // sin %: la altura de la palanca ya lo dice
+			.setFontSize(fs(t === 0 ? 32 : 22)).setLineSpacing(-8).setAlpha(t === 0 ? 0.7 : 1);
 		if (changed && t === 0) this.shakeCam(80, 0.002);
 		if (changed && !quiet) sfx.play(t === 0 ? "leverOff" : "lever", t);
 	}
