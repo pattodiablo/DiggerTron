@@ -358,6 +358,9 @@ const AUTO_DANGER_SEC = 2.2;        // s de viaje hasta el jefe para empezar a b
 const AUTO_DANGER_PX = 300;
 const HEAT_RATE = 1.6;              // calor/s por cada unidad de palanca sobre SAFE_THROTTLE
 const COOL_RATE = 0.45;             // enfriamiento/s
+// Pat (18 dic): con el drill power alto, chocar o moler rocas que sí se rompen también calienta un poco (se ve en el
+// medidor de temperatura) pero nunca pasa de BUMP_HEAT_MAX: solo los jefes rojos llegan a fundir.
+const BUMP_HEAT_HIT = 0.12, BUMP_HEAT_GRIND = 0.35, BUMP_HEAT_MAX = 0.5;   // por choque a fondo / por s moliendo a fondo / techo
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
@@ -1436,6 +1439,9 @@ export default class DigTest extends Phaser.Scene {
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt * (this.bossFx.tagOf(rock.img) === "golem" ? GOLEM_HEAT : this.bossFx.tagOf(rock.img) === "ember" ? EMBER_HEAT_MUL : 1);
 					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
+				} else if (this.throttle > SAFE_THROTTLE && !buffed) {
+					const k = (this.throttle - SAFE_THROTTLE) / (1 - SAFE_THROTTLE);
+					if (this.heat < BUMP_HEAT_MAX) this.heat = Math.min(BUMP_HEAT_MAX, this.heat + BUMP_HEAT_GRIND * k * upg.heat() * dt);
 				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
 			if (!this.grinding) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
@@ -5732,6 +5738,8 @@ export default class DigTest extends Phaser.Scene {
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
 		if (!oneShot && !(r.red && !r.green) && this.throttle < POWER_CRACK_LEVER) this.powerCrack();   // choque flojo: falta giro
+		if (this.throttle > SAFE_THROTTLE && this.drillBuffMs <= 0 && this.heat < BUMP_HEAT_MAX)   // choque a fondo: calienta un poco
+			this.heat = Math.min(BUMP_HEAT_MAX, this.heat + BUMP_HEAT_HIT * (this.throttle - SAFE_THROTTLE) / (1 - SAFE_THROTTLE) * upg.heat());
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
 			this.recoil = -1 * DP;
