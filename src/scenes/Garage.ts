@@ -35,6 +35,7 @@ const HOLE_ROW = 1400, BASE_ROWS = 1494;
 const PLANET_Y = 50, COIN_Y = 134;
 const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
+const PLAY_WAIT = 5000;              // el botón de seguir se habilita a los 5 s de entrar al taller
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const fmt = fmtCoins;
 const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
@@ -945,8 +946,31 @@ export default class Garage extends Phaser.Scene {
 		const bg = this.greenButton(BW, BH, 30);
 		const label = this.carry || this.tow || (this.resume && this.world > 1) ? tl("Mundo {0}", this.world) : tl("Excavar");
 		const t = this.add.text(0, -8, label, txt(54, "#ffffff", "#163a0e")).setOrigin(0.5);
-		const box = this.add.container(x, y, [bg, t]).setSize(BW, BH).setInteractive({ useHandCursor: true }).setDepth(10);
-		this.tweens.add({ targets: box, scale: 1.03, duration: 650, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+		// Pat (18 dic): el botón se habilita a los PLAY_WAIT ms, para que se vea el taller (reparar/mejorar) antes de seguir.
+		// Mientras tanto queda gris y una franja oscura se va retirando de izquierda a derecha (sin texto ni números).
+		const shade = this.add.graphics();
+		const box = this.add.container(x, y, [bg, t, shade]).setSize(BW, BH).setDepth(10);
+		const drawShade = (k: number) => {
+			shade.clear();
+			const w = BW * (1 - k);
+			if (w < 1) return;
+			shade.fillStyle(0x15171c, 0.62);
+			shade.fillRoundedRect(BW / 2 - w, -BH / 2, w, BH, Math.min(30, w / 2));
+		};
+		drawShade(0);
+		t.setAlpha(0.6);
+		const fill = { k: 0 };
+		this.tweens.add({
+			targets: fill, k: 1, duration: PLAY_WAIT, ease: "Linear", onUpdate: () => drawShade(fill.k),
+			onComplete: () => {
+				shade.destroy(); t.setAlpha(1);
+				box.setInteractive({ useHandCursor: true });
+				sfx.play("discover");
+				this.sparkle.setParticleTint(0x9dff7a); this.sparkle.explode(22, x, y);
+				this.tweens.add({ targets: box, scale: 1.12, duration: 140, yoyo: true, ease: "Quad.easeOut", onComplete: () =>
+					this.tweens.add({ targets: box, scale: 1.03, duration: 650, yoyo: true, repeat: -1, ease: "Sine.easeInOut" }) });
+			}
+		});
 		box.on("pointerdown", () => {
 			box.disableInteractive();
 			sfx.play("lever");
