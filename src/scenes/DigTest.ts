@@ -251,6 +251,11 @@ const ROCK_BAR_MAX_Y = 716 + DY;       // más abajo los tapan el núcleo y el t
 const CRIT_BASE = 0.04, CRIT_PER_SPEED = 0.015, CRIT_SPEED_CAP = 20, CRIT_THROTTLE = 0.08, CRIT_BIT = 0.15, CRIT_POWER_UPG = 0.1;
 const CRIT_MAX = 0.5;               // tope de probabilidad
 const CRIT_MUL = 2.5;               // daño ×2,5
+// Cadena de fusiones (Pat, 18 dic): cada fusión propia abre una ventana para la siguiente; encadenadas suben ×2, ×3…
+const CHAIN_WINDOW_MS = 1500;       // tiempo para empezar la siguiente fusión (algo más de 1 s; mientras arrastra una gema el reloj se detiene)
+const CHAIN_LINK_HEAL = 0.04;       // cada eslabón desde ×2 repara un poco casco y broca
+const CHAIN_FULL = 5;               // con ×5: todo el equipo reparado (casco, broca y calor)
+const CHAIN_COLORS = [0xfff2a0, 0xffd23f, 0xffa030, 0xff6b9d, 0xc77dff];   // ×2 amarillo … ×6+ violeta
 const CRIT_NUM_SCALE = 100;         // el número del crítico: vida interna ×100 ("2,48" → 248)
 const CRIT_BOSS_CAP = 0.75;         // con crítico, un jefe puede perder hasta 3/4 de su vida en el choque
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
@@ -781,6 +786,12 @@ export default class DigTest extends Phaser.Scene {
 	private darkLevel = 0;
 	private tokens: (Token | null)[] = [];
 	private arriving: number[] = [];
+	private chainN = 0;                 // eslabones de la cadena actual (1 = primera fusión)
+	private chainLeft = 0;              // ms que quedan para encadenar la siguiente
+	private chainSlot = -1;             // casillero de la última fusión de la cadena (ahí se ve el ×N)
+	private chainFullDone = false;      // esta cadena ya dio la reparación completa
+	private chainText?: Phaser.GameObjects.Text;
+	private chainRing?: Phaser.GameObjects.Graphics;
 	private drag: { from: number; img: Phaser.GameObjects.Image; px: number; py: number; x0: number; y0: number; t0: number } | null = null;
 	private gateFails = 0;       // 1.ª fusión obligatoria: arrastres que no la lograron
 	private autoSinceOwn = 0;    // fusiones de ejemplo desde la última fusión propia
@@ -1056,7 +1067,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -1339,6 +1350,7 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.giftAt) this.giftAt = time + 2200;   // primer regalo: cuando el taladro ya está en su lugar
 		else if (time > this.giftAt) { this.giftAt = time + 1500; this.deliverGift(); }
 		this.updateCrusher(delta);
+		this.updateChain(delta);
 		this.updateLaser(time, dt);
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
@@ -2700,7 +2712,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCoreGlass(p.worldX, p.y)) this.tinkCoreGlass();   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
-		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; }
+		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; this.chainMerge(to); }
 		else if (this.mergeGate && Math.hypot(p.worldX - x0, p.y - y0) >= TAP_MOVE) this.gateFails++;   // intentó arrastrar y no la logró
 		if (!this.mergedNow && !tut.done("merge")) {
 			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
@@ -2750,6 +2762,7 @@ export default class DigTest extends Phaser.Scene {
 				if (this.canMergeInto(from, to) && this.drop(from, to)) {
 					this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0;
 					this.easyTapHinted = true;
+					this.chainMerge(to);
 				}
 				this.mergedNow = false;
 				this.updateSlots();
@@ -5774,6 +5787,113 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: t, y: y0 - 150, duration: 380, ease: "Quad.easeOut",
 			onComplete: () => this.tweens.add({ targets: t, y: y0 - 60, duration: 520, ease: "Quad.easeIn" }) });
 		this.tweens.add({ targets: t, alpha: 0, delay: 700, duration: 300, onComplete: () => t.destroy() });
+	}
+
+	// =====================================================================
+	// CADENA DE FUSIONES: fusiones seguidas dentro de la ventana suben ×2, ×3…; premio: reparar el equipo
+	// =====================================================================
+
+	/** Fusión propia (arrastre o toque del modo fácil) en el casillero `slot`. */
+	private chainMerge(slot: number) {
+		if (this.introDemo || this.towing || this.exiting) return;
+		if (this.chainN > 0 && this.chainLeft > 0) this.chainN++;
+		else { this.chainN = 1; this.chainFullDone = false; }
+		this.chainLeft = CHAIN_WINDOW_MS;
+		this.chainSlot = slot;
+		if (this.chainN < 2) return;
+		this.chainShow();
+		const full = this.chainN >= CHAIN_FULL && !this.chainFullDone;
+		if (full) { this.chainFullDone = true; this.chainFullRepair(slot); }
+		else this.chainLinkRepair(slot);
+		if (this.chainN === CHAIN_FULL) poki.measure("chain", `x${CHAIN_FULL}`, "reached");
+	}
+
+	/** El ×N grande sobre la última fusión, con un anillo que se vacía con el tiempo que queda. */
+	private chainShow() {
+		const r = this.slotRect(this.chainSlot);
+		const col = CHAIN_COLORS[Math.min(this.chainN - 2, CHAIN_COLORS.length - 1)];
+		if (!this.chainText || !this.chainText.active) {
+			this.chainText = this.add.text(0, 0, "", {
+				fontFamily: LV_FONT, fontSize: "54px", color: "#ffffff", stroke: "#3a1400", strokeThickness: 10,
+				shadow: { offsetX: 0, offsetY: 5, color: "#000000", blur: 0, fill: true, stroke: true }
+			}).setOrigin(0.5).setDepth(66);
+			this.chainRing = this.add.graphics().setDepth(65.9);
+		}
+		const t = this.chainText;
+		this.tweens.killTweensOf(t);
+		const size = Math.min(1.6, 1 + 0.12 * (this.chainN - 2));
+		t.setText(`x${this.chainN}`).setPosition(r.cx, r.cy - 64).setAlpha(1).setScale(0.3 * size).setAngle(Phaser.Math.Between(-8, 8));
+		t.setTint(0xffffff, 0xffffff, col, col);
+		this.tweens.add({ targets: t, scale: 1.3 * size, duration: 110, ease: "Quad.easeOut",
+			onComplete: () => this.tweens.add({ targets: t, scale: size, duration: 140, ease: "Quad.easeIn" }) });
+		this.starFx.setParticleTint(col); this.starFx.explode(6 + 2 * this.chainN, r.cx, r.cy - 40);
+		sfx.play("merge", Math.min(6, this.chainN));
+	}
+
+	/** Cada frame: el reloj de la cadena (se detiene mientras arrastra) y el anillo alrededor del ×N. */
+	private updateChain(delta: number) {
+		if (this.chainN <= 0) return;
+		if (!this.drag && !this.hiddenSlots.size) this.chainLeft -= delta;   // arrastrando o con una gema saltando (modo fácil): espera
+		const g = this.chainRing, t = this.chainText;
+		if (this.chainLeft <= 0) {
+			this.chainN = 0; this.chainLeft = 0;
+			g?.clear();
+			if (t?.active) this.tweens.add({ targets: t, alpha: 0, y: t.y - 30, scale: t.scaleX * 0.7, duration: 260 });
+			return;
+		}
+		if (!g || !t?.active || this.chainN < 2) return;
+		const k = this.chainLeft / CHAIN_WINDOW_MS;
+		const col = CHAIN_COLORS[Math.min(this.chainN - 2, CHAIN_COLORS.length - 1)];
+		g.clear();
+		g.lineStyle(7, 0x000000, 0.45).beginPath().arc(t.x, t.y, 46, 0, Math.PI * 2).strokePath();
+		g.lineStyle(5, k < 0.35 ? 0xff5040 : col, 1).beginPath()
+			.arc(t.x, t.y, 46, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k).strokePath();
+	}
+
+	/** Eslabón ×2, ×3…: una chispa de la fusión va al panel y repara un poco casco y broca. */
+	private chainLinkRepair(slot: number) {
+		const r = this.slotRect(slot);
+		const heal = CHAIN_LINK_HEAL;
+		const targets: [number, number, string][] = [];
+		if (this.hullHp < 1) targets.push([HULL_BAR.x + HULL_BAR.w / 2, HULL_BAR.y - 30, "wrenchIcon"]);
+		if (this.bitHp < 1) targets.push([BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 30, "bitIcon"]);
+		this.hullHp = Math.min(1, this.hullHp + heal); save.setHull(this.hullHp);
+		this.bitHp = Math.min(1, this.bitHp + heal);
+		for (const [tx, ty, key] of targets) {
+			const ic = this.add.image(r.cx, r.cy, key).setDepth(48).setScale(0.5);
+			this.tweens.add({ targets: ic, x: tx, y: ty, angle: 360, scale: 0.75, duration: 420, ease: "Cubic.easeIn",
+				onComplete: () => { ic.destroy(); this.starFx.setParticleTint(0x9dff6b); this.starFx.explode(8, tx, ty); } });
+		}
+	}
+
+	/** ×5: todo el equipo queda como nuevo (casco, broca y calor) con un destello grande. */
+	private chainFullRepair(slot: number) {
+		const r = this.slotRect(slot);
+		this.hullHp = 1; save.setHull(1);
+		this.bitHp = 1;
+		this.heat = 0; this.overheatMs = 0;
+		sfx.play("finalFusion");
+		this.cameras.main.flash(160, 190, 255, 200);
+		this.confettiFx.explode(40, W / 2, TIP_Y - 120);
+		const ring = this.add.circle(r.cx, r.cy, 30).setStrokeStyle(8, 0x9dff6b, 1).setDepth(66);
+		this.tweens.add({ targets: ring, scale: 5, alpha: 0, duration: 520, onComplete: () => ring.destroy() });
+		const bars: [number, number, string][] = [
+			[HULL_BAR.x + HULL_BAR.w / 2, HULL_BAR.y - 30, "wrenchIcon"], [BIT_BAR.x + BIT_BAR.w / 2, BIT_BAR.y - 30, "bitIcon"]];
+		bars.forEach(([tx, ty, key], i) => {
+			const ic = this.add.image(r.cx, r.cy, key).setDepth(48).setScale(0.4);
+			this.tweens.add({ targets: ic, y: r.cy - 80, scale: 1.5, angle: 200, duration: 280, delay: 60 * i, ease: "Back.easeOut",
+				onComplete: () => this.tweens.add({ targets: ic, x: tx, y: ty, scale: 0.9, angle: 720, duration: 480, ease: "Cubic.easeIn",
+					onComplete: () => {
+						ic.destroy();
+						this.starFx.setParticleTint(0x9dff6b); this.starFx.explode(18, tx, ty);
+						this.iconPop(tx, ty - 40, "▲", "#9dff6b", 34);
+					} }) });
+		});
+		// el taladro brilla verde: equipo nuevo
+		const tx = this.drill.x, ty = TIP_Y - VEH_H * DP * 0.45;
+		const glow = this.add.ellipse(tx, ty, VEH_W * DP * 1.1, VEH_H * DP * 0.9, 0x9dff6b, 0.5).setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: glow, scale: 1.4, alpha: 0, duration: 700, onComplete: () => glow.destroy() });
+		this.kickCabin(30);
 	}
 
 	/** Roca reventada de un solo golpe: destello, chispas a lo grande y texto. */
