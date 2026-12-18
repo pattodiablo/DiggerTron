@@ -217,7 +217,8 @@ export class ForegroundDecor {
 	private rng = new Phaser.Math.RandomDataGenerator([`fg-${Date.now()}`]);
 
 	/** @param bottom y de pantalla desde donde salen (debajo del borde del tablero) */
-	constructor(private scene: Phaser.Scene, private bottom = H + 20) {
+	/** @param only ids de FG_KINDS permitidos en este mundo (p. ej. en el espacio solo rocas y cristales); sin él, todos */
+	constructor(private scene: Phaser.Scene, private bottom = H + 20, private only?: string[]) {
 		for (const k of FG_KINDS) {
 			const key = texKey(k.id);
 			if (scene.textures.exists(key)) continue;   // arte cargado o ya dibujado (reinicio de mundo)
@@ -254,8 +255,10 @@ export class ForegroundDecor {
 	}
 
 	private spawn(depthPx: number) {
-		let k = this.rng.between(0, FG_KINDS.length - 1);
-		if (k === this.lastKind) k = (k + 1) % FG_KINDS.length;
+		const pool = FG_KINDS.map((_, i) => i).filter(i => !this.only || this.only.includes(FG_KINDS[i].id));
+		let j = this.rng.between(0, pool.length - 1);
+		if (pool[j] === this.lastKind && pool.length > 1) j = (j + 1) % pool.length;
+		const k = pool[j];
 		this.lastKind = k;
 		// casi siempre alterna de lado
 		const side: 1 | -1 = this.rng.frac() < 0.75 ? (this.lastSide === 1 ? -1 : 1) : this.lastSide;
