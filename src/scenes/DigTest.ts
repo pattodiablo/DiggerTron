@@ -211,6 +211,11 @@ const GS = WL ? 1.5 : 1.25;
 // cada gema nueva multiplica la velocidad máxima (×1.2 por escalón): Cuarzo ×1, 5.ª gema ×2, 9.ª ×4.3, 13.ª ×8.9…
 const CORE_SPEED_GROWTH = 1.2;
 const corePower = (t: number) => Math.pow(CORE_SPEED_GROWTH, t);
+// Pat (18 dic): el taladro iba demasiado rápido. La velocidad máxima de avance crece más suave que la potencia:
+// ×1,1 por nivel (Lv.1 3,3 m/s, Lv.5 4,8, Lv.9 7, Lv.13 10, Lv.20 20 en tierra). El daño de los choques no cambia
+// (rockImpact convierte la velocidad a la escala de antes).
+const SPEED_GROWTH = 1.1;
+const speedPower = (t: number) => Math.pow(SPEED_GROWTH, t);
 // las rocas siguen la curva antigua (+25 % por escalón) para no romper su balance
 const rockPower = (t: number) => 1 + 0.25 * t;
 // Curva de la palanca (Pat, 16 dic): con gemas potentes (mundo 2 en adelante) la palanca a media altura ya iba casi
@@ -1381,7 +1386,7 @@ export default class DigTest extends Phaser.Scene {
 		} else if (moving) {
 			const sg = this.speedGem();
 			// Pat (18 dic): nunca más rápido que lo desbloqueado. El turbo ya no multiplica: lleva la palanca efectiva a fondo un rato
-			const adv = (BASE_SPEED * leverSpeed(boosting ? 1 : this.throttle, sg) * corePower(sg) * this.bitMul() * this.hullMul() / band.hardness) * dt;
+			const adv = (BASE_SPEED * leverSpeed(boosting ? 1 : this.throttle, sg) * speedPower(sg) * this.bitMul() * this.hullMul() / band.hardness) * dt;
 			const rock = this.blockingRock();
 			const limit = rock ? rock.row * T + 14 : Infinity;     // la punta se mete un poco en la roca
 			this.depthPx = Math.max(this.depthPx, Math.min(this.depthPx + adv, limit));
@@ -2990,7 +2995,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Nueva velocidad máxima: cartel ×N junto al velocímetro y empujón (lo visual del medidor va aparte). */
 	private onNewTopGem(prev: number, top: number) {
-		this.gearUp(corePower(top) / corePower(prev));
+		this.gearUp(speedPower(top) / speedPower(prev));
 		for (let i = prev + 1; i <= Math.min(top, SPEED_N - 1); i++) this.time.delayedCall((i - prev - 1) * 180, () => this.speedBarFx(i));
 	}
 
@@ -5682,6 +5687,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Primer contacto: la velocidad que traía el taladro se convierte en daño. */
 	private rockImpact(r: Rock, speed: number) {
+		speed *= corePower(this.speedGem()) / speedPower(this.speedGem());   // daño de choque en la escala de velocidad de antes
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
@@ -6837,7 +6843,7 @@ export default class DigTest extends Phaser.Scene {
 		// velocidad máxima con la palanca a fondo (sin turbo): llena todas las barritas habilitadas
 		const core = this.tokens[CORE];
 		const band = BANDS[bandIndexForRow(Math.floor(this.depthPx / T))];
-		this.topMarker = core ? BASE_SPEED * corePower(this.speedGem()) / band.hardness / T : 0;
+		this.topMarker = core ? BASE_SPEED * speedPower(this.speedGem()) / band.hardness / T : 0;
 		this.topMarkerShown += (this.topMarker - this.topMarkerShown) * 0.08;
 		const lit = Math.max(1, Math.min(SPEED_N, this.gemTopSeen + 1));
 		// cuántas barritas se llenan: proporción de la máxima; con turbo se pasa y asoma la siguiente (todavía bloqueada)
