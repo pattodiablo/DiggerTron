@@ -77,6 +77,7 @@ import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } fro
 import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
+import { WarpField } from "./Warp";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -433,6 +434,8 @@ interface WorldTheme {
 	names?: string[];                    // nombres de las capas (minimapa); si falta, los de siempre
 	top?: [number, number, number];      // superficie: [borde de arriba, medio, borde de abajo] (por defecto, pasto)
 	sprinkles?: boolean;                 // chispitas de colores en la superficie (pastel)
+	space?: boolean;                     // era Estelar: las capas son regiones del espacio (estrellas en la roca)
+	warp?: boolean;                      // viaje a la velocidad de la luz: estrellas estiradas en líneas (Warp.ts)
 }
 const WORLDS: WorldTheme[] = [
 	{ name: "Tierra Firme", sky: 0x8fd3ff, bands: [[0x6b4a2b, 0x4a321c, 0x8a6440], [0xa5542a, 0x7c3b1c, 0xc46e3a], [0x3a343c, 0x262229, 0x544c58], [0x1f2438, 0x141828, 0x2f3858]] },
@@ -461,7 +464,19 @@ const CAKE_WORLDS: WorldTheme[] = [
 	{ name: "Torta Arcoíris", sky: 0xc8f0ff, top: [0xffffff, 0xfff8e4, 0xe0c890], sprinkles: true, names: ["Vainilla", "Rosa", "Celeste", "Lila"],
 		bands: [[0xfff4d0, 0xe8d4a0, 0xffffff], [0xffb0d0, 0xe080a8, 0xffd4e6], [0xa8e0f8, 0x78b8d8, 0xd0f0ff], [0xb8a0f0, 0x8a70c8, 0xd8c8ff]] },
 ];
-const ERA_THEMES: Record<number, WorldTheme[]> = { 5: MALLOW_WORLDS, 6: CAKE_WORLDS };
+// Era Estelar (pedido de Pat, 18 dic): el taladro atraviesa regiones del espacio; el último mundo es un
+// viaje a la velocidad de la luz. Los enemigos siguen siendo los de los 4 paisajes de piedra (themeIdx).
+const STAR_WORLDS: WorldTheme[] = [
+	{ name: "Órbita Lunar", sky: 0x070a1c, top: [0xe8ecf4, 0xb4bac8, 0x6e7488], space: true, names: ["Polvo lunar", "Órbita", "Nebulosa", "Vacío"],
+		bands: [[0x6e7486, 0x4e5466, 0x9aa0b2], [0x1a2a5a, 0x101c40, 0x3a5aa0], [0x3a1e6a, 0x26124a, 0x7a4ac0], [0x0c0e1e, 0x060812, 0x26305a]] },
+	{ name: "Nebulosa Carmesí", sky: 0x12061a, top: [0xffe4f0, 0xd89ab8, 0x8a4a6a], space: true, names: ["Gas rosa", "Nebulosa", "Polvo estelar", "Vacío"],
+		bands: [[0x8a3a6a, 0x622648, 0xc0609a], [0x6a1a3a, 0x4a1028, 0xb0305a], [0x5a3a1a, 0x3e2810, 0xc09040], [0x140a1a, 0x0a0510, 0x3a1a40]] },
+	{ name: "Cinturón de Asteroides", sky: 0x080c14, top: [0xd8d0c4, 0xa89c8a, 0x6a5e50], space: true, names: ["Asteroides", "Hielo", "Hierro", "Vacío"],
+		bands: [[0x5a5048, 0x3e3630, 0x7e7266], [0x2a5a7a, 0x1a3e58, 0x7ac8e8], [0x6a3420, 0x4a2214, 0x9a5a38], [0x0a0e18, 0x05080e, 0x22304a]] },
+	{ name: "Velocidad de la Luz", sky: 0x04061a, top: [0xe0f4ff, 0x9ad8ff, 0x4a7ac0], space: true, warp: true, names: ["Hiperespacio", "Túnel de luz", "Púlsar", "Agujero negro"],
+		bands: [[0x14205a, 0x0c143e, 0x3a5ad0], [0x1a3a7a, 0x0e2452, 0x5ad0ff], [0x3a1a6a, 0x24104a, 0xc06aff], [0x08060e, 0x030206, 0x2a1a40]] },
+];
+const ERA_THEMES: Record<number, WorldTheme[]> = { 4: STAR_WORLDS, 5: MALLOW_WORLDS, 6: CAKE_WORLDS };
 const worldTheme = (w: number) => {
 	const list = ERA_THEMES[Math.min(eraOf(w), 6)] ?? WORLDS;   // después de Cake se queda en los mundos de pastel
 	return list[(w - 1) % list.length];
@@ -469,6 +484,7 @@ const worldTheme = (w: number) => {
 const GRASS_TOP: [number, number, number] = [0x7fd35a, 0x5aa83f, 0x3c7a2c];
 let surfaceTop = GRASS_TOP;          // colores de la superficie del mundo actual (applyWorldTheme)
 let surfaceSprinkles = false;
+let surfaceSpace = false;            // era Estelar: estrellas en las capas (applyWorldTheme)
 /** Lo que pasa de un mundo al siguiente (scene.restart). */
 interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board: Token[]; core: Token | null; newEra?: boolean; }
 
@@ -782,6 +798,7 @@ export default class DigTest extends Phaser.Scene {
 	// boost y núcleo automático
 	private boostMs = 0;
 	private speedLines!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private warp?: WarpField;   // estrellas estiradas (mundo "Velocidad de la Luz")
 	private autoCoreWait = 0;
 	private lastCoreType = 0;          // para detectar cambios de gema en el núcleo
 	private hiddenSlots = new Set<number>();   // casilleros con una gema "en vuelo"
@@ -1052,7 +1069,8 @@ export default class DigTest extends Phaser.Scene {
 		this.buildSpriteTextures();
 		this.buildFinalBossTexture();
 		this.bossFx = new RockBossFx(this);
-		this.fgDecor = new ForegroundDecor(this);
+		// en el espacio no hay raíces, esqueletos ni arañas: solo rocas (asteroides) y cristales
+		this.fgDecor = new ForegroundDecor(this, undefined, worldTheme(this.world).space ? ["roca", "cristales"] : undefined);
 		this.tunnelWalls = new TunnelWalls(this, row => BANDS[bandIndexForRow(row)]);
 
 		this.launchBase = this.textures.exists("launchBase")
@@ -1102,6 +1120,8 @@ export default class DigTest extends Phaser.Scene {
 			frequency: 22, quantity: 2, emitting: false
 		});
 		this.speedLines.setDepth(4);
+		// viaje a la velocidad de la luz (último mundo de la era Estelar): encima de la oscuridad (5.5)
+		this.warp = worldTheme(this.world).warp ? new WarpField(this, VX, VW, UI_Y, 5.6) : undefined;
 
 		// taladro (sprite del mockup) + brillo del núcleo en el ojo de buey
 		// vehículo: capas de Aseprite, todas del mismo tamaño y alineadas (la punta queda en TIP_Y)
@@ -1318,6 +1338,7 @@ export default class DigTest extends Phaser.Scene {
 		const leverFeel = 0.35 + 0.65 * (core ? leverSpeed(this.throttle, core.color) : this.throttle);
 		const feel = Math.min(1, Math.min(leverFeel, Math.max(0, (this.speedShown - 4) / 14)) + (boosting ? 0.5 : 0));
 		this.speedFeel += (feel - this.speedFeel) * Math.min(1, dt * 3);
+		this.warp?.update(dt, moving ? this.speedFeel : 0);
 		const wantLines = moving && this.speedFeel > 0.05;
 		if (wantLines && !this.speedLines.emitting) this.speedLines.start();
 		if (!wantLines && this.speedLines.emitting) this.speedLines.stop();
@@ -6017,6 +6038,7 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { this.dropY = 0; this.shakeCam(200, 0.006); sfx.play("land"); this.time.delayedCall(150, () => sfx.play("world")); }
 		});
 		const th = worldTheme(this.world);
+		this.warp?.jump();
 		const t1 = this.add.text(W / 2, 330, tl("MUNDO {0}", this.world), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(64), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 10
 		}).setOrigin(0.5).setDepth(66).setScale(2.5).setAlpha(0);
@@ -6038,6 +6060,7 @@ export default class DigTest extends Phaser.Scene {
 		});
 		surfaceTop = th.top ?? GRASS_TOP;
 		surfaceSprinkles = !!th.sprinkles;
+		surfaceSpace = !!th.space;
 	}
 
 	private mergeBoost(type: number, slot = -1) {
@@ -8302,6 +8325,19 @@ export default class DigTest extends Phaser.Scene {
 			const r = rng.frac();
 			return r < 0.12 ? band.dark : r < 0.2 ? band.light : band.base;
 		};
+		// era Estelar: estrellas sueltas (y alguna en cruz) sobre la capa, como mirar el espacio
+		const STARS = [0xffffff, 0xcfeeff, 0xfff0c0, 0xe4d8ff];
+		const paintStars = (ctx: CanvasRenderingContext2D, ox: number, rng: Phaser.Math.RandomDataGenerator, band: Band) => {
+			const n = rng.between(1, 3);
+			for (let k = 0; k < n; k++) {
+				const x = rng.between(1, N - 2), y = rng.between(1, N - 2), c = STARS[rng.between(0, STARS.length - 1)];
+				if (rng.frac() < 0.2) {
+					dot(ctx, ox, x - 1, y, band.light); dot(ctx, ox, x + 1, y, band.light);
+					dot(ctx, ox, x, y - 1, band.light); dot(ctx, ox, x, y + 1, band.light);
+				}
+				dot(ctx, ox, x, y, rng.frac() < 0.5 ? c : shade(c, 0.7));
+			}
+		};
 		const paintSolid = (ctx: CanvasRenderingContext2D, ox: number, band: Band, seed: string) => {
 			const rng = new Phaser.Math.RandomDataGenerator([seed]);
 			for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) dot(ctx, ox, x, y, noise(rng, band));
@@ -8313,12 +8349,14 @@ export default class DigTest extends Phaser.Scene {
 				dot(ctx, ox, px, py + 1, band.dark);
 				dot(ctx, ox, px + 1, py + 1, shade(band.dark, 0.8));
 			}
+			if (surfaceSpace) paintStars(ctx, ox, rng, band);
 		};
 		const tunnelColor = (band: Band) => shade(band.dark, 0.45);
 		const tunnelPx = (ctx: CanvasRenderingContext2D, ox: number, x: number, y: number, band: Band, rng: Phaser.Math.RandomDataGenerator) => {
 			const base = tunnelColor(band);
 			let c = rng.frac() < 0.07 ? shade(band.dark, 0.65) : base;
 			if (x === 2 || x === 7) c = shade(base, 0.75);
+			if (surfaceSpace && rng.frac() < 0.025) c = shade(band.light, 0.8);   // estrellas lejanas en el fondo del túnel
 			dot(ctx, ox, x, y, c);
 		};
 
