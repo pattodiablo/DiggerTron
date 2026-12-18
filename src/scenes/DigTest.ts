@@ -1583,8 +1583,7 @@ export default class DigTest extends Phaser.Scene {
 		this.drawSpeedometer(time, boosting);
 		this.updateLighting(time);
 		if (!moving) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
-		if (!stalled && this.heat < 0.6) this.rigTint(null);
-		else if (!stalled) this.rigTint(Phaser.Display.Color.GetColor(255, Math.round(255 - this.heat * 120), Math.round(255 - this.heat * 140)));
+		if (!stalled) this.rigTint(null);   // el calor ya no tiñe todo el vehículo: solo la punta (updateBit, Pat 18 dic)
 		this.animateRig(time, dt, (moving || creeping || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
@@ -4810,12 +4809,10 @@ export default class DigTest extends Phaser.Scene {
 		const wear = 1 - this.bitHp, broken = this.bitHp <= 0;
 		this.bitShown += (this.bitHp - this.bitShown) * Math.min(1, dt * 6);
 		// color (si el calor no está tiñendo el vehículo): acero → gris opaco → óxido → al rojo (rota, late)
-		// falta potencia (Pat, 18 dic): moliendo una roca/jefe con la palanca baja, la punta se pone al rojo como si se
-		// recalentara, más cuanto más baja la palanca (no contra el jefe rojo en fase roja: ahí bajarla es lo correcto)
-		const r0 = this.grinding ? this.blockingRock() : null;
-		const need = r0 && !(r0.red && !r0.green) && this.throttle < POWER_CRACK_LEVER ? 0.6 + 0.4 * (POWER_CRACK_LEVER - this.throttle) / POWER_CRACK_LEVER : 0;
-		this.needPowerK += (need - this.needPowerK) * Math.min(1, dt * (need > this.needPowerK ? 2.5 : 3));
-		if (this.overheatMs <= 0 && this.heat < 0.6) {
+		// sobrecalentamiento (Pat, 18 dic): solo la punta se pone al rojo, más cuanto más calor (late cerca del tope)
+		const hk = Phaser.Math.Clamp((this.heat - 0.08) / 0.8, 0, 1);
+		this.needPowerK += (hk - this.needPowerK) * Math.min(1, dt * 6);
+		if (this.overheatMs <= 0) {
 			const lerp = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 			let c = [255, 255, 255];
 			if (broken) {
@@ -4825,7 +4822,7 @@ export default class DigTest extends Phaser.Scene {
 				const dull = [150, 146, 140], rust = [150, 92, 62];
 				c = wear < 0.55 ? lerp([255, 255, 255], dull, wear / 0.55) : lerp(dull, rust, (wear - 0.55) / 0.45);
 			}
-			if (this.needPowerK > 0.02) c = lerp(c, [255, 60, 30], Math.min(1, this.needPowerK * (0.8 + 0.2 * Math.sin(time / 110))));
+			if (this.needPowerK > 0.02) c = lerp(c, [255, 60, 30], Math.min(1, this.needPowerK * (this.needPowerK > 0.7 ? 0.8 + 0.2 * Math.sin(time / 90) : 1)));
 			if (broken || wear > 0.03 || this.needPowerK > 0.02) this.rigBit.setTint(Phaser.Display.Color.GetColor(c[0], c[1], c[2]));
 			else if (this.needPowerWas) this.rigBit.clearTint();
 			this.needPowerWas = this.needPowerK > 0.02;
@@ -7566,7 +7563,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 	}
 	private powerCrackAt = -99999;
-	private needPowerK = 0;           // 0..1: cuánto le falta potencia (tinte rojo en la punta)
+	private needPowerK = 0;           // 0..1: calor mostrado en la punta (tinte rojo)
 	private needPowerWas = false;
 	private underPowerMs = 0;
 
