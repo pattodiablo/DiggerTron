@@ -4797,16 +4797,25 @@ export default class DigTest extends Phaser.Scene {
 		const wear = 1 - this.bitHp, broken = this.bitHp <= 0;
 		this.bitShown += (this.bitHp - this.bitShown) * Math.min(1, dt * 6);
 		// color (si el calor no está tiñendo el vehículo): acero → gris opaco → óxido → al rojo (rota, late)
+		// falta potencia (Pat, 18 dic): moliendo una roca/jefe con la palanca baja, la punta se pone al rojo como si se
+		// recalentara, más cuanto más baja la palanca (no contra el jefe rojo en fase roja: ahí bajarla es lo correcto)
+		const r0 = this.grinding ? this.blockingRock() : null;
+		const need = r0 && !(r0.red && !r0.green) && this.throttle < POWER_CRACK_LEVER ? 0.6 + 0.4 * (POWER_CRACK_LEVER - this.throttle) / POWER_CRACK_LEVER : 0;
+		this.needPowerK += (need - this.needPowerK) * Math.min(1, dt * (need > this.needPowerK ? 2.5 : 3));
 		if (this.overheatMs <= 0 && this.heat < 0.6) {
+			const lerp = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+			let c = [255, 255, 255];
 			if (broken) {
 				const k = 0.5 + 0.5 * Math.sin(time / 170);
-				this.rigBit.setTint(Phaser.Display.Color.GetColor(Math.round(200 + 55 * k), Math.round(70 + 40 * k), Math.round(40 + 20 * k)));
+				c = [Math.round(200 + 55 * k), Math.round(70 + 40 * k), Math.round(40 + 20 * k)];
 			} else if (wear > 0.03) {
-				const lerp = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 				const dull = [150, 146, 140], rust = [150, 92, 62];
-				const c = wear < 0.55 ? lerp([255, 255, 255], dull, wear / 0.55) : lerp(dull, rust, (wear - 0.55) / 0.45);
-				this.rigBit.setTint(Phaser.Display.Color.GetColor(c[0], c[1], c[2]));
+				c = wear < 0.55 ? lerp([255, 255, 255], dull, wear / 0.55) : lerp(dull, rust, (wear - 0.55) / 0.45);
 			}
+			if (this.needPowerK > 0.02) c = lerp(c, [255, 60, 30], Math.min(1, this.needPowerK * (0.8 + 0.2 * Math.sin(time / 110))));
+			if (broken || wear > 0.03 || this.needPowerK > 0.02) this.rigBit.setTint(Phaser.Display.Color.GetColor(c[0], c[1], c[2]));
+			else if (this.needPowerWas) this.rigBit.clearTint();
+			this.needPowerWas = this.needPowerK > 0.02;
 		}
 		// chispas en la punta: desde el 15 % de desgaste, cada vez más seguidas y más
 		if (active && wear > 0.15) {
@@ -7437,6 +7446,8 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 	}
 	private powerCrackAt = -99999;
+	private needPowerK = 0;           // 0..1: cuánto le falta potencia (tinte rojo en la punta)
+	private needPowerWas = false;
 	private underPowerMs = 0;
 
 	private screenCrack(power: number, force = false) {
