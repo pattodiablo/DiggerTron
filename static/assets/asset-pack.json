@@ -143,14 +143,159 @@
                 "key": "rockQueen"
             },
             {
+                "url": "assets/jefes/escarabajoBrasaRoca.png",
+                "type": "image",
+                "key": "rk_escarabajoBrasaRoca"
+            },
+            {
+                "url": "assets/jefes/erizoCristalRoca.png",
+                "type": "image",
+                "key": "rk_erizoCristalRoca"
+            },
+            {
+                "url": "assets/jefes/malvaviscoRoca.png",
+                "type": "image",
+                "key": "rk_malvaviscoRoca"
+            },
+            {
+                "url": "assets/jefes/caracolMusgo.png",
+                "type": "image",
+                "key": "rk_caracolMusgo"
+            },
+            {
+                "url": "assets/jefes/tortugaMadera.png",
+                "type": "image",
+                "key": "rk_tortugaMadera"
+            },
+            {
+                "url": "assets/jefes/arbolGuardian.png",
+                "type": "image",
+                "key": "rk_arbolGuardian"
+            },
+            {
+                "url": "assets/jefes/naveGema.png",
+                "type": "image",
+                "key": "rk_naveGema"
+            },
+            {
+                "url": "assets/jefes/naveFlecha.png",
+                "type": "image",
+                "key": "rk_naveFlecha"
+            },
+            {
+                "url": "assets/jefes/naveNodriza.png",
+                "type": "image",
+                "key": "rk_naveNodriza"
+            },
+            {
+                "url": "assets/jefes/naveOjo.png",
+                "type": "image",
+                "key": "rk_naveOjo"
+            },
+            {
+                "url": "assets/jefes/esferaDorada.png",
+                "type": "image",
+                "key": "rk_esferaDorada"
+            },
+            {
+                "url": "assets/jefes/naveDorada.png",
+                "type": "image",
+                "key": "rk_naveDorada"
+            },
+            {
+                "url": "assets/jefes/capsulaOxidada.png",
+                "type": "image",
+                "key": "rk_capsulaOxidada"
+            },
+            {
+                "url": "assets/jefes/naveTurbina.png",
+                "type": "image",
+                "key": "rk_naveTurbina"
+            },
+            {
+                "url": "assets/jefes/naveTenaza.png",
+                "type": "image",
+                "key": "rk_naveTenaza"
+            },
+            {
+                "url": "assets/jefes/naveHelado.png",
+                "type": "image",
+                "key": "rk_naveHelado"
+            },
+            {
+                "url": "assets/jefes/turbinaHelado.png",
+                "type": "image",
+                "key": "rk_turbinaHelado"
+            },
+            {
+                "url": "assets/jefes/esferaTentaculos.png",
+                "type": "image",
+                "key": "rk_esferaTentaculos"
+            },
+            {
+                "url": "assets/jefes/conejoAlgodon.png",
+                "type": "image",
+                "key": "rk_conejoAlgodon"
+            },
+            {
+                "url": "assets/jefes/gatoOvillo.png",
+                "type": "image",
+                "key": "rk_gatoOvillo"
+            },
+            {
+                "url": "assets/jefes/monstruoOjo.png",
+                "type": "image",
+                "key": "rk_monstruoOjo"
+            },
+            {
+                "url": "assets/jefes/globoChicle.png",
+                "type": "image",
+                "key": "rk_globoChicle"
+            },
+            {
+                "url": "assets/jefes/barraChocolate.png",
+                "type": "image",
+                "key": "rk_barraChocolate"
+            },
+            {
+                "url": "assets/jefes/gusanoGomitas.png",
+                "type": "image",
+                "key": "rk_gusanoGomitas"
+            },
+            {
+                "url": "assets/jefes/gusanoGelatina.png",
+                "type": "image",
+                "key": "rk_gusanoGelatina"
+            },
+            {
+                "url": "assets/jefes/heladoCono.png",
+                "type": "image",
+                "key": "rk_heladoCono"
+            },
+            {
+                "url": "assets/jefes/galletaGuardian.png",
+                "type": "image",
+                "key": "rk_galletaGuardian"
+            },
+            {
+                "url": "assets/jefes/corazon1.png",
+                "type": "image",
+                "key": "rockHeart1"
+            },
+            {
+                "url": "assets/jefes/corazon2.png",
+                "type": "image",
+                "key": "rockHeart2"
+            },
+            {
+                "url": "assets/jefes/corazon3.png",
+                "type": "image",
+                "key": "rockHeart3"
+            },
+            {
                 "url": "assets/jefes/tortaGuardian.png",
                 "type": "image",
                 "key": "rockCake"
-            },
-            {
-                "url": "assets/bichos/malvaviscoSaltarin.png",
-                "type": "image",
-                "key": "mallowBug"
             },
             {
                 "url": "assets/jefes/ositoMalvavisco.png",
@@ -176,16 +321,6 @@
                 "url": "assets/jefes/cangrejoCuarzo_patas.json",
                 "type": "json",
                 "key": "rockCrabLegs"
-            },
-            {
-                "url": "assets/bichos/escarabajoBrasa.png",
-                "type": "image",
-                "key": "emberBug"
-            },
-            {
-                "url": "assets/bichos/erizoCristal.png",
-                "type": "image",
-                "key": "urchinBug"
             },
             {
                 "url": "assets/base_fondo.jpg",

@@ -476,10 +476,11 @@ export default class Garage extends Phaser.Scene {
 				this.add.text(x, y + r + 6, name, txt(15, css(info.planet[2]))).setOrigin(0.5, 0).setDepth(21);
 				const k = (world - 1) % ERA_WORLDS;
 				const pips = this.add.graphics().setDepth(21);
+				const step = Math.min(18, 132 / Math.max(1, ERA_WORLDS - 1));   // 13 mundos por vuelta: puntitos más juntos
 				for (let m = 0; m < ERA_WORLDS; m++) {
-					const px = x - 27 + m * 18, py = y + r + 30;
+					const px = x - step * (ERA_WORLDS - 1) / 2 + m * step, py = y + r + 30;
 					pips.fillStyle(m < k ? GOLD : m === k ? 0xffffff : 0x6a7484, 1);
-					pips.fillCircle(px, py, m === k ? 5 : 4);
+					pips.fillCircle(px, py, m === k ? 4 : 3);
 				}
 			}
 		});

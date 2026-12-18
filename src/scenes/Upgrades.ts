@@ -15,6 +15,7 @@
 import Phaser from "phaser";
 import { store } from "./Store";
 import { LANG } from "./I18n";
+import { worldPow } from "./Eras";
 
 const SAVE_KEY = "diggertron.save.v1";
 
@@ -32,7 +33,7 @@ export interface UpgDef { id: UpgId; name: string; max: number; prices: number[]
 //   · Pinturas: estética, de 40 a 400K (mundos 1–14), cada una ×2,5 la anterior.
 /** Monedas del anuncio con premio: 200 en la primera visita al taller (antes del mundo 2, ~20 % de un mundo: vale la pena verlo) y sube ×1,6 por mundo. */
 export const adReward = (world: number) => {
-	const n = 200 * Math.pow(1.6, Math.max(0, world - 2));
+	const n = 200 * Math.pow(1.6, Math.max(0, worldPow(world) - 1));
 	const e = Math.pow(10, Math.max(0, Math.floor(Math.log10(n)) - 1));   // redondeo a 2 cifras
 	return Math.round(n / e) * e;
 };
@@ -187,7 +188,7 @@ export const save = {
 		v = Phaser.Math.Clamp(v, 0, 1);
 		if (Math.abs(v - data.hull) > 1e-4) { data.hull = v; dirty = true; }
 	},
-	repairPrice: (world: number) => Math.round(HULL_PRICE_BASE * Math.pow(HULL_PRICE_GROW, Math.max(0, world - 1))),
+	repairPrice: (world: number) => Math.round(HULL_PRICE_BASE * Math.pow(HULL_PRICE_GROW, Math.max(0, worldPow(world)))),
 	/** Un toque del botón de reparar: +HULL_REPAIR_STEP por repairPrice monedas. false si está lleno o no alcanza. */
 	repairHull(world: number): boolean {
 		const p = save.repairPrice(world);

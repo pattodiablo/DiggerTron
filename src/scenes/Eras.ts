@@ -1,18 +1,26 @@
-// Eras — cada ERA_WORLDS mundos empieza una era nueva: las gemas cambian de engarce y (en las eras dulces)
-// también cambian los colores de los mundos. Lo usan DigTest (gemas, paletas) y Garage (planetas arriba).
+// Eras (Pat, 18 dic): la 1.ª vuelta del juego es lineal y SIN eras: mundos 1–4 de piedra, 5–8 de naves (espacio),
+// 9–12 de caramelos y el 13 es el gran jefe final, el Corazón del planeta. Ahí termina el juego.
+// Después empiezan las eras: cada vuelta de ERA_WORLDS (13) mundos repite los mismos paisajes y enemigos con
+// otro engarce en las gemas y enemigos más fuertes:
 //
-//   era 0  Gemas sueltas  mundos 1–4
-//   era 1  Acero          mundos 5–8
-//   era 2  Oro            mundos 9–12
-//   era 3  Obsidiana      mundos 13–16
-//   era 4  Estelar        mundos 17–20
-//   era 5  Marshmallow    mundos 21–24   (mundos de malvavisco)
-//   era 6  Cake           mundos 25–28   (mundos de pastel)
+//   era 0  Gemas sueltas  mundos 1–13   (la partida principal)
+//   era 1  Acero          mundos 14–26
+//   era 2  Oro            mundos 27–39
+//   era 3  Obsidiana      mundos 40–52
+//   era 4  Estelar, 5 Marshmallow, 6 Cake (engarces) …
 //
-// Después de Cake el juego se queda en la era Cake: cada 4 mundos la colección vuelve a empezar
-// (con gemas de Cake) y la fuerza de las gemas sigue subiendo, así que nunca se acaba.
+// Después de Cake se queda en Cake: cada vuelta la colección vuelve a empezar y la fuerza sigue subiendo.
 
-export const ERA_WORLDS = 4;
+export const ERA_WORLDS = 13;
+/** Puesto del mundo dentro de su vuelta: 0–3 piedra, 4–7 naves, 8–11 caramelos, 12 = jefe final. */
+export const worldSlot = (world: number) => (Math.max(1, world) - 1) % ERA_WORLDS;
+export const FINAL_SLOT = ERA_WORLDS - 1;
+/** "Nivel" de dificultad del mundo dentro de su vuelta: sube 1 por mundo de cada grupo y 0,75 por grupo nuevo. */
+export const worldLevel = (world: number) => { const k = worldSlot(world); return (k % 4) + 0.75 * Math.floor(k / 4); };
+/** Cada era (vuelta nueva) suma ERA_LEVEL niveles (las gemas engarzadas lo compensan en DigTest). */
+export const ERA_LEVEL = 4;
+/** Nivel de dificultad total del mundo (vida de rocas, monedas, precios): 0 en el mundo 1. Antes era world − 1. */
+export const worldPow = (world: number) => worldLevel(world) + ERA_LEVEL * eraOf(world);
 
 export interface EraInfo {
 	name: string;

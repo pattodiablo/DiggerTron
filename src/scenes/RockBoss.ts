@@ -38,6 +38,10 @@ export const ROCK_QUEEN_TEX = "rockQueen";
 export const ROCK_CAKE_TEX = "rockCake";
 // osito de malvavisco = jefe de roca de Nubes de Malvavisco: blandito, la broca casi no le hace nada y los toques valen doble
 export const ROCK_BEAR_TEX = "rockBear";
+/** Enemigos de una sola imagen recortados de las hojas de Pat (static/assets/jefes/<nombre>.png). */
+export const SHEET_TEX = (name: string) => "rk_" + name;
+/** Corazón del planeta (mundo 13): una textura por fase (provisional, arte/generar_corazon_provisional.py). */
+export const ROCK_HEART_TEX = (phase: number) => "rockHeart" + phase;
 // cangrejo de cuarzo = jefe de roca del mundo 3; sus dos patas de arriba son pinzas (mode "claw") que se rompen con un toque
 export const ROCK_CRAB_TEX = "rockCrab", ROCK_CRAB_BODY = "rockCrabBody", ROCK_CRAB_LEGS = "rockCrabLegs";
 const PIECE_COLS = 4, PIECE_ROWS = 7;
@@ -373,26 +377,56 @@ export class RockBossFx {
 	private kinds: RockBossKind[];
 
 	constructor(scene: Phaser.Scene) {
+		// Plan de Pat (18 dic): cada mundo tiene 2 enemigos rocosos (theme = puesto del mundo en la vuelta, ver Eras.worldSlot)
+		// y un guardián. Los de una sola imagen salen de las hojas de Pat (arte/exportar_enemigos_hojas.py, clave SHEET_TEX(nombre)).
+		const K = (o: BossKind) => new RockBossKind(scene, o);
+		const sheet = (name: string, theme: number, bodyW = 260, o: Partial<BossKind> = {}) =>
+			K({ tex: SHEET_TEX(name), bodyW, theme, noGlow: true, ...o });
 		this.kinds = [
-			new RockBossKind(scene, { tex: ROCK_BOSS_TEX, bodyW: 250 }),
-			new RockBossKind(scene, { tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285 }),
-			new RockBossKind(scene, { tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270 }),
-			new RockBossKind(scene, { tex: ROCK_GOLEM_TEX, bodyTex: ROCK_GOLEM_BODY, legsTex: ROCK_GOLEM_LEGS, bodyW: 270, theme: 1, tag: "golem",
+			K({ tex: ROCK_BOSS_TEX, bodyW: 250 }),   // el primer bicho de roca: sin mundo propio (va en el turno general y en el mundo 13)
+			// 1 Tierra Firme: larva de roca + araña de roca
+			K({ tex: ROCK_TARDI_TEX, bodyTex: ROCK_TARDI_BODY, legsTex: ROCK_TARDI_LEGS, bodyW: 270, theme: 0 }),
+			K({ tex: ROCK_SPIDER_TEX, bodyTex: ROCK_SPIDER_BODY, legsTex: ROCK_SPIDER_LEGS, bodyW: 285, theme: 0 }),
+			// 2 Valle de Ceniza: escarabajo brasa (calienta al molerlo) + gólem dorado
+			K({ tex: SHEET_TEX("escarabajoBrasaRoca"), bodyW: 250, theme: 1, tag: "ember" }),
+			K({ tex: ROCK_GOLEM_TEX, bodyTex: ROCK_GOLEM_BODY, legsTex: ROCK_GOLEM_LEGS, bodyW: 270, theme: 1, tag: "golem",
 				noGlow: true, crack: (r, g, b) => r > 70 && r < 150 && g < r * 0.58 && b < 45 }),   // grietas = juntas oscuras entre bloques
-			new RockBossKind(scene, { tex: ROCK_BEAR_TEX, bodyW: 270, theme: 4, tag: "bear", noGlow: true }),   // puntos débiles en lo tostado
-			new RockBossKind(scene, { tex: ROCK_CRAB_TEX, bodyTex: ROCK_CRAB_BODY, legsTex: ROCK_CRAB_LEGS, bodyW: 300, theme: 2, tag: "crab",
+			// 3 Cuevas de Cristal: erizo de cristal + cangrejo de cuarzo
+			K({ tex: SHEET_TEX("erizoCristalRoca"), bodyW: 240, theme: 2, tag: "urchin", noGlow: true, crack: (r, g, b) => b > 190 && g > 170 }),
+			K({ tex: ROCK_CRAB_TEX, bodyTex: ROCK_CRAB_BODY, legsTex: ROCK_CRAB_LEGS, bodyW: 300, theme: 2, tag: "crab",
 				noGlow: true, bodyCracks: true, crack: (r, g, b) => b > 190 && g > 170 }),          // puntos débiles sobre su estrella de cuarzo
+			// 4 Reino Musgoso
+			sheet("caracolMusgo", 3, 230), sheet("tortugaMadera", 3, 280),
+			// 5–8 naves
+			sheet("naveGema", 4, 280), sheet("naveFlecha", 4, 270),
+			sheet("naveOjo", 5, 270), sheet("esferaDorada", 5, 270),
+			sheet("capsulaOxidada", 6, 210), sheet("naveTurbina", 6, 280),
+			sheet("naveHelado", 7, 290), sheet("turbinaHelado", 7, 260),
+			// 9–12 caramelos
+			sheet("malvaviscoRoca", 8, 250), K({ tex: ROCK_BEAR_TEX, bodyW: 270, theme: 8, tag: "bear", noGlow: true }),   // osito: puntos débiles en lo tostado
+			sheet("conejoAlgodon", 9, 220), sheet("gatoOvillo", 9, 250),
+			sheet("globoChicle", 10, 210), sheet("barraChocolate", 10, 250),
+			sheet("gusanoGelatina", 11, 260), sheet("heladoCono", 11, 220),
 		].filter(k => k.available);
-		// guardianes con arte propio (por ahora solo el dragón)
+		// guardianes: uno por puesto de la vuelta (0–11) y el Corazón del planeta (12, mundo 13)
 		this.finals = [
-			new RockBossKind(scene, { tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
+			K({ tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
 				crack: (r, g, b) => r > 190 && g > 90 && b < g * 0.6, bodyCracks: true, theme: 0 }),
-			new RockBossKind(scene, { tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
-			new RockBossKind(scene, { tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
+			K({ tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
+			K({ tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
 				crack: (r, g, b) => b > 190 && g > 170 }),   // puntos débiles sobre sus cristales
-			new RockBossKind(scene, { tex: ROCK_CAKE_TEX, bodyW: 440, theme: 4, tag: "cake", noGlow: true,
+			sheet("arbolGuardian", 3, 440),
+			sheet("naveNodriza", 4, 440),
+			sheet("naveDorada", 5, 450, { tag: "queen" }),   // escudo como la cúpula (provisional: facetas de cristal)
+			sheet("naveTenaza", 6, 420),
+			sheet("esferaTentaculos", 7, 420),
+			K({ tex: ROCK_CAKE_TEX, bodyW: 440, theme: 8, tag: "hail", noGlow: true,
 				// puntos débiles en las llamas de las velas (lo que se ve sobre el tablero) y en sus ojos fucsia
 				crack: (r, g, b) => (r > 230 && g > 150 && b < 120) || (r > 190 && b > 140 && g < 130 && b > g + 50) }),
+			sheet("monstruoOjo", 9, 420),
+			sheet("gusanoGomitas", 10, 300),
+			sheet("galletaGuardian", 11, 440, { tag: "hail" }),   // lanza migas (granizo) al casco
+			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack }),
 		];
 	}
 	private finals: RockBossKind[];
@@ -408,9 +442,10 @@ export class RockBossFx {
 
 	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
 	pick(n: number, themeIdx = -1) {
-		const own = this.kinds.findIndex(k => k.theme !== undefined && k.theme === themeIdx);
-		if (own >= 0) return own;   // el paisaje tiene su propio jefe (p. ej. el gólem en Valle de Ceniza)
-		const pool = this.kinds.map((k, i) => k.theme === undefined ? i : -1).filter(i => i >= 0);
+		// los 2 enemigos rocosos del mundo se turnan; el mundo 13 (jefe final) trae de todos; sin mundo propio, el turno general
+		const own = this.kinds.map((k, i) => k.theme !== undefined && k.theme === themeIdx ? i : -1).filter(i => i >= 0);
+		const all = themeIdx === 12;
+		const pool = own.length ? own : this.kinds.map((k, i) => all || k.theme === undefined ? i : -1).filter(i => i >= 0);
 		return pool.length ? pool[((n % pool.length) + pool.length) % pool.length] : -1;
 	}
 
