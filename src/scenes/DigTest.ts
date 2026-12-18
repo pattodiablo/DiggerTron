@@ -2567,7 +2567,7 @@ export default class DigTest extends Phaser.Scene {
 		const to = overGlass ? -1 : this.dropTarget(x, y, from);   // sobre el vidrio no hay imán
 		this.magnetTo = to >= 0 && this.canMergeInto(from, to) ? to : -1;
 		const a = this.tokens[from], b = to >= 0 ? this.tokens[to] : null;
-		const canMerge = a && b && to !== from && a.color === b.color && a.color + 1 < GEM_TYPES.length && this.arriving[to] < 0.001;
+		const canMerge = a && b && to !== from && a.color === b.color && a.color + 1 < GEM_TYPES.length && this.landed(to);
 		if (!canMerge) { this.preview.setVisible(false); this.previewText.setVisible(false); return; }
 		const next = a!.color + 1;
 		const r = this.slotRect(to);
@@ -2581,7 +2581,17 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private canDrag(i: number) {
-		return i !== CORE && this.tokens[i] !== null && this.arriving[i] < 0.001 && !this.hiddenSlots.has(i);
+		return i !== CORE && this.tokens[i] !== null && this.landed(i) && !this.hiddenSlots.has(i);
+	}
+
+	/**
+	 * ¿La gema del casillero ya está en el tablero? Solo es "no" mientras vuela su primera carga
+	 * (gema nueva). Una gema que ya estaba y está recibiendo carga se puede arrastrar y fusionar:
+	 * dos gemas iguales se unen siempre, tengan la energía que tengan (Pat, 18 dic).
+	 */
+	private landed(i: number) {
+		const t = this.tokens[i];
+		return !!t && (this.arriving[i] < 0.001 || t.charge - this.arriving[i] > 0.001);
 	}
 
 	// ---------- arrastre ----------
@@ -2611,7 +2621,7 @@ export default class DigTest extends Phaser.Scene {
 	private canMergeInto(from: number, to: number) {
 		const a = this.tokens[from], b = this.tokens[to];
 		return !!a && !!b && to !== from && to < SLOTS && this.slotOpen[to] && !this.slotBlocked(to)
-			&& a.color === b.color && a.color + 1 < GEM_TYPES.length && this.arriving[to] < 0.001;
+			&& a.color === b.color && a.color + 1 < GEM_TYPES.length && this.landed(to);
 	}
 
 	/**
@@ -2720,11 +2730,12 @@ export default class DigTest extends Phaser.Scene {
 		if (a === CORE || b === CORE) return false;         // el núcleo solo cambia solo
 		if (b < SLOTS && this.slotBlocked(b)) return false;   // casillero ocupado por un bicho o un modificador
 		const ta = this.tokens[a]!, tb = this.tokens[b];
-		if (this.arriving[b] > 0.001) return false;
+		if (this.arriving[b] > 0.001 && !(tb && this.landed(b))) return false;
 
-		// casillero vacío → mover
+		// casillero vacío → mover (la carga que viene en camino se va con la gema)
 		if (!tb) {
 			this.tokens[b] = ta; this.tokens[a] = null;
+			this.arriving[b] = this.arriving[a]; this.arriving[a] = 0;
 			if (b === CORE) this.coreEquipped();
 			return true;
 		}
@@ -2740,6 +2751,7 @@ export default class DigTest extends Phaser.Scene {
 			}
 			this.tokens[b] = { color: next, charge: Math.min(1, ta.charge + tb.charge) };   // las cargas se suman (máx. 100 %)
 			this.tokens[a] = null;
+			this.arriving[a] = 0; this.arriving[b] = 0;   // la carga en camino ya quedó sumada: la gema nueva se ve con toda su energía
 			const discovering = !this.unlocked[next];
 			this.mergedNow = true;
 			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
@@ -2754,8 +2766,9 @@ export default class DigTest extends Phaser.Scene {
 			return true;
 		}
 
-		// distinta → intercambiar
+		// distinta → intercambiar (cada una se lleva su carga en camino)
 		this.tokens[b] = ta; this.tokens[a] = tb;
+		[this.arriving[a], this.arriving[b]] = [this.arriving[b], this.arriving[a]];
 		if (a === CORE || b === CORE) this.coreEquipped();
 		return true;
 	}
@@ -3081,12 +3094,13 @@ export default class DigTest extends Phaser.Scene {
 		let slot = this.findSlot(this.tokens, 0);
 		const toCore = slot < 0;
 		let add = 0;
+		let tok: Token | null = null;
 		if (toCore) {
 			slot = CORE;
 			this.tokens[CORE] = { color: 0, charge: FREE_GEM_CHARGE };
 			this.hiddenSlots.add(CORE);
 		} else {
-			const tok = this.tokens[slot]!;
+			tok = this.tokens[slot]!;
 			add = Math.min(FREE_GEM_CHARGE, 1 - tok.charge);
 			tok.charge += add;
 			this.arriving[slot] += add;
@@ -3102,7 +3116,7 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => {
 				gem.destroy(); glow.destroy();
 				if (toCore) { this.hiddenSlots.delete(CORE); this.gemToEnergy(0); this.coreEquipped(); }
-				else this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
+				else { const at = this.tokens.indexOf(tok); if (at >= 0) this.arriving[at] = Math.max(0, this.arriving[at] - add); }
 				this.starFx.explode(8, r.cx, r.cy);
 				this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
 				this.updateSlots();
@@ -3238,7 +3252,8 @@ export default class DigTest extends Phaser.Scene {
 				targets: [gem, glow], x: r.cx, y: r.cy, scale: 0.9, delay: 380 + k * 120, duration: 380, ease: "Cubic.easeIn",
 				onComplete: () => {
 					gem.destroy(); glow.destroy();
-					this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
+					const at = this.tokens.indexOf(tok);   // pudo moverse o fusionarse mientras volaba
+					if (at >= 0) this.arriving[at] = Math.max(0, this.arriving[at] - add);
 					this.starFx.explode(6, r.cx, r.cy);
 					this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
 					this.updateSlots();
@@ -6357,17 +6372,17 @@ export default class DigTest extends Phaser.Scene {
 			targets: g.img, x: r.cx, y: r.cy, scale: 0.5, duration: 450, ease: "Cubic.easeIn",
 			onComplete: () => {
 				g.img.destroy();
-				this.arriving[slot] = Math.max(0, this.arriving[slot] - add);
+				const at = this.tokens.indexOf(tok);   // la gema pudo moverse o fusionarse mientras la carga volaba
+				if (at >= 0) this.arriving[at] = Math.max(0, this.arriving[at] - add);
 				this.updateSlots();
-				const t = this.tokens[slot];
-				if (opensSlot && t === tok) {
-					const rr = this.slotRect(slot);
+				if (opensSlot && at >= 0) {
+					const rr = this.slotRect(at);
 					const ring = this.add.circle(rr.cx, rr.cy, 26).setStrokeStyle(4, lvColor(tok.color), 1).setDepth(36);
 					this.tweens.add({ targets: ring, scale: 1.9, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
-					this.tweens.add({ targets: this.slotDim[slot], scale: { from: 0.4, to: 1.25 }, duration: 260, ease: "Back.easeOut" });
+					this.tweens.add({ targets: this.slotDim[at], scale: { from: 0.4, to: 1.25 }, duration: 260, ease: "Back.easeOut" });
 				}
-				if (t && t === tok && t.charge >= 0.999 && this.arriving[slot] < 0.001) {
-					this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
+				if (at >= 0 && tok.charge >= 0.999 && this.arriving[at] < 0.001) {
+					this.tweens.add({ targets: this.slotFill[at], scale: GS * 1.2, duration: 120, yoyo: true });
 				}
 			}
 		});
