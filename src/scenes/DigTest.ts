@@ -178,7 +178,11 @@ const GLYPH_KEYS: Record<string, string> = { "★": "icoStar", "✕": "icoCross"
 const LV_FONT = '"Arial Black", Arial, sans-serif';   // en Geo el "1" parece "7": los Lv.N van en Arial   // nivel de la gema (Pat: "Lv.N" en vez de puntitos)
 const gemKey = (t: number) => gemEra > 0 ? `gem${t}_e${settingOf(gemEra)}` : `gem${t}`;   // engarzadas: otra textura
 const CHARGE_PER_GEM = 0.1;          // cada gema recolectada suma 10 % de carga
-const PITY_GEMS = 6;                 // gemas seguidas sin pareja antes de forzar una
+const PITY_GEMS = 3;                 // gemas seguidas sin pareja antes de forzar una (Pat, 19 dic: antes 6)
+// gema "gemela": una gema llena del tablero (de cualquier nivel, también las altas que salen de fusiones)
+// recibe a menudo otra de su mismo tipo, que abre un casillero nuevo y forma par (Pat, 19 dic)
+const TWIN_CHANCE_NO_PAIR = 0.7;     // sin ningún par en el tablero
+const TWIN_CHANCE_PAIR = 0.3;        // ya hay un par: igual llegan gemelas, pero menos
 // entrada paulatina de una gema recién descubierta: no cae durante NEW_GEM_GRACE m y luego
 // su probabilidad sube de a poco hasta el 100 % a lo largo de NEW_GEM_RAMP m
 const NEW_GEM_GRACE = 8;
@@ -6578,6 +6582,17 @@ export default class DigTest extends Phaser.Scene {
 		const freeSlots = virt.slice(0, SLOTS).filter((t, i) => t === null && this.slotOpen[i] && !this.slotBlocked(i)).length;
 		const onBoard = (i: number) => tokens.filter(t => t.color === i);
 		const pair = this.hasPair(virt);
+
+		// gemelas: tipos del tablero (de cualquier nivel, aunque no caigan solos a esta profundidad)
+		// cuyas gemas están todas al 100 % → una más de ese tipo abre casillero nuevo = par inmediato.
+		// Se prefieren las de nivel más alto, para que también lleguen gemas altas (Pat, 19 dic).
+		const twins = [...new Set(tokens.map(t => t.color))].filter(i => this.unlocked[i] && twinReady(i));
+		if (twins.length && freeSlots > 0 && Phaser.Math.RND.frac() < (pair ? TWIN_CHANCE_PAIR : TWIN_CHANCE_NO_PAIR)) {
+			const tw = twins.map(i => 1 + i * 0.25);
+			let r = Phaser.Math.RND.frac() * tw.reduce((a, b) => a + b, 0);
+			for (let k = 0; k < twins.length; k++) { r -= tw[k]; if (r <= 0) return twins[k]; }
+			return twins[twins.length - 1];
+		}
 
 		// pity: demasiadas gemas sin pareja → forzar el tipo que la crea
 		if (!pair && this.gemsWithoutPair >= PITY_GEMS && freeSlots > 0) {
