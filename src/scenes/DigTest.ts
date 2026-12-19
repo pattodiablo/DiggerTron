@@ -569,7 +569,9 @@ const LASER_COOL = 0.35;            // además enfría el taladro al pegarle a u
 const BUG_FROM = 10;                // m
 const BUG_CHANCE = 0.035;           // por fila
 const BUG_MAX_HP = 4;
-const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 4, antes 7: se volvían tediosas)
+const BUG_HP_RAMP = 2;               // escarabajos seguidos con la misma vida antes de subir un toque
+/** Toques para aplastar el escarabajo n.º `n` (desde 0) de este mundo: 1, 1, 2, 2, 3, 3, 4, 4… (máx. 4). Se reinicia en cada mundo. */
+const bugHp = (n: number) => Math.min(BUG_MAX_HP, 1 + Math.floor(n / BUG_HP_RAMP));
 const BUG_COINS = 2;
 // Escarabajo brasa (enemigo rocoso del mundo 2): molerlo en fase roja calienta más; cada toque suelta una moneda.
 const EMBER_HEAT_MUL = 1.6;
@@ -851,6 +853,7 @@ export default class DigTest extends Phaser.Scene {
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics;
 	} | null)[] = [];
 	private bugTipShown = false;
+	private bugsThisWorld = 0;          // escarabajos que ya cayeron al tablero en este mundo (marca su vida)
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
 
 	// modificadores
@@ -1068,7 +1071,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -3082,7 +3085,7 @@ export default class DigTest extends Phaser.Scene {
 			return;
 		}
 		const r = this.slotRect(slot);
-		const hp = bugHp(b.row);
+		const hp = bugHp(this.bugsThisWorld++);
 		const hpText = this.add.graphics().setDepth(36);
 		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
@@ -3250,7 +3253,8 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(slot);
 		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
 		const hpText = this.add.graphics().setDepth(36);
-		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
+		const rhp = Math.min(RESCUE_BUG_HP, bugHp(this.bugsThisWorld));   // nunca más duro que los escarabajos de ese momento
+		const bug = { img, hp: rhp, maxHp: rhp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({ targets: img, y: { from: r.cy - 6, to: r.cy + 6 }, duration: 90, yoyo: true, repeat: 4 });
 		this.tweens.add({
