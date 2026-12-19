@@ -25,7 +25,8 @@ export type SfxName =
 	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
-	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire";
+	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire"
+	| "slotPull" | "slotTick" | "slotStop" | "slotWin" | "slotJackpot" | "slotMiss";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -35,7 +36,7 @@ const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
-	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500, slotTick: 55
 };
 
 class Sfx {
@@ -556,6 +557,17 @@ class Sfx {
 			this.tone("square", 400, 300, 0.06, 0.08, 0.02);
 			this.arp("triangle", 784, [0, 4, 7, 12], 0.05, 0.1, 0.1);
 		},
+		// tragamonedas de gemas
+		slotPull: () => { this.noise(0.12, 0.2, "bandpass", 1800, 600, 2); this.tone("square", 220, 120, 0.12, 0.08, 0.05); },
+		slotTick: () => this.tone("square", 1400, 1200, 0.025, 0.035),
+		slotStop: () => { this.noise(0.05, 0.25, "lowpass", 2200, 400, 1); this.tone("square", 520, 380, 0.06, 0.09); },
+		slotWin: () => this.arp("square", 659, [0, 4, 7, 12], 0.07, 0.08),
+		slotJackpot: () => {
+			this.arp("square", 523, [0, 4, 7, 12, 16, 19, 24], 0.07, 0.08);
+			this.arp("triangle", 1047, [0, 7, 12, 7, 12, 19], 0.06, 0.06, 0.5);
+			for (let i = 0; i < 6; i++) this.tone("sine", 2000 + i * 300, 2400 + i * 300, 0.08, 0.03, 0.55 + i * 0.07);
+		},
+		slotMiss: () => { this.tone("triangle", 440, 330, 0.12, 0.08); this.tone("triangle", 330, 262, 0.2, 0.08, 0.12); },
 	};
 }
 
