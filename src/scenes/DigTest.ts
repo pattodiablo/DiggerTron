@@ -137,6 +137,7 @@ const LEVER_UP_RATE = 2.2;          // velocidad del mango al subir solo (/s)
 const LEVER_SPRING_RATE = 3;        // velocidad del resorte al soltarla (/s)
 const FORCE_HEAT = 0.65;            // calor/s por cada unidad de palanca forzada sobre el nivel de las fusiones
 const MERGE_COOL = 0.12;            // cada fusión propia enfría esto
+const LEVER_FLY_MS = 520;           // lo que tardan las chispas de la fusión en llegar al riel de la palanca
 // estilo UI: pizarra oscura, borde claro, acentos dorados
 const PANEL = 0x2a2f36, SLOT = 0x12161c;
 const UI_EDGE = 0x8e969f, UI_EDGE_DARK = 0x0b0d10, UI_HI = 0x454c55, GOLD = 0xf2c94c;
@@ -1877,18 +1878,41 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Fusión propia: la palanca sube (la cadena la manda a tope) y el taladro se enfría un poco. */
-	private mergePushLever() {
+	private mergePushLever(slot: number) {
 		const before = this.mergeLv;
-		this.mergeLv = Math.min(1, this.mergeLv + MERGE_PUSH);
-		if (this.chainN >= 2) this.mergeLv = Math.max(this.mergeLv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
-		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1);
+		let lv = Math.min(1, before + MERGE_PUSH);
+		if (this.chainN >= 2) lv = Math.max(lv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
+		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1) + LEVER_FLY_MS;
 		if (this.overheatMs <= 0) this.heat = Math.max(0, this.heat - MERGE_COOL);
-		if (!this.leverLive || this.mergeLv <= before + 0.001) return;
-		sfx.play("lever", this.mergeLv);
-		this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.14, scaleY: 1.14, duration: 110, yoyo: true });
-		const flash = this.add.rectangle(LEVER_X + LEVER_W / 2, this.leverY(this.mergeLv) + HANDLE_H / 2, LEVER_W + 10, HANDLE_H + 10, 0x7ff6ff, 0.35)
-			.setRounded(16).setStrokeStyle(5, 0x7ff6ff, 1).setDepth(32.5);
-		this.tweens.add({ targets: flash, alpha: 0, scaleX: 1.25, scaleY: 1.12, duration: 420, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+		if (!this.leverLive) { this.mergeLv = lv; return; }
+		// Pat (21 dic): chispas de energía viajan de la fusión al riel de la palanca; al llegar, la cargan y la suben
+		const r = this.slotRect(slot);
+		const n = 6 + 2 * Math.min(3, Math.max(0, this.chainN - 1));
+		for (let k = 0; k < n; k++) {
+			const s0 = k === 0 ? 1.3 : Phaser.Math.FloatBetween(0.7, 1.05);
+			const dot = this.add.image(r.cx + Phaser.Math.Between(-18, 18), r.cy + Phaser.Math.Between(-14, 14), "leverSpark")
+				.setDepth(34).setScale(s0).setBlendMode(Phaser.BlendModes.ADD);
+			const x0 = dot.x, y0 = dot.y, cxp = (x0 + LEVER_X) / 2 + Phaser.Math.Between(-30, 30), cyp = Math.min(y0, UI_Y) - Phaser.Math.Between(40, 110);
+			const p = { t: 0 };
+			this.tweens.add({ targets: p, t: 1, delay: k * 35, duration: LEVER_FLY_MS - 120 + Phaser.Math.Between(-40, 40), ease: "Sine.easeIn",
+				onUpdate: () => {
+					const tx = LEVER_X + LEVER_W / 2, ty = this.leverY(this.mergeLv) + HANDLE_H / 2;   // la punta del líquido del riel
+					const u = 1 - p.t;
+					dot.setPosition(u * u * x0 + 2 * u * p.t * cxp + p.t * p.t * tx, u * u * y0 + 2 * u * p.t * cyp + p.t * p.t * ty).setScale(s0 * (1 - 0.35 * p.t));
+				},
+				onComplete: () => dot.destroy() });
+		}
+		this.time.delayedCall(LEVER_FLY_MS - 100, () => {
+			if (!this.scene.isActive() || !this.leverLive) return;
+			this.mergeLv = Math.max(this.mergeLv, lv);
+			sfx.play("lever", this.mergeLv);
+			this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.14, scaleY: 1.14, duration: 110, yoyo: true });
+			const y = this.leverY(this.mergeLv) + HANDLE_H / 2;
+			const flash = this.add.rectangle(LEVER_X + LEVER_W / 2, y, LEVER_W + 10, HANDLE_H + 10, 0x7ff6ff, 0.35)
+				.setRounded(16).setStrokeStyle(5, 0x7ff6ff, 1).setDepth(32.5);
+			this.tweens.add({ targets: flash, alpha: 0, scaleX: 1.25, scaleY: 1.12, duration: 420, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+			this.starFx.setParticleTint(0x7ff6ff); this.starFx.explode(8, LEVER_X + LEVER_W / 2, y);
+		});
 	}
 
 	/** Forzar la palanca: calienta según cuánto pasa del nivel de las fusiones. */
@@ -5966,7 +5990,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.introDemo || this.towing || this.exiting) return;
 		if (this.chainN > 0 && this.chainLeft > 0) this.chainN++;
 		else { this.chainN = 1; this.chainFullDone = false; }
-		this.mergePushLever();
+		this.mergePushLever(slot);
 		this.chainLeft = CHAIN_WINDOW_MS;
 		this.chainSlot = slot;
 		if (this.chainN < 2) return;
@@ -8506,6 +8530,13 @@ export default class DigTest extends Phaser.Scene {
 			ctx.fillStyle = "#ffffff";       // destello en cruz arriba a la derecha
 			ctx.fillRect(27, 3, 2, 8); ctx.fillRect(24, 6, 8, 2);
 		});
+		// chispa de energía que viaja de la fusión a la palanca: núcleo blanco y halo celeste
+		this.canvasTex("leverSpark", 56, 56, ctx => {
+			const g = ctx.createRadialGradient(28, 28, 0, 28, 28, 28);
+			g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.22, "rgba(200,250,255,1)");
+			g.addColorStop(0.5, "rgba(80,220,255,0.55)"); g.addColorStop(1, "rgba(40,180,255,0)");
+			ctx.fillStyle = g; ctx.fillRect(0, 0, 56, 56);
+		}, false);
 		this.canvasTex("powerIcon", 44, 44, ctx => {
 			ctx.lineCap = "round";
 			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
