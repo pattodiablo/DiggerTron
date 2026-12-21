@@ -383,6 +383,21 @@
                 "url": "assets/gems/gemArtDiamond.png",
                 "type": "image",
                 "key": "gemArtDiamond"
+            },
+            {
+                "url": "assets/slot/slot_panel.png",
+                "type": "image",
+                "key": "slotPanel"
+            },
+            {
+                "url": "assets/slot/slot_tubo.png",
+                "type": "image",
+                "key": "slotTube"
+            },
+            {
+                "url": "assets/slot/slot_tapas.png",
+                "type": "image",
+                "key": "slotCaps"
             }
         ]
     },

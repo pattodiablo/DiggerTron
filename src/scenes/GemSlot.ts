@@ -3,160 +3,67 @@ import { sfx } from "./Sfx";
 
 /**
  * Slot de gemas (Pat): el premio al azar de la cadena larga de fusiones.
- * 19 dic: tragamonedas; 21 dic: forja (a Pat no le gustó); 21 dic (Pat): vuelve el slot, pero como parte de la
- * maquinaria interna del vehículo: panel naranja de metal con marco gris y remaches, 3 tubos de vidrio verticales
- * donde corren las gemas, tuberías y un manómetro. Sin palanca, sin luces de casino y sin textos.
- * Solo la parte visual; DigTest decide el resultado y transforma el tablero.
+ * 19 dic: tragamonedas; 21 dic: forja (a Pat no le gustó); 21 dic (Pat): vuelve el slot como parte de la
+ * maquinaria del vehículo, con ARTE DE PAT: panel naranja con ventana (slot_panel) y 3 tubos de vidrio
+ * (slot_tubo detrás de las gemas, slot_tapas delante). Recortados con `python3 arte/exportar_slot.py`.
+ * Sin palanca, sin luces de casino y sin textos. Solo la parte visual; DigTest decide el resultado.
  */
 
-export const SLOT_W = 420, SLOT_H = 250;      // tamaño del panel
-const TUBE_W = 84, TUBE_H = 150, TUBE_GAP = 26;
-const TUBE_Y = -4;                            // centro vertical de los tubos (relativo al panel)
-const TUBE_X = [-(TUBE_W + TUBE_GAP), 0, TUBE_W + TUBE_GAP];
-const STEP = 68;                              // distancia entre gemas de un mismo tubo
-const GEM_SC = 1.05;
-const SHOW_Y = TUBE_H / 2 - 18;               // más allá de esto la gema queda bajo las tapas de bronce
-const SPIN_PX_S = 1300;                       // velocidad de giro (px/s)
+export const SLOT_KEYS = { panel: "slotPanel", tube: "slotTube", caps: "slotCaps" };
+const ART = 0.5;                              // el arte se exporta al doble
+export const SLOT_W = 520, SLOT_H = 322;      // tamaño del panel en pantalla
+const WIN = { x: 0, y: -3, w: 247, h: 129 };  // ventana del panel (relativa a su centro)
+const TUBE_SC = 0.88;                         // los tubos, un poco más chicos para no tapar los recuadros de abajo
+const TUBE_Y = WIN.y;                         // centro de los tubos
+const TUBE_X = [-84, 0, 84];
+const GLASS_DY = 2 * TUBE_SC;                 // el vidrio está un poquito más abajo que el centro del tubo
+const GLASS_H = 164 * TUBE_SC;                // alto del vidrio visible
+const STEP = 52;                              // distancia entre gemas de un mismo tubo
+const GEM_SC = 0.88;
+const GY = TUBE_Y + GLASS_DY;                 // centro del vidrio (línea de premio)
+const GLASS_W = 60 * TUBE_SC;
+const SHOW_Y = GLASS_H / 2 + 6;               // más allá de esto la gema queda bajo las tapas
+const SPIN_PX_S = 1100;                       // velocidad de giro (px/s)
 const STOP_FIRST = 950, STOP_GAP = 420;       // cuándo para cada tubo (ms)
-// paleta: naranja del vehículo + metal gris del HUD
-const ORANGE = 0xf0a024, ORANGE_HI = 0xffc24a, ORANGE_DARK = 0xb36a10, ORANGE_SH = 0x7a4608;
-const STEEL = 0x8e969f, STEEL_DARK = 0x3a3f48, STEEL_HI = 0xc4c9d0, WELL = 0x12161c;
-const BRASS = 0xc98a2e, BRASS_HI = 0xf2c94c, BRASS_DARK = 0x6b4a14;
+const BUTTON = { x: 177, y: 88, r: 22 };      // botón amarillo del arte (se ilumina al arrancar)
+const SLOTS_Y = 112, SLOTS_X = [-82, 0, 83];  // recuadros oscuros de abajo: muestran chiquita la gema de cada tubo
 
-type Reel = { imgs: Phaser.GameObjects.Image[]; off: number; spinning: boolean; final: number; cx: number };
+type Reel = { imgs: Phaser.GameObjects.Image[]; off: number; spinning: boolean; final: number; cx: number; mini: Phaser.GameObjects.Image };
 
 export class GemSlot {
 	readonly box: Phaser.GameObjects.Container;
 	private reels: Reel[] = [];
 	private glows: Phaser.GameObjects.Graphics;
-	private needle: Phaser.GameObjects.Graphics;
-	private button: Phaser.GameObjects.Container;
+	private press: Phaser.GameObjects.Arc;
 	private pool: number[] = [];
 	private tickAcc = 0;
-	private needleK = 0;
 	private btns: Phaser.GameObjects.Container[] = [];
 	private alive = true;
 
 	constructor(private scene: Phaser.Scene, x: number, y: number, depth: number, private texOf: (gem: number) => string) {
 		const s = scene;
 		this.box = s.add.container(x, y).setDepth(depth);
-		const L = -SLOT_W / 2, T = -SLOT_H / 2, R = SLOT_W / 2, B = SLOT_H / 2;
-		const tt = TUBE_Y - TUBE_H / 2, tb = TUBE_Y + TUBE_H / 2;
-		const winL = TUBE_X[0] - TUBE_W / 2 - 16, winR = TUBE_X[2] + TUBE_W / 2 + 16;
-
-		// ---------- atrás: tuberías que entran y salen, y el hueco oscuro de la ventana
-		const back = s.add.graphics();
-		back.fillStyle(0x000000, 0.35); back.fillRoundedRect(L + 8, T + 12, SLOT_W, SLOT_H, 20);
-		for (const tx of TUBE_X) {   // tubos de vidrio que siguen arriba y abajo del panel
-			back.fillStyle(0x9fd8ff, 0.25); back.fillRect(tx - 18, T - 34, 36, 40); back.fillRect(tx - 18, B - 6, 36, 40);
-			back.lineStyle(3, STEEL_HI, 0.6); back.strokeRect(tx - 18, T - 34, 36, 40); back.strokeRect(tx - 18, B - 6, 36, 40);
-		}
-		// caños grises a los costados
-		back.fillStyle(STEEL_DARK, 1); back.fillRect(L - 34, TUBE_Y - 16, 40, 32); back.fillRect(R - 6, TUBE_Y - 16, 40, 32);
-		back.fillStyle(STEEL, 1); back.fillRect(L - 34, TUBE_Y - 12, 40, 24); back.fillRect(R - 6, TUBE_Y - 12, 40, 24);
-		back.fillStyle(ORANGE_DARK, 1); back.fillRoundedRect(L - 46, TUBE_Y - 30, 22, 60, 6); back.fillRoundedRect(R + 24, TUBE_Y - 30, 22, 60, 6);
-		back.fillStyle(ORANGE, 1); back.fillRoundedRect(L - 44, TUBE_Y - 26, 16, 52, 5); back.fillRoundedRect(R + 28, TUBE_Y - 26, 16, 52, 5);
-		back.fillStyle(WELL, 1); back.fillRect(winL, tt - 8, winR - winL, TUBE_H + 16);
-		// interior de los tubos (vidrio sobre fondo oscuro)
-		for (const tx of TUBE_X) {
-			back.fillStyle(0x1d3442, 1); back.fillRect(tx - TUBE_W / 2, tt, TUBE_W, TUBE_H);
-			back.fillStyle(0x2c5468, 1); back.fillRect(tx - TUBE_W / 2 + 8, tt, TUBE_W - 16, TUBE_H);
-		}
-		this.box.add(back);
-
-		// ---------- gemas que corren dentro de los tubos
+		const shadow = s.add.image(8, 12, SLOT_KEYS.panel).setScale(ART).setTint(0x000000).setTintMode(Phaser.TintModes.FILL).setAlpha(0.35);
+		const well = s.add.rectangle(WIN.x, WIN.y, WIN.w, WIN.h, 0x0d1117);
+		const panel = s.add.image(0, 0, SLOT_KEYS.panel).setScale(ART);
+		this.box.add([shadow, well, panel]);
+		// tubos (detrás de las gemas)
+		for (const tx of TUBE_X) this.box.add(s.add.image(tx, TUBE_Y, SLOT_KEYS.tube).setScale(ART * TUBE_SC));
+		// gemas que corren dentro de los tubos
 		for (let k = 0; k < 3; k++) {
 			const cx = TUBE_X[k];
-			const imgs = [0, 1, 2].map(() => s.add.image(cx, TUBE_Y, texOf(0)).setScale(GEM_SC));
-			this.box.add(imgs);
-			this.reels.push({ imgs, off: 0, spinning: false, final: 0, cx });
+			const imgs = [0, 1, 2].map(() => s.add.image(cx, GY, texOf(0)).setScale(GEM_SC));
+			const mini = s.add.image(SLOTS_X[k], SLOTS_Y, texOf(0)).setScale(0.34).setVisible(false);
+			this.box.add([...imgs, mini]);
+			this.reels.push({ imgs, off: 0, spinning: false, final: 0, cx, mini });
 		}
 		this.glows = s.add.graphics();
 		this.box.add(this.glows);
-
-		// ---------- vidrio, abrazaderas y tapas de bronce
-		const glass = s.add.graphics();
-		for (const tx of TUBE_X) {
-			const l = tx - TUBE_W / 2;
-			glass.fillStyle(0xffffff, 0.22); glass.fillRect(l + 8, tt, 9, TUBE_H);        // reflejo
-			glass.fillStyle(0xffffff, 0.1); glass.fillRect(l + 22, tt, 5, TUBE_H);
-			glass.fillStyle(0x000000, 0.2); glass.fillRect(l + TUBE_W - 12, tt, 12, TUBE_H);
-			glass.lineStyle(3, 0xbfe6ff, 0.55); glass.strokeRect(l, tt, TUBE_W, TUBE_H);
-			// tapas arriba y abajo
-			for (const cy of [tt, tb]) {
-				glass.fillStyle(BRASS_DARK, 1); glass.fillRoundedRect(l - 8, cy - 14, TUBE_W + 16, 28, 6);
-				glass.fillStyle(BRASS, 1); glass.fillRoundedRect(l - 6, cy - 12, TUBE_W + 12, 22, 5);
-				glass.fillStyle(BRASS_HI, 1); glass.fillRect(l - 2, cy - 10, TUBE_W + 4, 5);
-			}
-			// anillos finos de la línea de premio (arriba y abajo de la gema del centro)
-			for (const dy of [-40, 40]) {
-				glass.fillStyle(BRASS_DARK, 1); glass.fillRect(l - 4, TUBE_Y + dy - 5, TUBE_W + 8, 10);
-				glass.fillStyle(BRASS_HI, 1); glass.fillRect(l - 4, TUBE_Y + dy - 5, TUBE_W + 8, 3);
-			}
-			// pestañas a los lados de la gema del centro
-			glass.fillStyle(BRASS_HI, 1);
-			glass.fillTriangle(l - 2, TUBE_Y - 9, l - 2, TUBE_Y + 9, l + 9, TUBE_Y);
-			glass.fillTriangle(l + TUBE_W + 2, TUBE_Y - 9, l + TUBE_W + 2, TUBE_Y + 9, l + TUBE_W - 9, TUBE_Y);
-		}
-		// ejes entre tubos
-		for (let k = 0; k < 2; k++) {
-			const ax = TUBE_X[k] + TUBE_W / 2 + 4;
-			glass.fillStyle(STEEL_DARK, 1); glass.fillRect(ax, TUBE_Y - 8, TUBE_GAP - 8, 16);
-			glass.fillStyle(STEEL_HI, 1); glass.fillRect(ax, TUBE_Y - 8, TUBE_GAP - 8, 4);
-		}
-
-		// ---------- panel naranja con la ventana (se dibuja alrededor de la ventana)
-		const front = s.add.graphics();
-		const wt = tt - 22, wb = tb + 22, wl = winL - 6, wr = winR + 6;
-		const body = (c: number, i: number) => {
-			front.fillStyle(c, 1);
-			front.fillRoundedRect(L + i, T + i, SLOT_W - i * 2, wt - T - i, { tl: 18, tr: 18, bl: 0, br: 0 });
-			front.fillRoundedRect(L + i, wb, SLOT_W - i * 2, B - wb - i, { tl: 0, tr: 0, bl: 18, br: 18 });
-			front.fillRect(L + i, wt, wl - L - i, wb - wt);
-			front.fillRect(wr, wt, R - i - wr, wb - wt);
-		};
-		body(STEEL_DARK, 0);
-		body(STEEL, 4);
-		body(ORANGE_SH, 10);
-		body(ORANGE, 13);
-		front.fillStyle(ORANGE_HI, 1); front.fillRoundedRect(L + 22, T + 17, SLOT_W - 44, 7, 3);
-		// marco gris de la ventana
-		front.lineStyle(10, STEEL_DARK, 1); front.strokeRoundedRect(wl, wt, wr - wl, wb - wt, 10);
-		front.lineStyle(5, STEEL, 1); front.strokeRoundedRect(wl, wt, wr - wl, wb - wt, 10);
-		front.lineStyle(2, STEEL_HI, 1); front.strokeRoundedRect(wl + 3, wt + 3, wr - wl - 6, wb - wt - 6, 8);
-		// remaches
-		const rivet = (rx: number, ry: number) => {
-			front.fillStyle(ORANGE_SH, 1); front.fillCircle(rx + 1, ry + 1, 6);
-			front.fillStyle(STEEL, 1); front.fillCircle(rx, ry, 5);
-			front.fillStyle(STEEL_HI, 1); front.fillCircle(rx - 1.5, ry - 1.5, 2);
-		};
-		for (const [rx, ry] of [[L + 24, T + 36], [R - 24, T + 36], [L + 24, B - 24], [R - 24, B - 24], [wl + 8, wt - 4], [wr - 8, wt - 4], [wl + 8, wb + 4], [wr - 8, wb + 4]]) rivet(rx, ry);
-		// rejilla de ventilación a la izquierda
-		front.fillStyle(STEEL_DARK, 1); front.fillRoundedRect(L + 16, TUBE_Y + 18, 26, 44, 4);
-		front.fillStyle(STEEL, 1);
-		for (let k = 0; k < 5; k++) front.fillRect(L + 20, TUBE_Y + 23 + k * 8, 18, 3);
-		this.box.add([glass, front]);
-
-		// ---------- manómetro arriba a la derecha (la aguja sube mientras gira)
-		const gx = R - 26, gy = TUBE_Y - 52;
-		const gauge = s.add.graphics();
-		gauge.fillStyle(STEEL_DARK, 1); gauge.fillCircle(gx, gy, 19);
-		gauge.fillStyle(STEEL, 1); gauge.fillCircle(gx, gy, 17);
-		gauge.fillStyle(0xf4eee0, 1); gauge.fillCircle(gx, gy, 13);
-		gauge.lineStyle(3, 0xd02a2a, 1); gauge.beginPath(); gauge.arc(gx, gy, 10, Math.PI * 1.75, Math.PI * 2.1); gauge.strokePath();
-		this.needle = s.add.graphics().setPosition(gx, gy);
-		this.needle.fillStyle(0x1a1a1a, 1); this.needle.fillTriangle(-2, 0, 2, 0, 0, -11); this.needle.fillCircle(0, 0, 2.5);
-		this.needle.setRotation(-2.2);
-		// botón redondo amarillo abajo a la derecha (se hunde al girar; no hay palanca)
-		const bg = s.add.graphics();
-		bg.fillStyle(STEEL_DARK, 1); bg.fillCircle(0, 0, 20);
-		bg.fillStyle(STEEL, 1); bg.fillCircle(0, 0, 18);
-		const cap = s.add.graphics();
-		cap.fillStyle(ORANGE_SH, 1); cap.fillCircle(0, 2, 13);
-		cap.fillStyle(BRASS_HI, 1); cap.fillCircle(0, 0, 13);
-		cap.fillStyle(0xfff2a0, 1); cap.fillCircle(-4, -4, 4);
-		this.button = s.add.container(R - 26, TUBE_Y + 50, [bg, cap]);
-		this.box.add([gauge, this.needle, this.button]);
+		// tapas de bronce delante de las gemas
+		for (const tx of TUBE_X) this.box.add(s.add.image(tx, TUBE_Y, SLOT_KEYS.caps).setScale(ART * TUBE_SC));
+		// el botón amarillo del arte se ilumina al arrancar
+		this.press = s.add.circle(BUTTON.x, BUTTON.y, BUTTON.r, 0xfff2a0, 0).setBlendMode(Phaser.BlendModes.ADD);
+		this.box.add(this.press);
 	}
 
 	popIn() {
@@ -169,8 +76,9 @@ export class GemSlot {
 		this.pool = pool.length ? pool : [0];
 		this.hideButtons();
 		this.glows.clear();
-		const cap = this.button.list[1] as Phaser.GameObjects.Graphics;
-		this.scene.tweens.add({ targets: cap, scale: 0.8, duration: 110, yoyo: true, delay: Math.max(0, delay - 200) });
+		this.press.setFillStyle(0xfff2a0, 0);
+		this.scene.tweens.add({ targets: this.press, fillAlpha: 0.75, duration: 110, yoyo: true, delay: Math.max(0, delay - 200) });
+		for (const r of this.reels) r.mini.setVisible(false);
 		this.scene.time.delayedCall(Math.max(0, delay - 200), () => sfx.play("slotPull"));
 		this.scene.time.delayedCall(delay, () => {
 			if (!this.alive) return;
@@ -188,12 +96,14 @@ export class GemSlot {
 		r.spinning = false;
 		// la gema final entra desde arriba con un rebote; abajo asoma otra
 		const [a, b, c] = r.imgs;
-		b.setTexture(this.texOf(r.final)).setY(TUBE_Y - STEP).setScale(GEM_SC).setVisible(true);
-		c.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(TUBE_Y).setScale(GEM_SC).setVisible(true);
-		a.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(TUBE_Y - STEP * 2).setScale(GEM_SC).setVisible(true);
+		r.mini.setTexture(this.texOf(r.final)).setVisible(true).setScale(0.15);
+		this.scene.tweens.add({ targets: r.mini, scale: 0.34, duration: 220, ease: "Back.easeOut" });
+		b.setTexture(this.texOf(r.final)).setY(GY - STEP).setScale(GEM_SC).setVisible(true);
+		c.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(GY).setScale(GEM_SC).setVisible(true);
+		a.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(GY - STEP * 2).setScale(GEM_SC).setVisible(true);
 		this.scene.tweens.add({
 			targets: [a, b, c], y: `+=${STEP}`, duration: 260, ease: "Back.easeOut",
-			onUpdate: () => { for (const im of [a, b, c]) im.setVisible(Math.abs(im.y - TUBE_Y) < SHOW_Y + 6); },
+			onUpdate: () => { for (const im of [a, b, c]) im.setVisible(Math.abs(im.y - GY) < SHOW_Y); },
 		});
 		sfx.play("slotStop");
 		this.scene.tweens.add({ targets: this.box, y: this.box.y + 4, duration: 60, yoyo: true });
@@ -209,15 +119,12 @@ export class GemSlot {
 			r.off += SPIN_PX_S * delta / 1000;
 			r.imgs.forEach((im, i) => {
 				const y = ((i * STEP + r.off) % (STEP * 3)) - STEP * 1.5;
-				const prev = im.y - TUBE_Y;
+				const prev = im.y - GY;
 				if (y < prev - STEP) im.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool)));   // dio la vuelta
-				im.setY(TUBE_Y + y).setScale(GEM_SC, GEM_SC * 1.12).setVisible(Math.abs(y) < SHOW_Y + 6);
+				im.setY(GY + y).setScale(GEM_SC, GEM_SC * 1.12).setVisible(Math.abs(y) < SHOW_Y);
 			});
 		}
 		if (any) { this.tickAcc += delta; if (this.tickAcc > 70) { this.tickAcc = 0; sfx.play("slotTick"); } }
-		// manómetro: sube mientras gira, baja cuando para
-		this.needleK += ((any ? 1 : 0) - this.needleK) * Math.min(1, delta / 250);
-		this.needle.setRotation(-2.2 + this.needleK * 3.2 + (any ? Math.sin(this.scene.time.now / 40) * 0.08 : 0));
 	}
 
 	/** Resalta los tubos ganadores (índices) con el color del premio. */
@@ -226,8 +133,8 @@ export class GemSlot {
 		this.glows.clear();
 		for (const k of wins) {
 			const cx = TUBE_X[k];
-			this.glows.fillStyle(color, 0.25); this.glows.fillRect(cx - TUBE_W / 2, TUBE_Y - 36, TUBE_W, 72);
-			this.glows.lineStyle(6, color, 1); this.glows.strokeRect(cx - TUBE_W / 2 + 3, TUBE_Y - 34, TUBE_W - 6, 68);
+			this.glows.fillStyle(color, 0.3); this.glows.fillRect(cx - GLASS_W / 2, GY - STEP / 2, GLASS_W, STEP);
+			this.glows.lineStyle(5, color, 1); this.glows.strokeRect(cx - GLASS_W / 2 + 2, GY - STEP / 2, GLASS_W - 4, STEP);
 		}
 		if (wins.length) s.tweens.add({ targets: this.glows, alpha: { from: 1, to: 0.35 }, duration: 180, yoyo: true, repeat: 5 });
 		for (const k of wins) s.tweens.add({ targets: this.reels[k].imgs[1], scale: GEM_SC * 1.25, duration: 150, yoyo: true, repeat: 2 });
@@ -242,7 +149,7 @@ export class GemSlot {
 	}
 
 	/** Posición (en pantalla) del tubo k, para que vuelen cosas desde ahí. */
-	winPos(k: number) { return { x: this.box.x + TUBE_X[k] * this.box.scaleX, y: this.box.y + TUBE_Y * this.box.scaleY }; }
+	winPos(k: number) { return { x: this.box.x + TUBE_X[k] * this.box.scaleX, y: this.box.y + GY * this.box.scaleY }; }
 
 	/**
 	 * Botones de abajo (Poki): violeta con claqueta = ver anuncio y girar otra vez; verde con flecha = seguir.
