@@ -15,7 +15,7 @@ import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice, fmtCoins } from "./Upgrades";
 import { HullSkin } from "./HullDamage";
 import { progress } from "./Progress";
-import { ERAS, ERA_WORLDS, LAST_ERA, eraOf, shownEra } from "./Eras";
+import { ERAS, PLANETS, locate } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
 import { tut } from "./Tutorial";
@@ -425,11 +425,12 @@ export default class Garage extends Phaser.Scene {
 
 	// ------------------------------------------------------------------ eras (planetas)
 
-	/** Fila de planetas: una por era. Hechas con ✔, la actual grande y brillando (con sus 4 mundos), las que vienen con candado. */
+	/** Fila de planetas (Pat, 20 dic): los 4 planetas del juego, cada uno con sus mundos. Hechos con ✔, el actual grande
+	 *  y brillando (con un puntito por mundo), los que vienen con candado. Desde la 2.ª era el juego se repite: "ESTELAR 2". */
 	private buildEras() {
 		const world = this.world;
-		const era = eraOf(world), cur = shownEra(era);
-		const n = ERAS.length, GAP = 98, x0 = W / 2 - (GAP * (n - 1)) / 2, y = PLANET_Y;
+		const at = locate(world), cur = at.planet, era = at.lap;
+		const n = PLANETS.length, GAP = 140, x0 = W / 2 - (GAP * (n - 1)) / 2, y = PLANET_Y;
 		const panel = this.add.graphics().setDepth(18);
 		panel.fillStyle(0x0b0e14, 0.82); panel.fillRoundedRect(x0 - 46, y - 38, GAP * (n - 1) + 92, 76, 38);
 		panel.lineStyle(3, EDGE, 0.7); panel.strokeRoundedRect(x0 - 46, y - 38, GAP * (n - 1) + 92, 76, 38);
@@ -442,7 +443,7 @@ export default class Garage extends Phaser.Scene {
 				orbit.fillCircle(x + 3, y, done ? 3 : 2.5);
 			}
 		}
-		ERAS.forEach((info, i) => {
+		PLANETS.forEach((info, i) => {
 			const x = x0 + i * GAP, state = i < cur ? "done" : i === cur ? "now" : "locked";
 			const r = state === "now" ? 27 : 19;
 			if (state === "now") {
@@ -452,7 +453,7 @@ export default class Garage extends Phaser.Scene {
 				this.tweens.add({ targets: halo, scale: 1.18, alpha: 0.5, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 			}
 			const g = this.add.graphics().setPosition(x, y).setDepth(20);
-			this.drawPlanet(g, i, r);
+			this.drawPlanet(g, info.look, r);
 			if (state === "locked") {
 				g.fillStyle(0x0b0e14, 0.62); g.fillCircle(0, 0, r + 1);
 				// candado
@@ -470,15 +471,14 @@ export default class Garage extends Phaser.Scene {
 					g.setScale(0.4);
 					this.tweens.add({ targets: g, scale: 1, delay: 650, duration: 500, ease: "Back.easeOut", onComplete: () => sfx.play("discover") });
 				}
-				// nombre y los 4 mundos de la era (hechos / el siguiente)
-				const laps = era - LAST_ERA;   // después de Cake se repite: CAKE 2, CAKE 3…
-				const name = upper(tl(info.name)) + (laps > 0 ? ` ${laps + 1}` : "");
+				// nombre y los mundos del planeta (hechos / el actual)
+				const name = upper(tl(info.name)) + (era > 0 ? ` ${era + 1}` : "");   // era nueva: el juego se repite (ESTELAR 2…)
 				this.add.text(x, y + r + 6, name, txt(15, css(info.planet[2]))).setOrigin(0.5, 0).setDepth(21);
-				const k = (world - 1) % ERA_WORLDS;
+				const k = at.idx, count = info.worlds.length;
 				const pips = this.add.graphics().setDepth(21);
-				const step = Math.min(18, 132 / Math.max(1, ERA_WORLDS - 1));   // 13 mundos por vuelta: puntitos más juntos
-				for (let m = 0; m < ERA_WORLDS; m++) {
-					const px = x - step * (ERA_WORLDS - 1) / 2 + m * step, py = y + r + 30;
+				const step = 18;
+				for (let m = 0; m < count; m++) {
+					const px = x - step * (count - 1) / 2 + m * step, py = y + r + 30;
 					pips.fillStyle(m < k ? GOLD : m === k ? 0xffffff : 0x6a7484, 1);
 					pips.fillCircle(px, py, m === k ? 4 : 3);
 				}

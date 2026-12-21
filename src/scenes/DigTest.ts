@@ -70,7 +70,7 @@ import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx, ROCK_HEART_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { buildRockSides } from "./RockSides";
-import { ERA_LEVEL, ERA_WORLDS, FINAL_SLOT, eraOf, worldPow, worldSlot } from "./Eras";
+import { ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, planetOf, worldPow, worldSlot } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
@@ -177,7 +177,7 @@ const pips = (t: number) => `Lv.${t + 1}`;
 const GLYPH_BOX = 72;
 const GLYPH_KEYS: Record<string, string> = { "★": "icoStar", "✕": "icoCross", "▲": "icoUp", "▼": "icoDown", "♨": "icoHot", "⚠": "icoWarn", "⚡": "icoBolt" };
 const LV_FONT = '"Arial Black", Arial, sans-serif';   // en Geo el "1" parece "7": los Lv.N van en Arial   // nivel de la gema (Pat: "Lv.N" en vez de puntitos)
-const gemKey = (t: number) => gemEra > 0 ? `gem${t}_e${settingOf(gemEra)}` : `gem${t}`;   // engarzadas: otra textura
+const gemKey = (t: number) => gemSet > 0 ? `gem${t}_e${gemSet}` : `gem${t}`;   // engarzadas: otra textura
 const CHARGE_PER_GEM = 0.1;          // cada gema recolectada suma 10 % de carga
 const PITY_GEMS = 3;                 // gemas seguidas sin pareja antes de forzar una (Pat, 19 dic: antes 6)
 // gema "gemela": una gema llena del tablero (de cualquier nivel, también las altas que salen de fusiones)
@@ -511,11 +511,11 @@ const STAR_WORLDS: WorldTheme[] = [
 // Mundo 13 de cada vuelta: el Corazón del planeta (gran jefe final). Capas de magma hacia el centro.
 const HEART_WORLD: WorldTheme = { name: "Corazón del planeta", sky: 0xff8a5a, names: ["Corteza", "Manto", "Magma", "Núcleo"],
 	bands: [[0x5a3a30, 0x3e2620, 0x7a5448], [0x7a2a1a, 0x541a10, 0xa8402a], [0xa0401a, 0x702a10, 0xe06a2a], [0x3a0a0a, 0x240505, 0x7a1a12]] };
-/** Paisaje de un mundo según su puesto en la vuelta (Pat, 18 dic): 0–3 piedra, 4–7 naves, 8–11 caramelos, 12 jefe final.
- *  Los mundos de pastel (CAKE_WORLDS) quedaron fuera del camino. */
+/** Paisaje de un mundo (Pat, 20 dic: los mundos son los planetas del taller, ver Eras.PLANETS):
+ *  0–3 piedra, 4–7 naves, 8–11 caramelos, 12 Corazón del planeta, 13–16 pasteles. */
 const worldTheme = (w: number) => {
 	const k = worldSlot(w);
-	return k === FINAL_SLOT ? HEART_WORLD : k < 4 ? WORLDS[k] : k < 8 ? STAR_WORLDS[k - 4] : MALLOW_WORLDS[k - 8];
+	return k === FINAL_SLOT ? HEART_WORLD : k < 4 ? WORLDS[k] : k < 8 ? STAR_WORLDS[k - 4] : k < 12 ? MALLOW_WORLDS[k - 8] : CAKE_WORLDS[k - 13];
 };
 const GRASS_TOP: [number, number, number] = [0x7fd35a, 0x5aa83f, 0x3c7a2c];
 let surfaceTop = GRASS_TOP;          // colores de la superficie del mundo actual (applyWorldTheme)
@@ -540,13 +540,14 @@ const SETTINGS: GemSetting[] = [
 	{ name: "Cake", metal: [0x4a2410, 0x8a4e26, 0xf6e3c0, 0xffffff], glow: 0xff3a5a },        // chocolate, crema que chorrea, cereza y chispitas
 ];
 const settingOf = (era: number) => Math.min(era, SETTINGS.length - 1);   // después de Cake se queda en Cake, pero la fuerza sigue subiendo
-let gemEra = 0;                     // era del mundo actual (la fija create)
-const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_LEVEL);   // cada era suma ERA_LEVEL niveles de vida; las gemas engarzadas pegan ×1,6^4 (≈ ×6,6)
+let gemEra = 0;                     // planetas recorridos hasta este mundo (fuerza de las gemas; la fija create)
+let gemSet = 0;                     // engarce de las gemas: el de la era (vuelta) del mundo
+const ERA_POWER = Math.pow(WORLD_HP_GROWTH, ERA_LEVEL);   // cada planeta suma ERA_LEVEL niveles de vida; las gemas (que vuelven a empezar) pegan ×1,6^4 (≈ ×6,6)
 const ERA_FUEL = 1.15;              // × duración de cada gema por era (antes del tope de FUEL_CAP)
 const ERA_HEAT_GUARD = 0.5;         // × gasto extra por calor por era (el engarce protege la piedra)
 const eraPower = () => Math.pow(ERA_POWER, gemEra);
-const eraFuel = () => Math.pow(ERA_FUEL, gemEra);
-const eraHeatGuard = () => Math.pow(ERA_HEAT_GUARD, gemEra);
+const eraFuel = () => Math.pow(ERA_FUEL, gemSet);
+const eraHeatGuard = () => Math.pow(ERA_HEAT_GUARD, gemSet);
 
 // ---------- Trituradora: arrastra una gema aquí para destruirla ----------
 // libera el casillero (para que el tablero no se atasque sin parejas) y devuelve unas monedas
@@ -560,7 +561,7 @@ const FINAL_GEM = GEM_TYPES.length - 1;   // Diamante: no se fusiona más
 const LASER_BOX = { x: CORE_BOX.x + (CORE_BOX.w - 97) / 2, y: 620 + DY, w: 97, h: 97 };   // casillero sobre el núcleo
 const LASER_COLOR = 0xff4fd8;
 const LASER_FILL_S = 90;            // s para cargarse solo de 0 a 100 %
-const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemEra);   // carga por Diamante (más en eras altas)
+const laserGemCharge = () => Math.min(0.65, 0.35 + 0.05 * gemSet);   // carga por Diamante (más en eras altas)
 const BOSS_GEM_CHANCE = 0.12;       // el 1.er jefe de roca siempre suelta un Diamante (llena el láser); los demás, con esta probabilidad
 const LASER_DIVE_M = 75;            // m que perfora de una vez (Pat, 15 dic: ×3; un jefe o el guardián en el camino lo frenan igual)
 const LASER_BRAKE_MS = 700;         // al disparar, primero frena solo (la palanca baja)…
@@ -1057,7 +1058,8 @@ export default class DigTest extends Phaser.Scene {
 		const resume = data?.resume ?? null;
 		const carry = !resume && data && data.world ? data as WorldCarry : null;
 		this.world = resume ? resume.world : carry ? carry.world : 1;
-		gemEra = eraOf(this.world);   // engarce de las gemas de este mundo
+		gemEra = planetOf(this.world);   // fuerza de las gemas de este mundo (sube con cada planeta)
+		gemSet = settingOf(eraOf(this.world));   // engarce: el de la era
 		if (!resume) poki.measure("world", this.world, "start");   // Poki: empezó el mundo N (partida nueva o mundo siguiente)
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
 		this.tweens.timeScale = 1;
@@ -1104,7 +1106,7 @@ export default class DigTest extends Phaser.Scene {
 		if (carry) {
 			// mundo nuevo: se conservan monedas, colección, núcleo y las mejores gemas (en los casilleros abiertos)
 			this.coins = carry.coins;
-			// era nueva (mundo 5, 9…): colección y tablero vuelven al inicio, ahora con gemas engarzadas
+			// planeta nuevo: colección y tablero vuelven al inicio (desde la 2.ª era, con gemas engarzadas)
 			if (!carry.newEra) {
 				this.unlocked = GEM_TYPES.map((_, i) => !!carry.unlocked[i] || i < START_UNLOCKED);
 				this.tokens = Array(SLOTS + 1).fill(null);
@@ -2228,7 +2230,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Precio de un candado en el mundo actual. */
 	private lockPrice(i: number) {
-		return round2(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, worldPow(this.world)));   // 2 cifras: en pantalla "60K", no "60,4K"
+		return round2(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, econPow(this.world)));   // sigue a las monedas (econPow), no a la vida de las rocas   // 2 cifras: en pantalla "60K", no "60,4K"
 	}
 
 	/** Gasta la carga de la gema del núcleo según la palanca. */
@@ -3599,7 +3601,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Era nueva (mundo 5, 9…): la colección vuelve a empezar, ahora con gemas engarzadas. */
 	private newEraFx() {
-		const st = SETTINGS[settingOf(gemEra)];
+		const st = SETTINGS[gemSet];
 		const cx = W / 2, cy = 560 + DY / 2;
 		sfx.play("discover");
 		const rays = this.add.image(cx, cy, "rays").setDepth(66).setTint(st.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2).setAlpha(0);
@@ -4071,7 +4073,8 @@ export default class DigTest extends Phaser.Scene {
 	 * Paisaje del mundo actual (su puesto en la vuelta): 0 Tierra Firme, 1 Valle de Ceniza, 2 Cristal, 3 Musgoso,
 	 * 4–7 naves (Órbita Lunar … Velocidad de la Luz), 8–11 caramelos (Nubes de Malvavisco … Lago de Gomitas), 12 Corazón del planeta.
 	 */
-	private themeIdx() { return worldSlot(this.world); }
+	/** Enemigos del mundo: los pasteles (13–16) usan por ahora los de caramelo (8–11). */
+	private themeIdx() { const t = worldSlot(this.world); return t > FINAL_SLOT ? t - 5 : t; }
 
 	/** Casilleros pequeños de modificadores, a la derecha del núcleo. */
 	private modRect(k: number) {
@@ -6280,7 +6283,7 @@ export default class DigTest extends Phaser.Scene {
 			if (Math.random() < p) this.dropRepairGem(cx, cy, true);
 		}
 		// monedas: salen volando y van al contador del HUD
-		const n = r.introCoins ?? Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1));
+		const n = r.introCoins ?? Math.max(1, Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1) * coinMul(this.world)));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
 		const pieces = r.final ? [] : coinPieces(n);
 		if (r.final) this.finalCoinBurst(cx, cy, n);
@@ -6434,7 +6437,7 @@ export default class DigTest extends Phaser.Scene {
 			.sort((a, b) => b.color - a.color || b.charge - a.charge).slice(0, WORLD_KEEP_SLOTS)
 			.map(t => ({ ...t }));
 		const core = this.tokens[CORE];
-		if (eraOf(this.world + 1) !== eraOf(this.world))   // empieza una era: no pasan gemas (vienen las engarzadas)
+		if (planetOf(this.world + 1) !== planetOf(this.world))   // planeta nuevo: no pasan gemas (vuelven a empezar desde Cuarzo)
 			return { world: this.world + 1, coins: this.coins, unlocked: [], board: [], core: null, newEra: true };
 		return { world: this.world + 1, coins: this.coins, unlocked: [...this.unlocked], board, core: core ? { ...core } : null };
 	}
@@ -6460,7 +6463,8 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: t1, scale: 1, alpha: 1, delay: 300, duration: 350, ease: "Back.easeOut" });
 		this.tweens.add({ targets: t2, alpha: 1, delay: 650, duration: 300 });
 		this.tweens.add({ targets: [t1, t2], alpha: 0, y: "-=30", delay: 3000, duration: 500, onComplete: () => { t1.destroy(); t2.destroy(); } });
-		if (gemEra > 0 && (this.world - 1) % ERA_WORLDS === 0) this.time.delayedCall(1300, () => this.newEraFx());
+		const at = locate(this.world);
+		if (gemSet > 0 && at.first && at.planet === 0) this.time.delayedCall(1300, () => this.newEraFx());   // era nueva: gemas con engarce
 	}
 
 	/** Colores de las capas según el mundo (se aplican antes de generar las texturas del terreno). */
@@ -6942,7 +6946,7 @@ export default class DigTest extends Phaser.Scene {
 		this.catalogItems = [];
 		const bg = this.add.rectangle(0, 0, 690, 860, 0x15171c, 0.96).setRounded(26).setStrokeStyle(3, 0xffd23f, 0.8)
 			.setInteractive().on("pointerdown", () => this.toggleCatalog());
-		const title = this.add.text(0, -392, gemEra > 0 ? tl("GEMAS DE {0}", upper(tl(SETTINGS[settingOf(gemEra)].name))) : tl("COLECCIÓN DE GEMAS"), {
+		const title = this.add.text(0, -392, gemEra > 0 ? tl("GEMAS DE {0}", upper(tl(SETTINGS[gemSet].name))) : tl("COLECCIÓN DE GEMAS"), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(30), color: "#ffd23f"
 		}).setOrigin(0.5);
 		const hint = this.add.text(0, 400, tl("2 gemas iguales → la siguiente gema. Cada gema nueva empieza a caer."), {
@@ -8527,7 +8531,7 @@ export default class DigTest extends Phaser.Scene {
 			for (const [a, b, c, d] of [[18, 26, 36, 22], [21, 33, 35, 30], [24, 40, 32, 38]]) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); }
 			poly(ctx, [24, 22, 28, 22, 26, 30], "#ffffff", "#ffffff");
 		}, false);
-		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, settingOf(gemEra)), true));
+		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, gemSet), true));
 		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
