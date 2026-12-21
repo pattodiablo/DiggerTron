@@ -137,6 +137,7 @@ const LEVER_UP_RATE = 2.2;          // velocidad del mango al subir solo (/s)
 const LEVER_SPRING_RATE = 3;        // velocidad del resorte al soltarla (/s)
 const FORCE_HEAT = 0.65;            // calor/s por cada unidad de palanca forzada sobre el nivel de las fusiones
 const MERGE_COOL = 0.12;            // cada fusión propia enfría esto
+const LEVER_FLY_MS = 520;           // lo que tardan las chispas de la fusión en llegar al riel de la palanca
 // estilo UI: pizarra oscura, borde claro, acentos dorados
 const PANEL = 0x2a2f36, SLOT = 0x12161c;
 const UI_EDGE = 0x8e969f, UI_EDGE_DARK = 0x0b0d10, UI_HI = 0x454c55, GOLD = 0xf2c94c;
@@ -390,6 +391,10 @@ const COOL_RATE = 0.45;             // enfriamiento/s
 // Pat (18 dic): con el drill power alto, chocar o moler rocas que sí se rompen también calienta un poco (se ve en el
 // medidor de temperatura) pero nunca pasa de BUMP_HEAT_MAX: solo los jefes rojos llegan a fundir.
 const BUMP_HEAT_HIT = 0.12, BUMP_HEAT_GRIND = 0.35, BUMP_HEAT_MAX = 0.5;   // por choque a fondo / por s moliendo a fondo / techo
+// Pat (21 dic): sobrecalentado YA NO se detiene: sigue taladrando, pero daña el casco y pega cada vez menos
+// mientras siga recalentado (empieza en OVERHEAT_DMG_START y baja hasta OVERHEAT_DMG_MIN en OVERHEAT_DMG_FADE ms).
+// Mientras se siga forzando (o calentando contra el jefe rojo) el sobrecalentamiento no se corta.
+const OVERHEAT_DMG_START = 0.7, OVERHEAT_DMG_MIN = 0.15, OVERHEAT_DMG_FADE = 6000;
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
@@ -956,6 +961,7 @@ export default class DigTest extends Phaser.Scene {
 	private grinding = false;
 	private heat = 0;                  // 0..1
 	private overheatMs = 0;
+	private overheatSince = 0;          // desde cuándo está sobrecalentado sin cortar
 	private overheatCharge = 1;   // carga del núcleo al sobrecalentarse (para el rojo progresivo)
 	// desgaste de la broca
 	private bitHp = 1;                 // 0..1 (0 = rota)
@@ -1435,17 +1441,19 @@ export default class DigTest extends Phaser.Scene {
 		const buffed = this.drillBuffMs > 0;
 
 		this.grinding = false;
-		const stalled = this.overheatMs > 0;
-		if (stalled) this.overheatMs = Math.max(0, this.overheatMs - delta);
-		if (this.laserDive && this.laserDive.phase !== "brake") {
-			this.updateLaserDive(dt);
-		} else if (moving && stalled) {
-			sfx.play("overheatAlarm");   // alarma repetida mientras está parado por calor
-			// sobrecalentado: no avanza ni muele, echa humo
+		const overheated = this.overheatMs > 0;
+		const stalled = false;   // Pat (21 dic): sobrecalentado ya no se para (ver OVERHEAT_DMG_*)
+		if (overheated) this.overheatMs = Math.max(0, this.overheatMs - delta);
+		if (moving && overheated && !this.laserDive) {
+			sfx.play("overheatAlarm");   // alarma repetida mientras siga recalentado
+			// sobrecalentado: sigue taladrando, echa humo, el vehículo parpadea rojo y el casco sufre
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
-			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
-			this.burnFuel(dt);
+			this.damageHull(HULL_OVERHEAT * dt);
+			if (this.blockingRock()) this.wearBit(BIT_OVERHEAT * dt);
+		}
+		if (this.laserDive && this.laserDive.phase !== "brake") {
+			this.updateLaserDive(dt);
 		} else if (creeping) {
 			// sin combustible (Pat): sigue avanzando despacio; contra una roca o un jefe se queda apoyado sin molerlo
 			const rock = this.blockingRock();
@@ -1472,7 +1480,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -1641,7 +1649,7 @@ export default class DigTest extends Phaser.Scene {
 		this.drawSpeedometer(time, boosting);
 		this.updateLighting(time);
 		if (!moving) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
-		if (!stalled) this.rigTint(null);   // el calor ya no tiñe todo el vehículo: solo la punta (updateBit, Pat 18 dic)
+		if (!overheated || !moving) this.rigTint(null);   // el calor ya no tiñe todo el vehículo: solo la punta (updateBit, Pat 18 dic)
 		this.animateRig(time, dt, (moving || creeping || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
@@ -1870,18 +1878,41 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	/** Fusión propia: la palanca sube (la cadena la manda a tope) y el taladro se enfría un poco. */
-	private mergePushLever() {
+	private mergePushLever(slot: number) {
 		const before = this.mergeLv;
-		this.mergeLv = Math.min(1, this.mergeLv + MERGE_PUSH);
-		if (this.chainN >= 2) this.mergeLv = Math.max(this.mergeLv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
-		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1);
+		let lv = Math.min(1, before + MERGE_PUSH);
+		if (this.chainN >= 2) lv = Math.max(lv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
+		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1) + LEVER_FLY_MS;
 		if (this.overheatMs <= 0) this.heat = Math.max(0, this.heat - MERGE_COOL);
-		if (!this.leverLive || this.mergeLv <= before + 0.001) return;
-		sfx.play("lever", this.mergeLv);
-		this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.14, scaleY: 1.14, duration: 110, yoyo: true });
-		const flash = this.add.rectangle(LEVER_X + LEVER_W / 2, this.leverY(this.mergeLv) + HANDLE_H / 2, LEVER_W + 10, HANDLE_H + 10, 0x7ff6ff, 0.35)
-			.setRounded(16).setStrokeStyle(5, 0x7ff6ff, 1).setDepth(32.5);
-		this.tweens.add({ targets: flash, alpha: 0, scaleX: 1.25, scaleY: 1.12, duration: 420, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+		if (!this.leverLive) { this.mergeLv = lv; return; }
+		// Pat (21 dic): chispas de energía viajan de la fusión al riel de la palanca; al llegar, la cargan y la suben
+		const r = this.slotRect(slot);
+		const n = 6 + 2 * Math.min(3, Math.max(0, this.chainN - 1));
+		for (let k = 0; k < n; k++) {
+			const s0 = k === 0 ? 1.3 : Phaser.Math.FloatBetween(0.7, 1.05);
+			const dot = this.add.image(r.cx + Phaser.Math.Between(-18, 18), r.cy + Phaser.Math.Between(-14, 14), "leverSpark")
+				.setDepth(34).setScale(s0).setBlendMode(Phaser.BlendModes.ADD);
+			const x0 = dot.x, y0 = dot.y, cxp = (x0 + LEVER_X) / 2 + Phaser.Math.Between(-30, 30), cyp = Math.min(y0, UI_Y) - Phaser.Math.Between(40, 110);
+			const p = { t: 0 };
+			this.tweens.add({ targets: p, t: 1, delay: k * 35, duration: LEVER_FLY_MS - 120 + Phaser.Math.Between(-40, 40), ease: "Sine.easeIn",
+				onUpdate: () => {
+					const tx = LEVER_X + LEVER_W / 2, ty = this.leverY(this.mergeLv) + HANDLE_H / 2;   // la punta del líquido del riel
+					const u = 1 - p.t;
+					dot.setPosition(u * u * x0 + 2 * u * p.t * cxp + p.t * p.t * tx, u * u * y0 + 2 * u * p.t * cyp + p.t * p.t * ty).setScale(s0 * (1 - 0.35 * p.t));
+				},
+				onComplete: () => dot.destroy() });
+		}
+		this.time.delayedCall(LEVER_FLY_MS - 100, () => {
+			if (!this.scene.isActive() || !this.leverLive) return;
+			this.mergeLv = Math.max(this.mergeLv, lv);
+			sfx.play("lever", this.mergeLv);
+			this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.14, scaleY: 1.14, duration: 110, yoyo: true });
+			const y = this.leverY(this.mergeLv) + HANDLE_H / 2;
+			const flash = this.add.rectangle(LEVER_X + LEVER_W / 2, y, LEVER_W + 10, HANDLE_H + 10, 0x7ff6ff, 0.35)
+				.setRounded(16).setStrokeStyle(5, 0x7ff6ff, 1).setDepth(32.5);
+			this.tweens.add({ targets: flash, alpha: 0, scaleX: 1.25, scaleY: 1.12, duration: 420, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+			this.starFx.setParticleTint(0x7ff6ff); this.starFx.explode(8, LEVER_X + LEVER_W / 2, y);
+		});
 	}
 
 	/** Forzar la palanca: calienta según cuánto pasa del nivel de las fusiones. */
@@ -2309,13 +2340,9 @@ export default class DigTest extends Phaser.Scene {
 		if (!core) return;
 		const before = core.charge;
 		// calentándose contra un jefe rojo la gema se consume más rápido
-		if (this.overheatMs > 0 && this.throttle > SAFE_THROTTLE + 0.001) {
-			// sobrecalentado: se funde rápido aunque sea muy poderosa (las más fuertes aguantan apenas un poco más)
-			core.charge = before - dt / overheatCoreSec(core.color);
-		} else {
-			const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * this.heat;
-			core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
-		}
+		// Pat (21 dic): sobrecalentado ya no funde la gema; el castigo es el casco y pegar menos
+		const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * this.heat;
+		core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
 		if (core.charge <= 0) {
 			// la gema agotada se destruye (no vuelve al tablero)
 			this.tokens[CORE] = null;
@@ -5818,9 +5845,18 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/** Sobrecalentado: pega menos, y cada vez menos mientras más tiempo siga así. */
+	private overheatDmgMul() {
+		if (this.overheatMs <= 0) return 1;
+		const k = Phaser.Math.Clamp((this.time.now - this.overheatSince) / OVERHEAT_DMG_FADE, 0, 1);
+		return OVERHEAT_DMG_START + (OVERHEAT_DMG_MIN - OVERHEAT_DMG_START) * k;
+	}
+
 	private overheat() {
 		this.heat = 1;
+		if (this.overheatMs > 0) { this.overheatMs = OVERHEAT_MS; return; }   // sigue recalentado: no se corta (ni vuelve a estallar)
 		this.overheatMs = OVERHEAT_MS;
+		this.overheatSince = this.time.now;
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
 		this.damageHull(HULL_OVERHEAT_HIT);
@@ -5871,6 +5907,7 @@ export default class DigTest extends Phaser.Scene {
 	private rockImpact(r: Rock, speed: number) {
 		speed *= corePower(this.speedGem()) / speedPower(this.speedGem());   // daño de choque en la escala de velocidad de antes
 		speed *= LEVER_IMPACT_MIN + (1 - LEVER_IMPACT_MIN) * this.throttle;   // la potencia de giro (palanca) pega más fuerte
+		speed *= this.overheatDmgMul();
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
@@ -5953,7 +5990,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.introDemo || this.towing || this.exiting) return;
 		if (this.chainN > 0 && this.chainLeft > 0) this.chainN++;
 		else { this.chainN = 1; this.chainFullDone = false; }
-		this.mergePushLever();
+		this.mergePushLever(slot);
 		this.chainLeft = CHAIN_WINDOW_MS;
 		this.chainSlot = slot;
 		if (this.chainN < 2) return;
@@ -8493,6 +8530,13 @@ export default class DigTest extends Phaser.Scene {
 			ctx.fillStyle = "#ffffff";       // destello en cruz arriba a la derecha
 			ctx.fillRect(27, 3, 2, 8); ctx.fillRect(24, 6, 8, 2);
 		});
+		// chispa de energía que viaja de la fusión a la palanca: núcleo blanco y halo celeste
+		this.canvasTex("leverSpark", 56, 56, ctx => {
+			const g = ctx.createRadialGradient(28, 28, 0, 28, 28, 28);
+			g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.22, "rgba(200,250,255,1)");
+			g.addColorStop(0.5, "rgba(80,220,255,0.55)"); g.addColorStop(1, "rgba(40,180,255,0)");
+			ctx.fillStyle = g; ctx.fillRect(0, 0, 56, 56);
+		}, false);
 		this.canvasTex("powerIcon", 44, 44, ctx => {
 			ctx.lineCap = "round";
 			for (const [c, lw] of [["#5c120c", 11], ["#ffffff", 6]] as [string, number][]) {
