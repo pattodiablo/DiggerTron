@@ -117,12 +117,26 @@ const LAUNCH_BASE_SINK = 90;        // px que el borde inferior de la base (arte
 
 // ---------- UI inferior ----------
 const UI_Y = 910 + DY, UI_H = 329 + (WL ? WL_LIFT : 0);
-const MATCH_X = 21, MATCH_W = WL ? 678 : 538;
+const MATCH_X = 21, MATCH_W = WL ? 678 : 602;   // Pat (21 dic): palanca a la mitad de ancha → tablero 64 px más ancho
 const BOARD_COLS = 5, BOARD_ROWS = 3;
-const LEVER_X = WL ? W + 24 : 571, LEVER_W = 128;   // WL: palanca, velocímetro y minimapa a la derecha, fuera de la columna
-const RAIL_W = 50;                  // los dos rieles de la palanca
-const HANDLE_H = 148;               // alto del mango
+const SIDE_X = WL ? W + 24 : 571, SIDE_W = 128;   // columna del velocímetro y minimapa (WL: a la derecha, fuera de la columna)
+const LEVER_W = 64;                 // Pat (21 dic): la mitad de ancha que antes (128)
+const LEVER_X = WL ? SIDE_X + (SIDE_W - LEVER_W) / 2 : MATCH_X + MATCH_W + 12;
+const HANDLE_H = 104;               // alto del mango
 const LEVER_STEP = 0.05;            // la palanca encaja de 5 en 5 %
+// Palanca empujada por las fusiones (Pat, 21 dic: la palanca distraía del match). El jugador ya no la maneja:
+// cada fusión propia la sube, la cadena la lleva a tope y después baja sola de a poco hasta LEVER_FLOOR.
+// Si el jugador la FUERZA a mano por encima de ese nivel gana potencia, pero calienta rápido (≈2–3 s hasta
+// sobrecalentarse); al soltarla vuelve como un resorte al nivel de las fusiones. Fusionar también enfría.
+const LEVER_FLOOR = 0.5;            // nivel de reposo sin fusiones recientes
+const MERGE_PUSH = 0.15;            // cuánto sube cada fusión
+const CHAIN_PUSH = 0.2;             // cadena ×n: al menos 0,6 + 0,2·(n−1) → ×3 = a tope
+const MERGE_HOLD_MS = 3000;         // tras una fusión, el nivel se queda quieto este tiempo…
+const LEVER_DECAY = 0.04;           // …y luego baja a este ritmo (/s): de tope al reposo en ~12 s
+const LEVER_UP_RATE = 2.2;          // velocidad del mango al subir solo (/s)
+const LEVER_SPRING_RATE = 3;        // velocidad del resorte al soltarla (/s)
+const FORCE_HEAT = 0.65;            // calor/s por cada unidad de palanca forzada sobre el nivel de las fusiones
+const MERGE_COOL = 0.12;            // cada fusión propia enfría esto
 // estilo UI: pizarra oscura, borde claro, acentos dorados
 const PANEL = 0x2a2f36, SLOT = 0x12161c;
 const UI_EDGE = 0x8e969f, UI_EDGE_DARK = 0x0b0d10, UI_HI = 0x454c55, GOLD = 0xf2c94c;
@@ -214,7 +228,7 @@ const fmtMult = (t: number) => { const m = fuelSeconds(t) / (FUEL_BASE * fuelEar
 // caja del núcleo (encima del tablero)
 const CORE_BOX = WL ? { x: 70, y: 725 + DY, w: 128, h: 170 } : { x: 77, y: 735 + DY, w: 115, h: 160 };
 /** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
-const GS = WL ? 1.5 : 1.25;
+const GS = WL ? 1.5 : 1.4;   // Pat (21 dic): tablero más ancho → gemas más grandes (antes 1.25)
 
 // ---------- Potencia del núcleo ----------
 // cada gema nueva multiplica la velocidad máxima (×1.2 por escalón): Cuarzo ×1, 5.ª gema ×2, 9.ª ×4.3, 13.ª ×8.9…
@@ -302,6 +316,7 @@ const TAP_MOVE = 18, TAP_MS = 600;  // un "toque" (no arrastre): se movió menos
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
+const LOCK_DEMO_HINTS = 4;        // la tarjeta del candado solo sale si ignoró la manito del candado al menos estas veces (y lleva DEMO_WAIT_MS.lock con monedas sin comprar)
 // regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
 const FREE_LOCK_MIN = 240000;
 const FREE_LOCK_MAX = 360000;
@@ -316,7 +331,7 @@ const DEMO_GAP_M = 40;            // …y 40 m excavados
 const DEMO_URGENT_GAP_MS = 20000; // el calor (urgente) igual espera 20 s tras otra tarjeta
 const DEMO_REPAIR_HP = 0.4;       // broca: recién cuando está bastante gastada
 // cuánto tiene que durar la situación sin que el jugador la resuelva solo antes de explicarla
-const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 20000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
+const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 75000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
 const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
@@ -661,12 +676,12 @@ const MOD_HINT_LEARNED = 3;
 // ---------- Velocímetro ----------
 // velocímetro de barras, sobre la palanca: 3 barras (verde/amarilla/roja) que se llenan por tramos de velocidad
 // botón "auto" (Pat, 15 dic) entre el velocímetro y la palanca: prende/apaga la palanca automática (prendido por defecto)
-const AUTO_BTN = { x: LEVER_X, y: UI_Y - 64, w: LEVER_W, h: 40 };
+const AUTO_BTN = { x: SIDE_X, y: UI_Y - 64, w: SIDE_W, h: 40 };
 const AUTO_KEY = "diggertron.autoLever";
-const SPEEDO = { x: LEVER_X, y: UI_Y - 172 - 50, w: LEVER_W, h: 152, max: 24 };   // max en m/s
+const SPEEDO = { x: SIDE_X, y: UI_Y - 172 - 50, w: SIDE_W, h: 152, max: 24 };   // max en m/s
 // minimapa de profundidad, encima del velocímetro: capas que vienen y rocas (jefes más grandes)
 const MINI_Y = WL ? 150 : 384 + DY;   // WL: en el costado hay lugar para un minimapa más alto
-const MINI = { x: LEVER_X, y: MINI_Y, w: LEVER_W, h: SPEEDO.y - MINI_Y - 16, behind: 10, ahead: 50 };   // behind/ahead en m
+const MINI = { x: SIDE_X, y: MINI_Y, w: SIDE_W, h: SPEEDO.y - MINI_Y - 16, behind: 10, ahead: 50 };   // behind/ahead en m
 // contador de monedas (arriba, centrado)
 const COIN_Y = 58;
 /**
@@ -780,6 +795,12 @@ export default class DigTest extends Phaser.Scene {
 	private gearDropAt = 0;             // cuándo una gema nueva bajó la palanca (para subirla sola si nadie la toca)
 	private lastThrottle = 1;
 	private leverDrag = false;
+	private leverLive = false;          // la palanca ya la mueven las fusiones (tras el despegue)
+	private mergeLv = LEVER_FLOOR;      // nivel al que la dejan las fusiones
+	private mergeHoldUntil = 0;
+	private leverPos = 0;               // posición continua del mango cuando se mueve sola
+	private forcing = false;            // el jugador la está forzando por encima de mergeLv
+	private forceKeys: Phaser.Input.Keyboard.Key[] = [];
 	private leverTouchAt = 0;           // último movimiento de la palanca hecho por el jugador
 	private autoLv = -1;                // bajando sola: posición continua (−1 = quieta)
 	private autoRock: Rock | null = null;      // jefe por el que ya bajó sola
@@ -811,7 +832,7 @@ export default class DigTest extends Phaser.Scene {
 	private chainSlot = -1;             // casillero de la última fusión de la cadena (ahí se ve el ×N)
 	private chainFullDone = false;      // esta cadena ya dio la reparación completa
 	private gemSlot: GemSlot | null = null;   // tragamonedas en pantalla
-	private slotBusy = false;           // máquina o cascada en curso: no se arrastran gemas
+	private slotBusy = false;           // máquina o cascada en curso (el jugador sigue jugando: Pat, 21 dic)
 	private slotAdUsed = false;         // ya giró otra vez con anuncio en esta máquina
 	private slotShow: number[] = [];    // gemas que pasan por los rodillos
 	private chainText?: Phaser.GameObjects.Text;
@@ -910,6 +931,7 @@ export default class DigTest extends Phaser.Scene {
 	private demoAt = 0;
 	private demoUrgentAt = 0;         // ni la urgente (calor) antes de este instante
 	private demoDepthM = 0;           // ni otra tarjeta antes de esta profundidad (m)
+	private lockHintsShown = 0;   // veces que la manito señaló un candado en esta partida (para decidir si hace falta la tarjeta)
 	private demoSince = new Map<DemoId, number>();   // desde cuándo se cumple la condición de cada tarjeta
 	private mergeGate = false;        // 1.ª partida: el taladro espera hasta la primera fusión (solo dos gemas iguales y la manito)
 	private gateShade?: Phaser.GameObjects.Graphics;               // no mostrar otra tarjeta animada antes de este instante             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
@@ -1073,6 +1095,7 @@ export default class DigTest extends Phaser.Scene {
 		// …pero antes el juego muestra una cadena de fusiones de ejemplo (la compuerta se cierra al terminar)
 		this.introDemo = this.mergeGate; this.introStep = 0; this.introNextAt = 0; this.speedBanner = undefined;
 		if (this.introDemo) this.mergeGate = false;
+		this.leverLive = !this.mergeGate && !this.introDemo; this.mergeLv = LEVER_FLOOR; this.mergeHoldUntil = 0; this.leverPos = 0; this.forcing = false;
 		const start: [number, number, number][] = this.introDemo ? [[0, 0, 1], [1, 0, 1], [5, 0, 1], [6, 0, 1], [10, 0, 1], [11, 0, 1]]
 			: [[0, 0, 1], [1, 0, 0.5], [5, 0, 0.3]];   // [casillero, tipo, carga]
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
@@ -1098,7 +1121,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -1250,9 +1273,8 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
 		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
-		this.input.keyboard!.on("keydown-SPACE", () => this.userThrottle(this.throttle > 0 ? 0 : this.lastThrottle));
-		this.input.keyboard!.on("keydown-UP", () => this.userThrottle(this.throttle + 0.1));
-		this.input.keyboard!.on("keydown-DOWN", () => this.userThrottle(this.throttle - 0.1));
+		// espacio o flecha arriba mantenidos: forzar la palanca (como arrastrarla a fondo)
+		this.forceKeys = [this.input.keyboard!.addKey("SPACE"), this.input.keyboard!.addKey("UP")];
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 		// que Espacio y las flechas no hagan scroll en la página de Poki
 		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
@@ -1470,12 +1492,10 @@ export default class DigTest extends Phaser.Scene {
 					this.heat += (this.throttle - SAFE_THROTTLE) * HEAT_RATE * upg.heat() * dt * (this.bossFx.tagOf(rock.img) === "golem" ? GOLEM_HEAT : this.bossFx.tagOf(rock.img) === "ember" ? EMBER_HEAT_MUL : 1);
 					this.damageHull(HULL_GRIND_HOT * this.heat * this.throttle * dt);   // el jefe castiga el casco caliente
 					if (this.heat >= 1) this.overheat();
-				} else if (this.throttle > SAFE_THROTTLE && !buffed) {
-					const k = (this.throttle - SAFE_THROTTLE) / (1 - SAFE_THROTTLE);
-					if (this.heat < BUMP_HEAT_MAX) this.heat = Math.min(BUMP_HEAT_MAX, this.heat + BUMP_HEAT_GRIND * k * upg.heat() * dt);
-				} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
+				} else if (this.forcing && !buffed) this.forceHeat(dt);   // potencia de las fusiones: no calienta; forzada a mano: sí
+				else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
-			if (!this.grinding) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
+			if (!this.grinding) { if (this.forcing && !buffed) this.forceHeat(dt); else this.heat = Math.max(0, this.heat - COOL_RATE * dt); }
 			this.burnFuel(dt);
 			this.digRows();
 			this.dustTimer += delta;
@@ -1628,6 +1648,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
 		this.updateAutoLever(dt);
+		this.updateMergeLever(dt);
 		this.updateGreenBoss();
 		this.drawHeat(time);
 		this.drawGauges(time, dt);
@@ -1651,32 +1672,27 @@ export default class DigTest extends Phaser.Scene {
 
 	private buildDrillButton() {
 		this.leverG = this.add.graphics().setDepth(30);
-		// rieles
-		this.drawPanel(this.leverG, LEVER_X, UI_Y, RAIL_W, UI_H, 16);
-		this.drawPanel(this.leverG, LEVER_X + LEVER_W - RAIL_W, UI_Y, RAIL_W, UI_H, 16);
-		// ranura de cada riel
-		for (const rx of [LEVER_X + RAIL_W / 2, LEVER_X + LEVER_W - RAIL_W / 2]) {
-			this.leverG.fillStyle(UI_EDGE_DARK, 1);
-			this.leverG.fillRoundedRect(rx - 5, UI_Y + 18, 10, UI_H - 36, 5);
-		}
-		// marcas de potencia entre los rieles
-		const gapX = LEVER_X + RAIL_W, gapW = LEVER_W - RAIL_W * 2;
-		for (let k = 0; k <= 4; k++) {
+		// Pat (21 dic): un solo riel angosto (la mitad que antes). La energía de las fusiones llena el riel por dentro
+		// (drawLeverFill); la ranura va oscura encima del panel.
+		this.drawPanel(this.leverG, LEVER_X, UI_Y, LEVER_W, UI_H, 16);
+		this.leverG.fillStyle(UI_EDGE_DARK, 1);
+		this.leverG.fillRoundedRect(LEVER_X + 10, UI_Y + 12, LEVER_W - 20, UI_H - 24, 10);
+		for (let k = 1; k <= 3; k++) {   // marcas finas de potencia
 			const y = this.leverY(k / 4) + HANDLE_H / 2;
-			this.leverG.fillStyle(UI_EDGE, k === 0 ? 0.35 : 0.7);
-			this.leverG.fillRect(gapX + 4, y - 2, gapW - 8, 4);
+			this.leverG.fillStyle(UI_EDGE, 0.45);
+			this.leverG.fillRect(LEVER_X + 4, y - 1, 6, 2); this.leverG.fillRect(LEVER_X + LEVER_W - 10, y - 1, 6, 2);
 		}
 
 		// sombra del mango (para que se lea como una pieza que se empuja)
-		this.handleShadow = this.add.rectangle(LEVER_X + LEVER_W / 2 + 6, 0, LEVER_W, HANDLE_H, 0x000000, 0.35)
-			.setRounded(18).setDepth(30.9);
+		this.handleShadow = this.add.rectangle(LEVER_X + LEVER_W / 2 + 5, 0, LEVER_W, HANDLE_H, 0x000000, 0.35)
+			.setRounded(14).setDepth(30.9);
 
 		// mango
 		this.handle = this.add.image(LEVER_X + LEVER_W / 2, 0, "leverBtn").setDepth(31);
 		this.handleText = this.add.text(LEVER_X + LEVER_W / 2, 0, "", {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(34), color: "#ffffff", align: "center", lineSpacing: 2,
 			stroke: "#5c120c", strokeThickness: 5
-		}).setOrigin(0.5).setDepth(32);
+		}).setOrigin(0.5).setDepth(32).setVisible(false);   // sin texto (Pat): el mango angosto solo lleva el ícono
 		this.handleIcon = this.add.image(LEVER_X + LEVER_W / 2, 0, "powerIcon").setDepth(32);
 
 		// toda la zona de la palanca responde: tocar o arrastrar
@@ -1686,9 +1702,9 @@ export default class DigTest extends Phaser.Scene {
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
 		this.input.on("pointerup", () => { this.leverDrag = false; });
 
-		this.buildAutoButton();
+		// Pat (21 dic): ya no hay botón "auto": la palanca la mueven las fusiones (siempre) y el jugador solo la fuerza
+		this.autoOn = false;
 		this.setThrottle(0);
-		this.startLeverHint();
 	}
 
 	/** Botón "auto" sobre la palanca: luz verde = la palanca se ajusta sola; gris = manda solo el jugador. */
@@ -1844,6 +1860,59 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
+	/** Nivel al que las fusiones dejan la palanca ahora: contra un jefe rojo no pasa de la zona segura (no calienta);
+	 *  contra un jefe verde o con la broca diamante va a tope sola. */
+	private leverTarget() {
+		if (this.drillBuffMs > 0) return 1;
+		const r = this.blockingRock();
+		if (r && r.red && r.hp > 0 && r.row * T - this.depthPx < 260) return r.green ? 1 : Math.min(this.mergeLv, SAFE_THROTTLE);
+		return this.mergeLv;
+	}
+
+	/** Fusión propia: la palanca sube (la cadena la manda a tope) y el taladro se enfría un poco. */
+	private mergePushLever() {
+		const before = this.mergeLv;
+		this.mergeLv = Math.min(1, this.mergeLv + MERGE_PUSH);
+		if (this.chainN >= 2) this.mergeLv = Math.max(this.mergeLv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
+		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1);
+		if (this.overheatMs <= 0) this.heat = Math.max(0, this.heat - MERGE_COOL);
+		if (!this.leverLive || this.mergeLv <= before + 0.001) return;
+		sfx.play("lever", this.mergeLv);
+		this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.14, scaleY: 1.14, duration: 110, yoyo: true });
+		const flash = this.add.rectangle(LEVER_X + LEVER_W / 2, this.leverY(this.mergeLv) + HANDLE_H / 2, LEVER_W + 10, HANDLE_H + 10, 0x7ff6ff, 0.35)
+			.setRounded(16).setStrokeStyle(5, 0x7ff6ff, 1).setDepth(32.5);
+		this.tweens.add({ targets: flash, alpha: 0, scaleX: 1.25, scaleY: 1.12, duration: 420, ease: "Cubic.easeOut", onComplete: () => flash.destroy() });
+	}
+
+	/** Forzar la palanca: calienta según cuánto pasa del nivel de las fusiones. */
+	private forceHeat(dt: number) {
+		const excess = Math.max(0, this.throttle - this.leverTarget());
+		this.heat += excess * FORCE_HEAT * upg.heat() * dt;
+		if (this.heat >= 1) this.overheat();
+	}
+
+	/** Cada frame: la palanca sigue al nivel de las fusiones; si el jugador la arrastra (o mantiene espacio/↑), manda él
+	 *  mientras la tenga agarrada, y al soltarla vuelve como un resorte. */
+	private updateMergeLever(dt: number) {
+		const now = this.time.now;
+		if (!this.leverLive || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen) {
+			this.forcing = false; this.leverPos = this.throttle; return;
+		}
+		if (now > this.mergeHoldUntil) this.mergeLv = Math.max(LEVER_FLOOR, this.mergeLv - LEVER_DECAY * dt);
+		const target = this.leverTarget();
+		const keyForce = this.forceKeys.some(k => k.isDown);
+		if (this.leverDrag) this.leverPos = this.throttle;
+		else if (keyForce) {
+			this.leverPos = Math.min(1, this.leverPos + LEVER_UP_RATE * dt);
+			this.setThrottle(this.leverPos, false, true); this.placeHandle(this.leverPos);
+		} else if (Math.abs(target - this.leverPos) > 0.001) {
+			const d = target - this.leverPos;
+			this.leverPos += Math.sign(d) * Math.min(Math.abs(d), (d > 0 ? LEVER_UP_RATE : LEVER_SPRING_RATE) * dt);
+			this.setThrottle(this.leverPos, true, true); this.placeHandle(this.leverPos);
+		}
+		this.forcing = (this.leverDrag || keyForce) && this.throttle > target + 0.025 && this.drillBuffMs <= 0;
+	}
+
 	/** Jefe rojo apoyado en el taladro que ya se puso verde (se le puede dar con todo). */
 	private greenBoss(): Rock | null {
 		const r = this.blockingRock();
@@ -1923,8 +1992,8 @@ export default class DigTest extends Phaser.Scene {
 		const y = this.leverY(t) + HANDLE_H / 2;
 		this.handle.setY(y);
 		this.handleText.setY(y + 22);
-		this.handleIcon.setY(y - 30);
-		this.handleShadow.setY(y + 8);
+		this.handleIcon.setY(y);
+		this.handleShadow.setY(y + 6);
 	}
 
 	private setThrottle(t: number, auto = false, quiet = false) {
@@ -2689,7 +2758,6 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private canDrag(i: number) {
-		if (this.slotBusy) return false;   // tragamonedas: el tablero se mueve solo
 		return i !== CORE && this.tokens[i] !== null && this.landed(i) && !this.hiddenSlots.has(i);
 	}
 
@@ -5766,6 +5834,21 @@ export default class DigTest extends Phaser.Scene {
 		g.clear(); z.clear();
 		const rock = this.blockingRock();
 		const near = rock && rock.red && !rock.green && rock.row * T - this.depthPx < 260;
+		// energía de las fusiones dentro del riel: llena desde abajo hasta donde la dejan las fusiones (celeste);
+		// a tope (cadena) late más fuerte. Lo que el jugador fuerza por encima se ve naranja/rojo.
+		if (this.leverLive && !this.mergeGate) {
+			const lvl = this.leverTarget();
+			const yTop = this.leverY(lvl) + HANDLE_H / 2, yBot = UI_Y + UI_H - 14, x0 = LEVER_X + 10, w0 = LEVER_W - 20;
+			const full = lvl >= 0.999;
+			z.fillStyle(0x3fd8ff, (full ? 0.5 : 0.32) + (full ? 0.2 : 0.06) * Math.sin(time / (full ? 90 : 260)));
+			z.fillRoundedRect(x0, yTop, w0, yBot - yTop, 8);
+			z.fillStyle(0xbff6ff, 0.9); z.fillRect(x0 + 2, yTop - 2, w0 - 4, 4);   // nivel
+			if (this.forcing) {
+				const yF = this.leverY(this.throttle) + HANDLE_H / 2;
+				z.fillStyle(0xff4a2a, 0.45 + 0.25 * Math.sin(time / 70));
+				z.fillRoundedRect(x0, Math.min(yF, yTop) - HANDLE_H / 2, w0, Math.abs(yTop - yF) + HANDLE_H / 2, 8);
+			}
+		}
 		// zona segura en la palanca (0..SAFE_THROTTLE) mientras la roca sigue roja
 		if (near) {
 			const top = this.leverY(SAFE_THROTTLE) + HANDLE_H / 2, bottom = this.leverY(0) + HANDLE_H / 2;
@@ -5776,7 +5859,7 @@ export default class DigTest extends Phaser.Scene {
 		// palanca a fondo (Pat, 14 dic): todo el carril de la palanca se pone rojo y late (más daño, pero calienta contra jefes)
 		// jefe verde adelante o apoyado: todo el carril verde (darle con todo), sobre el rojo de "a fondo"
 		const green = rock && rock.red && rock.green && rock.row * T - this.depthPx < 260;
-		if ((green || this.throttle >= LEVER_MAX_RED) && !this.mergeGate) {
+		if (green && !this.mergeGate) {
 			const top = UI_Y + 4, bottom = UI_Y + UI_H - 4;
 			z.fillStyle(green ? 0x5fe06a : 0xff3b2f, 0.4 + 0.18 * Math.sin(time / 140));
 			z.fillRoundedRect(LEVER_X + 4, top, LEVER_W - 8, bottom - top, 10);
@@ -5799,8 +5882,8 @@ export default class DigTest extends Phaser.Scene {
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
 		if (!oneShot && !(r.red && !r.green) && this.throttle < POWER_CRACK_LEVER) this.powerCrack();   // choque flojo: falta giro
-		if (this.throttle > SAFE_THROTTLE && this.drillBuffMs <= 0 && this.heat < BUMP_HEAT_MAX)   // choque a fondo: calienta un poco
-			this.heat = Math.min(BUMP_HEAT_MAX, this.heat + BUMP_HEAT_HIT * (this.throttle - SAFE_THROTTLE) / (1 - SAFE_THROTTLE) * upg.heat());
+		if (this.forcing && this.drillBuffMs <= 0)   // choque con la palanca forzada: calienta un poco más
+			this.heat = Math.min(0.99, this.heat + BUMP_HEAT_HIT * upg.heat());
 		if (oneShot) {
 			// ¡la atraviesa! casi sin rebote, cámara lenta breve y sigue de largo
 			this.recoil = -1 * DP;
@@ -5870,6 +5953,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.introDemo || this.towing || this.exiting) return;
 		if (this.chainN > 0 && this.chainLeft > 0) this.chainN++;
 		else { this.chainN = 1; this.chainFullDone = false; }
+		this.mergePushLever();
 		this.chainLeft = CHAIN_WINDOW_MS;
 		this.chainSlot = slot;
 		if (this.chainN < 2) return;
@@ -7552,7 +7636,7 @@ export default class DigTest extends Phaser.Scene {
 		// Al comienzo, con las primeras gemas, la manito enseña PRIMERO a unir las iguales; si tampoco subió la palanca,
 		// se turnan: fusión → palanca → fusión… La fusión insiste hasta que la logre (aunque toque otras cosas).
 		const mergePair = tut.done("merge") ? null : this.tutMergePair(this.tutPrefer);
-		const powerTodo = !tut.done("power") && !this.mergeGate && now - this.tutStart > 0 && this.firstLaunchAt > 0 && now - this.firstLaunchAt > POWER_HINT_AFTER_LAUNCH;
+		const powerTodo = false && !tut.done("power") && !this.mergeGate && now - this.tutStart > 0 && this.firstLaunchAt > 0 && now - this.firstLaunchAt > POWER_HINT_AFTER_LAUNCH;
 		if (mergePair && (!powerTodo || this.tutLast !== "merge")) {
 			const since = now - Math.max(this.lastInputAt, this.tutStart);
 			const after = this.mergeGate ? 500 : this.tutShown.has("merge") ? TUT_MERGE_AFTER_TOUCH : TUT_FIRST;
@@ -7601,6 +7685,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tutHintAt = now + 1900;
 		const r = this.slotRect(lock);
 		this.tapHand(r.cx, r.cy);
+		this.lockHintsShown++;
 	}
 
 	// =====================================================================
@@ -7616,7 +7701,8 @@ export default class DigTest extends Phaser.Scene {
 			rock: need("rock", tut.done("rock")) && this.grinding && !!rock && !rock.red,
 			heat: need("heat") && !!rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE,
 			bug: need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready),
-			lock: need("lock", this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0,
+			// candado: solo si de verdad no los abre (lleva rato con monedas, ignoró varias veces la manito y nunca compró uno)
+			lock: need("lock", tut.done("lock") || this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0 && this.lockHintsShown >= LOCK_DEMO_HINTS,
 			repair: need("repair") && this.bitHp < DEMO_REPAIR_HP,
 		};
 		for (const id of Object.keys(want) as DemoId[]) {
@@ -7691,6 +7777,7 @@ export default class DigTest extends Phaser.Scene {
 		const g = this.gateShade; this.gateShade = undefined;
 		if (g) this.tweens.add({ targets: g, alpha: 0, duration: 300, onComplete: () => g.destroy() });
 		this.setThrottle(Math.max(this.throttle, 0.6), true);
+		this.leverLive = true; this.leverPos = this.throttle; this.mergeLv = Math.max(this.mergeLv, this.throttle); this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS;
 		this.boostMs = Math.max(this.boostMs, LAUNCH_BOOST_MS); this.boostPeak = this.boostMs;
 		// destello, onda expansiva y rayo grande desde la fusión al taladro
 		const tx = this.drill.x, ty = TIP_Y - VEH_H * DP * 0.45;
@@ -7988,11 +8075,7 @@ export default class DigTest extends Phaser.Scene {
 		const now = this.time.now;
 		if (now - this.powerCrackAt < POWER_CRACK_GAP || this.laserDive || this.exiting) return;
 		this.powerCrackAt = now;
-		this.screenCrack(CRACK_FROM + 0.004, true);
-		const cx = LEVER_X + LEVER_W / 2;
-		const arrow = this.glyph(cx, this.handle.y - HANDLE_H / 2 - 26, "icoUp", 0xffd23f, 42).setDepth(40);
-		this.tweens.add({ targets: arrow, y: arrow.y - 22, duration: 280, yoyo: true, repeat: 4, onComplete: () => arrow.destroy() });
-		this.tweens.add({ targets: [this.handle, this.handleText, this.handleIcon], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
+		this.screenCrack(CRACK_FROM + 0.004, true);   // Pat (21 dic): sin flecha en la palanca; la potencia ahora la dan las fusiones
 	}
 	private powerCrackAt = -99999;
 	private needPowerK = 0;           // 0..1: calor mostrado en la punta (tinte rojo)
@@ -8287,14 +8370,14 @@ export default class DigTest extends Phaser.Scene {
 				ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 			};
 			const w = LEVER_W, h = HANDLE_H;
-			ctx.fillStyle = "#0a0e14"; rr(0, 0, w, h, 20); ctx.fill();
-			ctx.fillStyle = "#dfe8f1"; rr(3, 3, w - 6, h - 6, 18); ctx.fill();
-			ctx.fillStyle = "#5c120c"; rr(8, 8, w - 16, h - 16, 14); ctx.fill();
-			const gr = ctx.createLinearGradient(0, 10, 0, h - 10);
+			ctx.fillStyle = "#0a0e14"; rr(0, 0, w, h, 14); ctx.fill();
+			ctx.fillStyle = "#dfe8f1"; rr(3, 3, w - 6, h - 6, 12); ctx.fill();
+			ctx.fillStyle = "#5c120c"; rr(7, 7, w - 14, h - 14, 9); ctx.fill();
+			const gr = ctx.createLinearGradient(0, 9, 0, h - 9);
 			gr.addColorStop(0, "#ff7a5c"); gr.addColorStop(0.45, "#e8402c"); gr.addColorStop(1, "#a3221a");
-			ctx.fillStyle = gr; rr(10, 10, w - 20, h - 22, 12); ctx.fill();
-			ctx.fillStyle = "rgba(255,255,255,0.28)"; rr(16, 14, w - 32, h * 0.28, 9); ctx.fill();
-			ctx.fillStyle = "rgba(0,0,0,0.18)"; rr(10, h - 26, w - 20, 14, 8); ctx.fill();
+			ctx.fillStyle = gr; rr(9, 9, w - 18, h - 20, 8); ctx.fill();
+			ctx.fillStyle = "rgba(255,255,255,0.28)"; rr(13, 12, w - 26, h * 0.26, 6); ctx.fill();
+			ctx.fillStyle = "rgba(0,0,0,0.18)"; rr(9, h - 22, w - 18, 12, 6); ctx.fill();
 		}, false);
 		// degradado bajo la UI
 		this.canvasTex("uiShade", VW, H - UI_Y + 140, ctx => {
