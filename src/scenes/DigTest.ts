@@ -812,7 +812,7 @@ export default class DigTest extends Phaser.Scene {
 	private chainSlot = -1;             // casillero de la última fusión de la cadena (ahí se ve el ×N)
 	private chainFullDone = false;      // esta cadena ya dio la reparación completa
 	private gemSlot: GemSlot | null = null;   // tragamonedas en pantalla
-	private slotBusy = false;           // máquina o cascada en curso: no se arrastran gemas
+	private slotBusy = false;           // máquina o cascada en curso (el jugador sigue jugando: Pat, 21 dic)
 	private slotAdUsed = false;         // ya giró otra vez con anuncio en esta máquina
 	private slotShow: number[] = [];    // gemas que pasan por los rodillos
 	private chainText?: Phaser.GameObjects.Text;
@@ -2691,7 +2691,6 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private canDrag(i: number) {
-		if (this.slotBusy) return false;   // tragamonedas: el tablero se mueve solo
 		return i !== CORE && this.tokens[i] !== null && this.landed(i) && !this.hiddenSlots.has(i);
 	}
 
