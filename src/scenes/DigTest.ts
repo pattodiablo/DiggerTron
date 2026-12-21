@@ -2,7 +2,7 @@ import { t as tl, upper } from "./I18n";
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
-import { BITS, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, adReward, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { easy } from "./EasyMode";
@@ -78,6 +78,7 @@ import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
 import { WarpField } from "./Warp";
+import { GemSlot, SLOT_H } from "./GemSlot";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -260,6 +261,15 @@ const CHAIN_WINDOW_MS = 1500;       // tiempo para empezar la siguiente fusión 
 const CHAIN_LINK_HEAL = 0.04;       // cada eslabón desde ×2 repara un poco casco y broca
 const CHAIN_FULL = 5;               // con ×5: todo el equipo reparado (casco, broca y calor)
 const CHAIN_COLORS = [0xfff2a0, 0xffd23f, 0xffa030, 0xff6b9d, 0xc77dff];   // ×2 amarillo … ×6+ violeta
+// Tragamonedas de gemas (Pat, 19 dic): una cadena de SLOT_CHAIN fusiones saca la máquina; sus 3 rodillos muestran
+// gemas del tablero. 3 iguales: todas las gemas más bajas se vuelven esa y se fusionan solas en cascada.
+// 2 iguales: solo una parte. Nada: monedas de consuelo y botón de anuncio para girar otra vez. Nunca baja una gema.
+const SLOT_CHAIN = 5;               // Pat pensó ×7; con la ventana de 1,5 s casi nadie llegaba: ×5 (cambiar acá)
+const SLOT_P3 = 0.3, SLOT_P2 = 0.45; // probabilidad de 3 iguales / 2 iguales (el resto: nada)
+const SLOT_HALF = 0.5;              // con 2 iguales se transforma esta parte de las gemas que pueden subir
+const SLOT_CONSOLATION = 0.3;       // nada: monedas = esto × premio del anuncio del taller en este mundo
+const SLOT_AD_MS = 5000;            // tiempo para tocar "girar otra vez" (anuncio con recompensa)
+const SLOT_CASCADE_MS = 300;        // entre fusiones automáticas de la cascada
 const CRIT_NUM_SCALE = 100;         // el número del crítico: vida interna ×100 ("2,48" → 248)
 const CRIT_BOSS_CAP = 0.75;         // con crítico, un jefe puede perder hasta 3/4 de su vida en el choque
 const TAP_DMG = 0.05;               // cada toque del jugador quita este % de la vida máxima
@@ -569,7 +579,9 @@ const LASER_COOL = 0.35;            // además enfría el taladro al pegarle a u
 const BUG_FROM = 10;                // m
 const BUG_CHANCE = 0.035;           // por fila
 const BUG_MAX_HP = 4;
-const bugHp = (row: number) => Math.min(BUG_MAX_HP, 3 + Math.floor(row / 100));   // toques para aplastarlo (máx. 4, antes 7: se volvían tediosas)
+const BUG_HP_RAMP = 2;               // escarabajos seguidos con la misma vida antes de subir un toque
+/** Toques para aplastar el escarabajo n.º `n` (desde 0) de este mundo: 1, 1, 2, 2, 3, 3, 4, 4… (máx. 4). Se reinicia en cada mundo. */
+const bugHp = (n: number) => Math.min(BUG_MAX_HP, 1 + Math.floor(n / BUG_HP_RAMP));
 const BUG_COINS = 2;
 // Escarabajo brasa (enemigo rocoso del mundo 2): molerlo en fase roja calienta más; cada toque suelta una moneda.
 const EMBER_HEAT_MUL = 1.6;
@@ -797,6 +809,10 @@ export default class DigTest extends Phaser.Scene {
 	private chainLeft = 0;              // ms que quedan para encadenar la siguiente
 	private chainSlot = -1;             // casillero de la última fusión de la cadena (ahí se ve el ×N)
 	private chainFullDone = false;      // esta cadena ya dio la reparación completa
+	private gemSlot: GemSlot | null = null;   // tragamonedas en pantalla
+	private slotBusy = false;           // máquina o cascada en curso: no se arrastran gemas
+	private slotAdUsed = false;         // ya giró otra vez con anuncio en esta máquina
+	private slotShow: number[] = [];    // gemas que pasan por los rodillos
 	private chainText?: Phaser.GameObjects.Text;
 	private chainRing?: Phaser.GameObjects.Graphics;
 	private drag: { from: number; img: Phaser.GameObjects.Image; px: number; py: number; x0: number; y0: number; t0: number } | null = null;
@@ -851,6 +867,7 @@ export default class DigTest extends Phaser.Scene {
 	private boardBugs: ({ img: Phaser.GameObjects.Image; hp: number; maxHp: number; ready: boolean; hpText: Phaser.GameObjects.Graphics;
 	} | null)[] = [];
 	private bugTipShown = false;
+	private bugsThisWorld = 0;          // escarabajos que ya cayeron al tablero en este mundo (marca su vida)
 	private rescueWait = 0;            // ms parado sin combustible (para el bicho de rescate)
 
 	// modificadores
@@ -1068,7 +1085,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -1078,7 +1095,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -1249,6 +1266,8 @@ export default class DigTest extends Phaser.Scene {
 				this.laserCharge = 1; this.updateSlots();
 			});
 			// atajo de prueba: K gasta la broca un 30 %
+			// atajo de prueba: T saca la tragamonedas de gemas
+			this.input.keyboard!.on("keydown-T", () => this.openGemSlot());
 			this.input.keyboard!.on("keydown-K", () => this.wearBit(0.3 / (upg.bitWear() * upg.armor())));
 			// dev: H daña el casco un 20 % (Mayús+H lo repara entero)
 			this.input.keyboard!.on("keydown-H", (e: KeyboardEvent) => {
@@ -1362,6 +1381,7 @@ export default class DigTest extends Phaser.Scene {
 		else if (time > this.giftAt) { this.giftAt = time + 1500; this.deliverGift(); }
 		this.updateCrusher(delta);
 		this.updateChain(delta);
+		this.gemSlot?.update(delta);
 		this.updateLaser(time, dt);
 		const bandIdx = bandIndexForRow(Math.floor(this.depthPx / T));
 		const band = BANDS[bandIdx];
@@ -2659,6 +2679,7 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private canDrag(i: number) {
+		if (this.slotBusy) return false;   // tragamonedas: el tablero se mueve solo
 		return i !== CORE && this.tokens[i] !== null && this.landed(i) && !this.hiddenSlots.has(i);
 	}
 
@@ -3082,7 +3103,7 @@ export default class DigTest extends Phaser.Scene {
 			return;
 		}
 		const r = this.slotRect(slot);
-		const hp = bugHp(b.row);
+		const hp = bugHp(this.bugsThisWorld++);
 		const hpText = this.add.graphics().setDepth(36);
 		const bug = { img: b.img.setDepth(35), hp, maxHp: hp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
@@ -3250,7 +3271,8 @@ export default class DigTest extends Phaser.Scene {
 		const r = this.slotRect(slot);
 		const img = this.add.image(-50, r.cy, "bug").setDepth(35).setAngle(90);
 		const hpText = this.add.graphics().setDepth(36);
-		const bug = { img, hp: RESCUE_BUG_HP, maxHp: RESCUE_BUG_HP, ready: false, hpText };
+		const rhp = Math.min(RESCUE_BUG_HP, bugHp(this.bugsThisWorld));   // nunca más duro que los escarabajos de ese momento
+		const bug = { img, hp: rhp, maxHp: rhp, ready: false, hpText };
 		this.boardBugs[slot] = bug;
 		this.tweens.add({ targets: img, y: { from: r.cy - 6, to: r.cy + 6 }, duration: 90, yoyo: true, repeat: 4 });
 		this.tweens.add({
@@ -5845,6 +5867,7 @@ export default class DigTest extends Phaser.Scene {
 		if (full) { this.chainFullDone = true; this.chainFullRepair(slot); }
 		else this.chainLinkRepair(slot);
 		if (this.chainN === CHAIN_FULL) poki.measure("chain", `x${CHAIN_FULL}`, "reached");
+		if (this.chainN === SLOT_CHAIN) this.time.delayedCall(500, () => this.openGemSlot());
 	}
 
 	/** El ×N grande sobre la última fusión, con un anillo que se vacía con el tiempo que queda. */
@@ -5887,6 +5910,246 @@ export default class DigTest extends Phaser.Scene {
 		g.lineStyle(7, 0x000000, 0.45).beginPath().arc(t.x, t.y, 46, 0, Math.PI * 2).strokePath();
 		g.lineStyle(5, k < 0.35 ? 0xff5040 : col, 1).beginPath()
 			.arc(t.x, t.y, 46, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k).strokePath();
+	}
+
+	// =====================================================================
+	// TRAGAMONEDAS DE GEMAS: sale con la cadena ×SLOT_CHAIN y transforma el tablero
+	// =====================================================================
+
+	/** Casilleros del tablero con una gema que la máquina puede tocar (sin el Diamante final). */
+	private slotGems() {
+		const out: number[] = [];
+		for (let i = 0; i < SLOTS; i++) {
+			const t = this.tokens[i];
+			if (t && t.color < FINAL_GEM && this.slotOpen[i] && !this.slotBlocked(i) && this.landed(i) && !this.hiddenSlots.has(i) && this.drag?.from !== i) out.push(i);
+		}
+		return out;
+	}
+
+	/** Gemas que pueden salir de premio: las del tablero (y una más arriba si todas son iguales). */
+	private slotPrizes() {
+		const set = new Set(this.slotGems().map(i => this.tokens[i]!.color));
+		if (set.size === 1) { const c = [...set][0]; if (c + 1 < FINAL_GEM) set.add(c + 1); }
+		return [...set].sort((a, b) => a - b);
+	}
+
+	private openGemSlot() {
+		if (this.gemSlot || this.towing || this.exiting || this.introDemo || this.mergeGate) return;
+		const prizes = this.slotPrizes();
+		if (!prizes.length) return;
+		// lo que gira: las gemas del tablero, y si son pocas, otras más bajas ya conocidas para que se vea variado
+		const show = new Set(prizes);
+		for (let k = 0; k < 20 && show.size < 4; k++) {
+			const c = Phaser.Math.Between(0, Math.max(...prizes));
+			if (this.unlocked[c] || c <= 2) show.add(c);
+		}
+		this.slotShow = [...show];
+		this.slotBusy = true;
+		this.slotAdUsed = false;
+		const y = UI_Y - 120 - SLOT_H / 2 - 100;
+		const m = new GemSlot(this, W / 2 - 10, y, 70, gemKey);
+		m.popIn();
+		this.gemSlot = m;
+		sfx.play("discover");
+		poki.measure("slot", "machine", "visible");
+		this.spinGemSlot(false);
+	}
+
+	/** Elige el resultado y hace girar la máquina. `ad`: giro pagado con anuncio (siempre gana algo). */
+	private spinGemSlot(ad: boolean) {
+		const m = this.gemSlot;
+		if (!m) return;
+		const prizes = this.slotPrizes();
+		if (!prizes.length) { this.closeGemSlot(); return; }
+		const res = this.rollGemSlot(prizes, ad);
+		m.spin(this.slotShow, res, () => this.resolveGemSlot(res));
+	}
+
+	/** Tres gemas para los rodillos. */
+	private rollGemSlot(prizes: number[], ad: boolean): number[] {
+		const gems = this.slotGems();
+		// premio: más probable el que más gemas hace subir (y el que más hay)
+		const weight = (c: number) => {
+			const lifts = gems.filter(i => this.tokens[i]!.color < c).length;
+			const have = gems.filter(i => this.tokens[i]!.color === c).length;
+			return lifts > 0 ? 1 + have + lifts * 0.5 : 0.15;
+		};
+		const total = prizes.reduce((a, c) => a + weight(c), 0);
+		let r = Math.random() * total, prize = prizes[prizes.length - 1];
+		for (const c of prizes) { r -= weight(c); if (r <= 0) { prize = c; break; } }
+		const q = Math.random();
+		const kind = ad ? (q < 0.45 ? 3 : 2) : q < SLOT_P3 ? 3 : q < SLOT_P3 + SLOT_P2 ? 2 : 0;
+		const others = this.slotShow.filter(c => c !== prize);
+		if (kind === 3 || !others.length) return [prize, prize, prize];
+		if (kind === 2) {
+			const res = [prize, prize, prize];
+			res[Phaser.Math.Between(0, 2)] = Phaser.Utils.Array.GetRandom(others);
+			return res;
+		}
+		// nada: tres distintas (si no alcanzan, la del medio distinta y las de los costados también)
+		const pick = Phaser.Utils.Array.Shuffle([...this.slotShow]);
+		if (pick.length >= 3) return pick.slice(0, 3);
+		return [pick[0], pick[1] ?? pick[0], pick[0] === pick[1] ? pick[0] : pick[1]];
+	}
+
+	private resolveGemSlot(res: number[]) {
+		const m = this.gemSlot;
+		if (!m) return;
+		const [a, b, c] = res;
+		const three = a === b && b === c;
+		const two = !three && (a === b || b === c || a === c);
+		if (three || two) {
+			const prize = three ? a : (a === b || a === c) ? a : b;
+			const wins = [0, 1, 2].filter(k => res[k] === prize);
+			m.celebrate(three ? "jackpot" : "win", wins, lvColor(prize));
+			sfx.play(three ? "slotJackpot" : "slotWin");
+			if (three) { this.confettiFx.explode(70, m.box.x, m.box.y - 60); this.shakeCam(220, 0.004); }
+			poki.measure("slot", three ? "x3" : "x2", "win");
+			this.time.delayedCall(750, () => this.slotTransform(prize, three ? 1 : SLOT_HALF, wins));
+			return;
+		}
+		m.celebrate("miss", [], 0);
+		sfx.play("slotMiss");
+		poki.measure("slot", "miss", "lose");
+		this.time.delayedCall(250, () => this.slotConsolation());
+		if (!this.slotAdUsed) {
+			this.time.delayedCall(500, () => this.gemSlot?.showAdButton(SLOT_AD_MS, () => this.slotAdSpin(), () => this.closeGemSlot()));
+		} else this.time.delayedCall(1500, () => this.closeGemSlot());
+	}
+
+	/** Las gemas del premio vuelan de las ventanas ganadoras al tablero y suben de nivel las más bajas. Nunca baja ninguna. */
+	private slotTransform(prize: number, part: number, wins: number[]) {
+		const m = this.gemSlot;
+		if (!m) return;
+		let targets = this.slotGems().filter(i => this.tokens[i]!.color < prize);
+		if (part < 1) targets = Phaser.Utils.Array.Shuffle(targets).slice(0, Math.max(1, Math.ceil(targets.length * part)));
+		targets.sort((p, q) => p - q);
+		const DUR = 420, GAP = 70;
+		targets.forEach((i, n) => {
+			const from = m.winPos(wins[n % wins.length]);
+			const r = this.slotRect(i);
+			const g = this.add.image(from.x, from.y, gemKey(prize)).setDepth(81).setScale(GS * 0.9);
+			const trail = this.add.particles(0, 0, "star", {
+				follow: g, lifespan: 260, speed: 20, scale: { start: 0.8, end: 0 }, tint: lvColor(prize), blendMode: Phaser.BlendModes.ADD, frequency: 16
+			}).setDepth(80);
+			this.tweens.add({
+				targets: g, x: r.cx, y: r.cy, scale: GS * 1.15, duration: DUR, delay: n * GAP, ease: "Cubic.easeIn",
+				onStart: () => sfx.play("pickup"),
+				onComplete: () => {
+					g.destroy(); trail.stop(); this.time.delayedCall(300, () => trail.destroy());
+					const t = this.tokens[i];
+					if (t && t.color < prize && t.color < FINAL_GEM) this.tokens[i] = { color: prize, charge: t.charge };
+					const flash = this.add.rectangle(r.cx, r.cy, r.w, r.h, 0xffffff, 0.8).setDepth(40).setBlendMode(Phaser.BlendModes.ADD);
+					this.tweens.add({ targets: flash, alpha: 0, duration: 260, onComplete: () => flash.destroy() });
+					this.starFx.setParticleTint(lvColor(prize)); this.starFx.explode(8, r.cx, r.cy);
+					sfx.play("gem");
+					this.updateSlots();
+				},
+			});
+		});
+		const end = targets.length ? (targets.length - 1) * GAP + DUR + 250 : 300;
+		this.time.delayedCall(Math.max(500, end - 300), () => this.closeGemSlot(false));
+		this.time.delayedCall(end, () => this.slotCascade());
+	}
+
+	/** Cascada: las gemas iguales se unen solas, de a una, empezando por las más bajas, hasta que no queden pares. */
+	private slotCascade(retry = 3) {
+		if (!this.scene.isActive()) return;
+		const gems = this.slotGems();
+		let pair: [number, number] | null = null;
+		const byColor = new Map<number, number[]>();
+		for (const i of gems) { const c = this.tokens[i]!.color; if (c + 1 >= FINAL_GEM + 1) continue; byColor.set(c, [...(byColor.get(c) ?? []), i]); }
+		for (const c of [...byColor.keys()].sort((p, q) => p - q)) {
+			const list = byColor.get(c)!;
+			if (list.length >= 2) { pair = [list[1], list[0]]; break; }
+		}
+		if (!pair) {
+			// el núcleo puede devolver al tablero una gema que hace par con otra: se mira un rato más (≈1,5 s)
+			if (retry > 0) { this.time.delayedCall(500, () => this.slotCascade(retry - 1)); return; }
+			this.slotBusy = false; this.updateSlots(); return;
+		}
+		const [from, to] = pair;
+		const rf = this.slotRect(from), rt = this.slotRect(to);
+		const img = this.add.image(rf.cx, rf.cy, gemKey(this.tokens[from]!.color)).setScale(GS).setDepth(80);
+		this.hiddenSlots.add(from);
+		this.updateSlots();
+		const lift = 40 + Math.min(60, Math.abs(rt.cx - rf.cx) * 0.25);
+		const hop = { t: 0 };
+		this.tweens.add({
+			targets: hop, t: 1, duration: 220, ease: "Sine.easeInOut",
+			onUpdate: () => {
+				img.setPosition(rf.cx + (rt.cx - rf.cx) * hop.t, rf.cy + (rt.cy - rf.cy) * hop.t - Math.sin(hop.t * Math.PI) * lift);
+				img.setScale(GS * (1.15 + 0.15 * Math.sin(hop.t * Math.PI)));
+			},
+			onComplete: () => {
+				img.destroy();
+				this.hiddenSlots.delete(from);
+				if (this.canMergeInto(from, to)) this.drop(from, to);
+				this.mergedNow = false;
+				this.updateSlots();
+				this.time.delayedCall(SLOT_CASCADE_MS - 220 + 80, () => this.slotCascade());
+			},
+		});
+	}
+
+	/** Nada: monedas de consuelo que caen de la bandeja al contador. */
+	private slotConsolation() {
+		const m = this.gemSlot;
+		if (!m) return;
+		const n = Math.max(5, Math.round(adReward(this.world) * SLOT_CONSOLATION));
+		const pieces = coinPieces(n);
+		const x0 = m.box.x, y0 = m.box.y + SLOT_H / 2 - 36;
+		sfx.play("coin");
+		pieces.forEach((v, k) => {
+			const coin = this.add.image(x0, y0, pileKey(v)).setDepth(72).setScale(coinScale(v));
+			const midX = x0 + Phaser.Math.Between(-90, 90), midY = y0 + Phaser.Math.Between(20, 70);
+			this.tweens.add({ targets: coin, x: midX, y: midY, duration: 260, delay: k * 50, ease: "Quad.easeOut",
+				onComplete: () => this.tweens.add({ targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 480, delay: 120, ease: "Cubic.easeIn",
+					onComplete: () => { coin.destroy(); this.coins += v; this.bumpCoins(v); } }) });
+		});
+	}
+
+	/** "Girar otra vez": anuncio con recompensa; si lo ve entero, la máquina gira de nuevo y siempre gana algo. */
+	private async slotAdSpin() {
+		if (!this.gemSlot) return;
+		this.slotAdUsed = true;
+		poki.measure("slot", "respin", "interact");
+		sfx.play("click");
+		this.input.enabled = false;
+		poki.gameplayStop();
+		this.scene.pause();
+		const ok = poki.mode === "poki" ? await poki.rewarded() : await this.fakeAdOverlay();
+		this.scene.resume();
+		this.input.enabled = true;
+		poki.gameplayStart();
+		if (!this.gemSlot) return;
+		if (!ok) { this.closeGemSlot(); return; }
+		poki.measure("slot", "respin", "complete");
+		this.spinGemSlot(true);
+	}
+
+	/** Fuera de Poki no hay anuncios: velo de prueba de 3 s (HTML, porque la escena queda en pausa). */
+	private fakeAdOverlay(): Promise<boolean> {
+		return new Promise(done => {
+			sfx.pauseForAd(true);
+			const d = document.createElement("div");
+			d.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.88);color:#fff;font:bold 28px sans-serif;display:flex;align-items:center;justify-content:center;z-index:9999;text-align:center";
+			d.textContent = "ANUNCIO DE PRUEBA (3)";
+			document.body.appendChild(d);
+			let k = 3;
+			const id = setInterval(() => {
+				k--; d.textContent = `ANUNCIO DE PRUEBA (${k})`;
+				if (k <= 0) { clearInterval(id); d.remove(); sfx.pauseForAd(false); done(true); }
+			}, 1000);
+		});
+	}
+
+	/** Se va la máquina. `free`: el tablero vuelve a manos del jugador (si no, lo libera la cascada). */
+	private closeGemSlot(free = true) {
+		const m = this.gemSlot;
+		this.gemSlot = null;
+		m?.close();
+		if (free) { this.slotBusy = false; this.updateSlots(); }
 	}
 
 	/** Eslabón ×2, ×3…: una chispa de la fusión va al panel y repara un poco casco y broca. */
