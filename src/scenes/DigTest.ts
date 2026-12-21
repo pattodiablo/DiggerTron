@@ -128,9 +128,12 @@ const LEVER_STEP = 0.05;            // la palanca encaja de 5 en 5 %
 // cada fusión propia la sube, la cadena la lleva a tope y después baja sola de a poco hasta LEVER_FLOOR.
 // Si el jugador la FUERZA a mano por encima de ese nivel gana potencia, pero calienta rápido (≈2–3 s hasta
 // sobrecalentarse); al soltarla vuelve como un resorte al nivel de las fusiones. Fusionar también enfría.
-const LEVER_FLOOR = 0.5;            // nivel de reposo sin fusiones recientes
-const MERGE_PUSH = 0.15;            // cuánto sube cada fusión
-const CHAIN_PUSH = 0.2;             // cadena ×n: al menos 0,6 + 0,2·(n−1) → ×3 = a tope
+// Pat (21 dic): las fusiones tienen un TOPE (MERGE_CAP) por debajo del máximo; el tramo de arriba del riel queda
+// solo para forzar a mano (se ve rayado en naranja).
+const MERGE_CAP = 0.75;             // hasta aquí la suben las fusiones
+const LEVER_FLOOR = 0.4;            // nivel de reposo sin fusiones recientes
+const MERGE_PUSH = 0.12;            // cuánto sube cada fusión
+const CHAIN_PUSH = 0.1;             // cadena ×n: al menos 0,55 + 0,1·(n−1) → ×3 = tope
 const MERGE_HOLD_MS = 3000;         // tras una fusión, el nivel se queda quieto este tiempo…
 const LEVER_DECAY = 0.04;           // …y luego baja a este ritmo (/s): de tope al reposo en ~12 s
 const LEVER_UP_RATE = 2.2;          // velocidad del mango al subir solo (/s)
@@ -805,6 +808,7 @@ export default class DigTest extends Phaser.Scene {
 	private mergeHoldUntil = 0;
 	private leverPos = 0;               // posición continua del mango cuando se mueve sola
 	private forcing = false;            // el jugador la está forzando por encima de mergeLv
+	private userCap = 1;                // el jugador la bajó (o apagó) a mano: no pasa de aquí hasta que la suba
 	private forceKeys: Phaser.Input.Keyboard.Key[] = [];
 	private leverTouchAt = 0;           // último movimiento de la palanca hecho por el jugador
 	private autoLv = -1;                // bajando sola: posición continua (−1 = quieta)
@@ -1101,7 +1105,7 @@ export default class DigTest extends Phaser.Scene {
 		// …pero antes el juego muestra una cadena de fusiones de ejemplo (la compuerta se cierra al terminar)
 		this.introDemo = this.mergeGate; this.introStep = 0; this.introNextAt = 0; this.speedBanner = undefined;
 		if (this.introDemo) this.mergeGate = false;
-		this.leverLive = !this.mergeGate && !this.introDemo; this.mergeLv = LEVER_FLOOR; this.mergeHoldUntil = 0; this.leverPos = 0; this.forcing = false;
+		this.leverLive = !this.mergeGate && !this.introDemo; this.mergeLv = LEVER_FLOOR; this.mergeHoldUntil = 0; this.leverPos = 0; this.forcing = false; this.userCap = 1;
 		const start: [number, number, number][] = this.introDemo ? [[0, 0, 1], [1, 0, 1], [5, 0, 1], [6, 0, 1], [10, 0, 1], [11, 0, 1]]
 			: [[0, 0, 1], [1, 0, 0.5], [5, 0, 0.3]];   // [casillero, tipo, carga]
 		for (const [i, color, charge] of start) this.tokens[i] = { color, charge };
@@ -1281,6 +1285,8 @@ export default class DigTest extends Phaser.Scene {
 		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
 		// espacio o flecha arriba mantenidos: forzar la palanca (como arrastrarla a fondo)
 		this.forceKeys = [this.input.keyboard!.addKey("SPACE"), this.input.keyboard!.addKey("UP")];
+		this.input.keyboard!.on("keydown-DOWN", () => { if (this.leverLive) this.userCap = Math.max(0, Math.min(this.userCap, this.throttle) - 0.1); });
+		this.input.keyboard!.on("keydown-UP", () => { this.userCap = 1; });
 		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 		// que Espacio y las flechas no hagan scroll en la página de Poki
 		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
@@ -1708,7 +1714,12 @@ export default class DigTest extends Phaser.Scene {
 			.setInteractive({ useHandCursor: true });
 		zone.on("pointerdown", (p: Phaser.Input.Pointer) => { this.leverDrag = true; this.leverFromPointer(p.y); });
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
-		this.input.on("pointerup", () => { this.leverDrag = false; });
+		this.input.on("pointerup", () => {
+			// Pat (21 dic): si la deja por DEBAJO del nivel de las fusiones (o la apaga), se queda ahí hasta que la vuelva a subir;
+			// si la soltó arriba (forzada), vuelve como un resorte
+			if (this.leverDrag && this.leverLive) this.userCap = this.throttle < this.leverTarget() - 0.025 ? this.throttle : 1;
+			this.leverDrag = false;
+		});
 
 		// Pat (21 dic): ya no hay botón "auto": la palanca la mueven las fusiones (siempre) y el jugador solo la fuerza
 		this.autoOn = false;
@@ -1880,8 +1891,8 @@ export default class DigTest extends Phaser.Scene {
 	/** Fusión propia: la palanca sube (la cadena la manda a tope) y el taladro se enfría un poco. */
 	private mergePushLever(slot: number) {
 		const before = this.mergeLv;
-		let lv = Math.min(1, before + MERGE_PUSH);
-		if (this.chainN >= 2) lv = Math.max(lv, Math.min(1, 0.6 + CHAIN_PUSH * (this.chainN - 1)));
+		let lv = Math.min(MERGE_CAP, before + MERGE_PUSH);
+		if (this.chainN >= 2) lv = Math.max(lv, Math.min(MERGE_CAP, 0.55 + CHAIN_PUSH * (this.chainN - 1)));
 		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS * (this.chainN >= 2 ? 1.5 : 1) + LEVER_FLY_MS;
 		if (this.overheatMs <= 0) this.heat = Math.max(0, this.heat - MERGE_COOL);
 		if (!this.leverLive) { this.mergeLv = lv; return; }
@@ -1930,7 +1941,7 @@ export default class DigTest extends Phaser.Scene {
 			this.forcing = false; this.leverPos = this.throttle; return;
 		}
 		if (now > this.mergeHoldUntil) this.mergeLv = Math.max(LEVER_FLOOR, this.mergeLv - LEVER_DECAY * dt);
-		const target = this.leverTarget();
+		const target = Math.min(this.leverTarget(), this.userCap);
 		const keyForce = this.forceKeys.some(k => k.isDown);
 		if (this.leverDrag) this.leverPos = this.throttle;
 		else if (keyForce) {
@@ -1941,7 +1952,7 @@ export default class DigTest extends Phaser.Scene {
 			this.leverPos += Math.sign(d) * Math.min(Math.abs(d), (d > 0 ? LEVER_UP_RATE : LEVER_SPRING_RATE) * dt);
 			this.setThrottle(this.leverPos, true, true); this.placeHandle(this.leverPos);
 		}
-		this.forcing = (this.leverDrag || keyForce) && this.throttle > target + 0.025 && this.drillBuffMs <= 0;
+		this.forcing = (this.leverDrag || keyForce) && this.throttle > this.leverTarget() + 0.025 && this.drillBuffMs <= 0;
 	}
 
 	/** Jefe rojo apoyado en el taladro que ya se puso verde (se le puede dar con todo). */
@@ -5875,7 +5886,13 @@ export default class DigTest extends Phaser.Scene {
 		if (this.leverLive && !this.mergeGate) {
 			const lvl = this.leverTarget();
 			const yTop = this.leverY(lvl) + HANDLE_H / 2, yBot = UI_Y + UI_H - 14, x0 = LEVER_X + 10, w0 = LEVER_W - 20;
-			const full = lvl >= 0.999;
+			const full = lvl >= MERGE_CAP - 0.001;
+			// tramo de forzar (encima del tope de las fusiones): naranja rayado + línea del tope
+			const yCap = this.leverY(MERGE_CAP) + HANDLE_H / 2, yMax = UI_Y + 14;
+			z.fillStyle(0xff7a2a, 0.22); z.fillRoundedRect(x0, yMax, w0, yCap - yMax, 8);
+			z.fillStyle(0xff9a4a, 0.35);
+			for (let yy = yMax + 6; yy < yCap - 4; yy += 14) z.fillRect(x0 + 3, yy, w0 - 6, 5);
+			z.fillStyle(0xffb070, 0.95); z.fillRect(x0 - 4, yCap - 2, w0 + 8, 4);
 			z.fillStyle(0x3fd8ff, (full ? 0.5 : 0.32) + (full ? 0.2 : 0.06) * Math.sin(time / (full ? 90 : 260)));
 			z.fillRoundedRect(x0, yTop, w0, yBot - yTop, 8);
 			z.fillStyle(0xbff6ff, 0.9); z.fillRect(x0 + 2, yTop - 2, w0 - 4, 4);   // nivel
