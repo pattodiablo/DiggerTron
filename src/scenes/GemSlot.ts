@@ -5,11 +5,11 @@ import { sfx } from "./Sfx";
  * Slot de gemas (Pat): el premio al azar de la cadena larga de fusiones.
  * 19 dic: tragamonedas; 21 dic: forja (a Pat no le gustó); 21 dic (Pat): vuelve el slot como parte de la
  * maquinaria del vehículo, con ARTE DE PAT: panel naranja con ventana (slot_panel) y 3 tubos de vidrio
- * (slot_tubo detrás de las gemas y slot_tubo_frente delante, con el vidrio semitransparente: las gemas se ven adentro). Recortados con `python3 arte/exportar_slot.py`.
+ * (slot_tubo detrás de las gemas; Pat: los tubos van DETRÁS de los cristales, no encima). Recortados con `python3 arte/exportar_slot.py`.
  * Sin palanca, sin luces de casino y sin textos. Solo la parte visual; DigTest decide el resultado.
  */
 
-export const SLOT_KEYS = { panel: "slotPanel", tube: "slotTube", front: "slotTubeFront" };
+export const SLOT_KEYS = { panel: "slotPanel", tube: "slotTube" };
 const ART = 0.5;                              // el arte se exporta al doble
 export const SLOT_W = 520, SLOT_H = 322;      // tamaño del panel en pantalla
 const WIN = { x: 0, y: -3, w: 247, h: 129 };  // ventana del panel (relativa a su centro)
@@ -22,7 +22,9 @@ const STEP = 52;                              // distancia entre gemas de un mis
 const GEM_SC = 0.88;
 const GY = TUBE_Y + GLASS_DY;                 // centro del vidrio (línea de premio)
 const GLASS_W = 60 * TUBE_SC;
-const SHOW_Y = GLASS_H / 2 + 6;               // más allá de esto la gema queda bajo las tapas
+const SHOW_Y = GLASS_H / 2 - 4;               // las gemas van DELANTE del tubo (Pat): se desvanecen antes de las tapas
+const FADE = 26;                              // tramo en el que se desvanecen
+const edgeAlpha = (dy: number) => Phaser.Math.Clamp((SHOW_Y - Math.abs(dy)) / FADE, 0, 1);
 const SPIN_PX_S = 1100;                       // velocidad de giro (px/s)
 const STOP_FIRST = 950, STOP_GAP = 420;       // cuándo para cada tubo (ms)
 const BUTTON = { x: 177, y: 88, r: 22 };      // botón amarillo del arte (se ilumina al arrancar)
@@ -57,8 +59,6 @@ export class GemSlot {
 			this.box.add([...imgs, mini]);
 			this.reels.push({ imgs, off: 0, spinning: false, final: 0, cx, mini });
 		}
-		// el vidrio y las tapas delante de las gemas: se ven dentro del tubo
-		for (const tx of TUBE_X) this.box.add(s.add.image(tx, TUBE_Y, SLOT_KEYS.front).setScale(ART * TUBE_SC));
 		this.glows = s.add.graphics();
 		this.box.add(this.glows);
 		// el botón amarillo del arte se ilumina al arrancar
@@ -103,7 +103,7 @@ export class GemSlot {
 		a.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(GY - STEP * 2).setScale(GEM_SC).setVisible(true);
 		this.scene.tweens.add({
 			targets: [a, b, c], y: `+=${STEP}`, duration: 260, ease: "Back.easeOut",
-			onUpdate: () => { for (const im of [a, b, c]) im.setVisible(Math.abs(im.y - GY) < SHOW_Y); },
+			onUpdate: () => { for (const im of [a, b, c]) im.setAlpha(edgeAlpha(im.y - GY)); },
 		});
 		sfx.play("slotStop");
 		this.scene.tweens.add({ targets: this.box, y: this.box.y + 4, duration: 60, yoyo: true });
@@ -121,7 +121,7 @@ export class GemSlot {
 				const y = ((i * STEP + r.off) % (STEP * 3)) - STEP * 1.5;
 				const prev = im.y - GY;
 				if (y < prev - STEP) im.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool)));   // dio la vuelta
-				im.setY(GY + y).setScale(GEM_SC, GEM_SC * 1.12).setVisible(Math.abs(y) < SHOW_Y);
+				im.setY(GY + y).setScale(GEM_SC, GEM_SC * 1.12).setAlpha(edgeAlpha(y));
 			});
 		}
 		if (any) { this.tickAcc += delta; if (this.tickAcc > 70) { this.tickAcc = 0; sfx.play("slotTick"); } }

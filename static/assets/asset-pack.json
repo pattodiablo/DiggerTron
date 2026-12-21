@@ -393,11 +393,6 @@
                 "url": "assets/slot/slot_tubo.png",
                 "type": "image",
                 "key": "slotTube"
-            },
-            {
-                "url": "assets/slot/slot_tubo_frente.png",
-                "type": "image",
-                "key": "slotTubeFront"
             }
         ]
     },
