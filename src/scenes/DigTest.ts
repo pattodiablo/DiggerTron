@@ -261,14 +261,14 @@ const CHAIN_WINDOW_MS = 1500;       // tiempo para empezar la siguiente fusión 
 const CHAIN_LINK_HEAL = 0.04;       // cada eslabón desde ×2 repara un poco casco y broca
 const CHAIN_FULL = 5;               // con ×5: todo el equipo reparado (casco, broca y calor)
 const CHAIN_COLORS = [0xfff2a0, 0xffd23f, 0xffa030, 0xff6b9d, 0xc77dff];   // ×2 amarillo … ×6+ violeta
-// Tragamonedas de gemas (Pat, 19 dic): una cadena de SLOT_CHAIN fusiones saca la máquina; sus 3 rodillos muestran
+// Forja de gemas (Pat, 19 dic; antes tragamonedas, 21 dic forja para no parecer casino): una cadena de SLOT_CHAIN fusiones saca el yunque; sus 3 moldes muestran
 // gemas del tablero. 3 iguales: todas las gemas más bajas se vuelven esa y se fusionan solas en cascada.
 // 2 iguales: solo una parte. Nada: monedas de consuelo y botón de anuncio para girar otra vez. Nunca baja una gema.
 const SLOT_CHAIN = 5;               // Pat pensó ×7; con la ventana de 1,5 s casi nadie llegaba: ×5 (cambiar acá)
 const SLOT_P3 = 0.3, SLOT_P2 = 0.45; // probabilidad de 3 iguales / 2 iguales (el resto: nada)
 const SLOT_HALF = 0.5;              // con 2 iguales se transforma esta parte de las gemas que pueden subir
 const SLOT_CONSOLATION = 0.3;       // nada: monedas = esto × premio del anuncio del taller en este mundo
-const SLOT_AD_MS = 5000;            // tiempo para tocar "girar otra vez" (anuncio con recompensa)
+const SLOT_AD_MS = 7000;            // tiempo para elegir: anuncio (forjar otra vez) o verde (seguir); luego sigue solo
 const SLOT_CASCADE_MS = 300;        // entre fusiones automáticas de la cascada
 const CRIT_NUM_SCALE = 100;         // el número del crítico: vida interna ×100 ("2,48" → 248)
 const CRIT_BOSS_CAP = 0.75;         // con crítico, un jefe puede perder hasta 3/4 de su vida en el choque
