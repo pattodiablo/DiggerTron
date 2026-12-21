@@ -1149,6 +1149,7 @@ export default class DigTest extends Phaser.Scene {
 			});
 		}
 
+		this.drones = new BossDrones(this);   // antes de los trozos: al retomar con el guardián cerca, fillChunk ya lo crea (y le pone sus drones)
 		const firstRow = resume ? this.resumeChunkStart() : -ROWS;
 		for (let i = 0; i < NCHUNKS; i++) {
 			const map = this.make.tilemap({ width: COLS + 2 * SIDE_COLS, height: ROWS, tileWidth: T, tileHeight: T });
@@ -1203,7 +1204,6 @@ export default class DigTest extends Phaser.Scene {
 		this.boostAura = this.add.ellipse(0, vy + VEH_H * DP * 0.55, VEH_W * DP * 1.25, VEH_H * DP * 1.05, 0xffd23f, 1)
 			.setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
 		this.drill = this.add.container(W / 2, 0, [this.boostAura, ...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
-		this.drones = new BossDrones(this);
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
 		this.hullSkin.set(this.hullHp);
