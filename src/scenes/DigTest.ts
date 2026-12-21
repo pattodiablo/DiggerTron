@@ -302,6 +302,7 @@ const TAP_MOVE = 18, TAP_MS = 600;  // un "toque" (no arrastre): se movió menos
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
+const LOCK_DEMO_HINTS = 4;        // la tarjeta del candado solo sale si ignoró la manito del candado al menos estas veces (y lleva DEMO_WAIT_MS.lock con monedas sin comprar)
 // regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
 const FREE_LOCK_MIN = 240000;
 const FREE_LOCK_MAX = 360000;
@@ -316,7 +317,7 @@ const DEMO_GAP_M = 40;            // …y 40 m excavados
 const DEMO_URGENT_GAP_MS = 20000; // el calor (urgente) igual espera 20 s tras otra tarjeta
 const DEMO_REPAIR_HP = 0.4;       // broca: recién cuando está bastante gastada
 // cuánto tiene que durar la situación sin que el jugador la resuelva solo antes de explicarla
-const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 20000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
+const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 75000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
 const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
@@ -910,6 +911,7 @@ export default class DigTest extends Phaser.Scene {
 	private demoAt = 0;
 	private demoUrgentAt = 0;         // ni la urgente (calor) antes de este instante
 	private demoDepthM = 0;           // ni otra tarjeta antes de esta profundidad (m)
+	private lockHintsShown = 0;   // veces que la manito señaló un candado en esta partida (para decidir si hace falta la tarjeta)
 	private demoSince = new Map<DemoId, number>();   // desde cuándo se cumple la condición de cada tarjeta
 	private mergeGate = false;        // 1.ª partida: el taladro espera hasta la primera fusión (solo dos gemas iguales y la manito)
 	private gateShade?: Phaser.GameObjects.Graphics;               // no mostrar otra tarjeta animada antes de este instante             // última manito del comienzo (fusión/palanca se turnan)            // fusión sin aprender: casillero de la última gema que movió (la manito parte de ahí)
@@ -1098,7 +1100,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -7601,6 +7603,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tutHintAt = now + 1900;
 		const r = this.slotRect(lock);
 		this.tapHand(r.cx, r.cy);
+		this.lockHintsShown++;
 	}
 
 	// =====================================================================
@@ -7616,7 +7619,8 @@ export default class DigTest extends Phaser.Scene {
 			rock: need("rock", tut.done("rock")) && this.grinding && !!rock && !rock.red,
 			heat: need("heat") && !!rock && rock.red && !rock.green && this.throttle > SAFE_THROTTLE,
 			bug: need("bug", tut.done("bug")) && this.boardBugs.some(b => b && b.ready),
-			lock: need("lock", this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0,
+			// candado: solo si de verdad no los abre (lleva rato con monedas, ignoró varias veces la manito y nunca compró uno)
+			lock: need("lock", tut.done("lock") || this.slotOpen.filter(Boolean).length > LOCK_PRICE.filter(p => p === 0).length) && this.cheapestAffordableLock() >= 0 && this.lockHintsShown >= LOCK_DEMO_HINTS,
 			repair: need("repair") && this.bitHp < DEMO_REPAIR_HP,
 		};
 		for (const id of Object.keys(want) as DemoId[]) {
