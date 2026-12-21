@@ -385,11 +385,6 @@
                 "key": "gemArtDiamond"
             },
             {
-                "url": "assets/gems/gemFinal.png",
-                "type": "image",
-                "key": "gemFinal"
-            },
-            {
                 "url": "assets/slot/slot_panel.png",
                 "type": "image",
                 "key": "slotPanel"
