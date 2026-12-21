@@ -390,6 +390,10 @@ const COOL_RATE = 0.45;             // enfriamiento/s
 // Pat (18 dic): con el drill power alto, chocar o moler rocas que sí se rompen también calienta un poco (se ve en el
 // medidor de temperatura) pero nunca pasa de BUMP_HEAT_MAX: solo los jefes rojos llegan a fundir.
 const BUMP_HEAT_HIT = 0.12, BUMP_HEAT_GRIND = 0.35, BUMP_HEAT_MAX = 0.5;   // por choque a fondo / por s moliendo a fondo / techo
+// Pat (21 dic): sobrecalentado YA NO se detiene: sigue taladrando, pero daña el casco y pega cada vez menos
+// mientras siga recalentado (empieza en OVERHEAT_DMG_START y baja hasta OVERHEAT_DMG_MIN en OVERHEAT_DMG_FADE ms).
+// Mientras se siga forzando (o calentando contra el jefe rojo) el sobrecalentamiento no se corta.
+const OVERHEAT_DMG_START = 0.7, OVERHEAT_DMG_MIN = 0.15, OVERHEAT_DMG_FADE = 6000;
 const OVERHEAT_MS = 2600;           // tiempo parado al sobrecalentarse
 const HEAT_BURN_MAX = 0.8;          // con calor al máximo (o sobrecalentado) la gema del núcleo se gasta un 80 % más rápido
 const HEAT_SHAKE_FROM = 0.35;       // desde este calor la gema del núcleo empieza a temblar
@@ -956,6 +960,7 @@ export default class DigTest extends Phaser.Scene {
 	private grinding = false;
 	private heat = 0;                  // 0..1
 	private overheatMs = 0;
+	private overheatSince = 0;          // desde cuándo está sobrecalentado sin cortar
 	private overheatCharge = 1;   // carga del núcleo al sobrecalentarse (para el rojo progresivo)
 	// desgaste de la broca
 	private bitHp = 1;                 // 0..1 (0 = rota)
@@ -1435,17 +1440,19 @@ export default class DigTest extends Phaser.Scene {
 		const buffed = this.drillBuffMs > 0;
 
 		this.grinding = false;
-		const stalled = this.overheatMs > 0;
-		if (stalled) this.overheatMs = Math.max(0, this.overheatMs - delta);
-		if (this.laserDive && this.laserDive.phase !== "brake") {
-			this.updateLaserDive(dt);
-		} else if (moving && stalled) {
-			sfx.play("overheatAlarm");   // alarma repetida mientras está parado por calor
-			// sobrecalentado: no avanza ni muele, echa humo
+		const overheated = this.overheatMs > 0;
+		const stalled = false;   // Pat (21 dic): sobrecalentado ya no se para (ver OVERHEAT_DMG_*)
+		if (overheated) this.overheatMs = Math.max(0, this.overheatMs - delta);
+		if (moving && overheated && !this.laserDive) {
+			sfx.play("overheatAlarm");   // alarma repetida mientras siga recalentado
+			// sobrecalentado: sigue taladrando, echa humo, el vehículo parpadea rojo y el casco sufre
 			if (Math.random() < 0.5) this.steamFx.explode(2, W / 2 + Phaser.Math.Between(-80, 80), TIP_Y - Phaser.Math.Between(80, 300));
 			this.rigTint(Math.floor(time / 120) % 2 ? 0xff7a6a : 0xffb0a0);
-			if (this.blockingRock()) { this.wearBit(BIT_OVERHEAT * dt); this.damageHull(HULL_OVERHEAT * dt); }
-			this.burnFuel(dt);
+			this.damageHull(HULL_OVERHEAT * dt);
+			if (this.blockingRock()) this.wearBit(BIT_OVERHEAT * dt);
+		}
+		if (this.laserDive && this.laserDive.phase !== "brake") {
+			this.updateLaserDive(dt);
 		} else if (creeping) {
 			// sin combustible (Pat): sigue avanzando despacio; contra una roca o un jefe se queda apoyado sin molerlo
 			const rock = this.blockingRock();
@@ -1472,7 +1479,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rockDps(this.throttle, core!.color, boostMul) * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
+				rock.dps = rockDps(this.throttle, core!.color, boostMul) * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -1641,7 +1648,7 @@ export default class DigTest extends Phaser.Scene {
 		this.drawSpeedometer(time, boosting);
 		this.updateLighting(time);
 		if (!moving) this.heat = Math.max(0, this.heat - COOL_RATE * dt);
-		if (!stalled) this.rigTint(null);   // el calor ya no tiñe todo el vehículo: solo la punta (updateBit, Pat 18 dic)
+		if (!overheated || !moving) this.rigTint(null);   // el calor ya no tiñe todo el vehículo: solo la punta (updateBit, Pat 18 dic)
 		this.animateRig(time, dt, (moving || creeping || this.exiting) && !stalled, core ? corePower(core.color) * boostMul : 1);
 		this.updateBit(time, dt, moving && !stalled);
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y + this.rigBit.y - this.rigBase.y, s: DP }, !this.exiting);
@@ -2309,13 +2316,9 @@ export default class DigTest extends Phaser.Scene {
 		if (!core) return;
 		const before = core.charge;
 		// calentándose contra un jefe rojo la gema se consume más rápido
-		if (this.overheatMs > 0 && this.throttle > SAFE_THROTTLE + 0.001) {
-			// sobrecalentado: se funde rápido aunque sea muy poderosa (las más fuertes aguantan apenas un poco más)
-			core.charge = before - dt / overheatCoreSec(core.color);
-		} else {
-			const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * this.heat;
-			core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
-		}
+		// Pat (21 dic): sobrecalentado ya no funde la gema; el castigo es el casco y pegar menos
+		const heatMul = 1 + HEAT_BURN_MAX * eraHeatGuard() * this.heat;
+		core.charge = before - (this.throttle * dt * heatMul) / fuelSeconds(core.color);
 		if (core.charge <= 0) {
 			// la gema agotada se destruye (no vuelve al tablero)
 			this.tokens[CORE] = null;
@@ -5818,9 +5821,18 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/** Sobrecalentado: pega menos, y cada vez menos mientras más tiempo siga así. */
+	private overheatDmgMul() {
+		if (this.overheatMs <= 0) return 1;
+		const k = Phaser.Math.Clamp((this.time.now - this.overheatSince) / OVERHEAT_DMG_FADE, 0, 1);
+		return OVERHEAT_DMG_START + (OVERHEAT_DMG_MIN - OVERHEAT_DMG_START) * k;
+	}
+
 	private overheat() {
 		this.heat = 1;
+		if (this.overheatMs > 0) { this.overheatMs = OVERHEAT_MS; return; }   // sigue recalentado: no se corta (ni vuelve a estallar)
 		this.overheatMs = OVERHEAT_MS;
+		this.overheatSince = this.time.now;
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
 		this.damageHull(HULL_OVERHEAT_HIT);
@@ -5871,6 +5883,7 @@ export default class DigTest extends Phaser.Scene {
 	private rockImpact(r: Rock, speed: number) {
 		speed *= corePower(this.speedGem()) / speedPower(this.speedGem());   // daño de choque en la escala de velocidad de antes
 		speed *= LEVER_IMPACT_MIN + (1 - LEVER_IMPACT_MIN) * this.throttle;   // la potencia de giro (palanca) pega más fuerte
+		speed *= this.overheatDmgMul();
 		r.touched = true;
 		const core = this.tokens[CORE];
 		const gem = core ? Math.sqrt(rockPower(core.color)) : 1;
