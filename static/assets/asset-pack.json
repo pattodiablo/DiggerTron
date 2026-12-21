@@ -395,9 +395,9 @@
                 "key": "slotTube"
             },
             {
-                "url": "assets/slot/slot_tapas.png",
+                "url": "assets/slot/slot_tubo_frente.png",
                 "type": "image",
-                "key": "slotCaps"
+                "key": "slotTubeFront"
             }
         ]
     },

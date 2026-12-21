@@ -5,8 +5,8 @@
 Entrada: arte/slot/slot_panel_croma.png (panel con ventana) y arte/slot/slot_tubo_croma.png (tubo de vidrio).
 Salida (al doble del tamaño en pantalla; el juego los muestra a 0,5):
   static/assets/slot/slot_panel.png    panel, ventana transparente
-  static/assets/slot/slot_tubo.png     tubo entero; el vidrio queda semitransparente (deja ver un tinte, no el verde)
-  static/assets/slot/slot_tapas.png    solo las tapas de bronce (van delante de las gemas)
+  static/assets/slot/slot_tubo.png         tubo entero (va DETRÁS de las gemas: fondo celeste del vidrio)
+  static/assets/slot/slot_tubo_frente.png  el mismo tubo con el vidrio semitransparente (va DELANTE: las gemas se ven adentro)
 """
 import os
 import numpy as np
@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "static", "assets", "slot")
 PANEL_W = 1040            # ancho del panel exportado (pantalla: 520)
 TUBE_W = 160              # ancho del tubo exportado (pantalla: 80)
-CAP_TOP, CAP_BOT = 232, 935   # filas del original: el vidrio va entre estas dos
+GLASS_ROWS = (245, 896)   # filas del original con vidrio (entre las tapas)
+GLASS_COLS = (303, 559)   # columnas del original con vidrio
+GLASS_A, SHINE_A = 0.25, 0.55  # opacidad del vidrio delante de las gemas (y de sus brillos)
 
 
 def key(path):
@@ -43,16 +45,20 @@ def main():
     panel.save(os.path.join(OUT, "slot_panel.png"))
     print("panel", panel.size, "recorte", pbox)
     tube_full = key(os.path.join(HERE, "slot", "slot_tubo_croma.png"))
-    caps = tube_full.copy()
-    px = np.array(caps)
-    px[CAP_TOP:CAP_BOT, :, 3] = 0                      # sin vidrio ni anillo del medio: solo tapas
-    caps = Image.fromarray(px, "RGBA")
+    px = np.array(tube_full).astype(np.float32)
+    y0, y1 = GLASS_ROWS; x0, x1 = GLASS_COLS
+    g = px[y0:y1, x0:x1]
+    lum = g[..., :3].mean(axis=2)
+    g[..., 3] *= np.where(lum > 190, SHINE_A, GLASS_A)
+    front = Image.fromarray(px.clip(0, 255).astype(np.uint8), "RGBA")
     tube, tbox = crop_scale(tube_full, TUBE_W)
     tube.save(os.path.join(OUT, "slot_tubo.png"))
-    caps = caps.crop(tbox).resize(tube.size, Image.LANCZOS)
-    caps.save(os.path.join(OUT, "slot_tapas.png"))
-    print("tubo", tube.size, "recorte", tbox)
-
+    front = front.crop(tbox).resize(tube.size, Image.LANCZOS)
+    front.save(os.path.join(OUT, "slot_tubo_frente.png"))
+    k = TUBE_W / 2 / (tbox[2] - tbox[0])          # original → pantalla
+    cy = (tbox[1] + tbox[3]) / 2
+    print("tubo", tube.size, "recorte", tbox, "pantalla: ancho", TUBE_W / 2, "alto", round(tube.size[1] / 2, 1))
+    print("vidrio en pantalla: alto", round((y1 - y0) * k, 1), "ancho", round((x1 - x0) * k, 1), "centro dy", round(((y0 + y1) / 2 - cy) * k, 1))
 
 if __name__ == "__main__":
     main()

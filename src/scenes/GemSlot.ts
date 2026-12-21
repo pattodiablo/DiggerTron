@@ -5,19 +5,19 @@ import { sfx } from "./Sfx";
  * Slot de gemas (Pat): el premio al azar de la cadena larga de fusiones.
  * 19 dic: tragamonedas; 21 dic: forja (a Pat no le gustó); 21 dic (Pat): vuelve el slot como parte de la
  * maquinaria del vehículo, con ARTE DE PAT: panel naranja con ventana (slot_panel) y 3 tubos de vidrio
- * (slot_tubo detrás de las gemas, slot_tapas delante). Recortados con `python3 arte/exportar_slot.py`.
+ * (slot_tubo detrás de las gemas y slot_tubo_frente delante, con el vidrio semitransparente: las gemas se ven adentro). Recortados con `python3 arte/exportar_slot.py`.
  * Sin palanca, sin luces de casino y sin textos. Solo la parte visual; DigTest decide el resultado.
  */
 
-export const SLOT_KEYS = { panel: "slotPanel", tube: "slotTube", caps: "slotCaps" };
+export const SLOT_KEYS = { panel: "slotPanel", tube: "slotTube", front: "slotTubeFront" };
 const ART = 0.5;                              // el arte se exporta al doble
 export const SLOT_W = 520, SLOT_H = 322;      // tamaño del panel en pantalla
 const WIN = { x: 0, y: -3, w: 247, h: 129 };  // ventana del panel (relativa a su centro)
 const TUBE_SC = 0.88;                         // los tubos, un poco más chicos para no tapar los recuadros de abajo
 const TUBE_Y = WIN.y;                         // centro de los tubos
 const TUBE_X = [-84, 0, 84];
-const GLASS_DY = 2 * TUBE_SC;                 // el vidrio está un poquito más abajo que el centro del tubo
-const GLASS_H = 164 * TUBE_SC;                // alto del vidrio visible
+const GLASS_DY = -1.4 * TUBE_SC;              // el vidrio está un poquito más arriba que el centro del tubo
+const GLASS_H = 154 * TUBE_SC;                // alto del vidrio visible
 const STEP = 52;                              // distancia entre gemas de un mismo tubo
 const GEM_SC = 0.88;
 const GY = TUBE_Y + GLASS_DY;                 // centro del vidrio (línea de premio)
@@ -57,10 +57,10 @@ export class GemSlot {
 			this.box.add([...imgs, mini]);
 			this.reels.push({ imgs, off: 0, spinning: false, final: 0, cx, mini });
 		}
+		// el vidrio y las tapas delante de las gemas: se ven dentro del tubo
+		for (const tx of TUBE_X) this.box.add(s.add.image(tx, TUBE_Y, SLOT_KEYS.front).setScale(ART * TUBE_SC));
 		this.glows = s.add.graphics();
 		this.box.add(this.glows);
-		// tapas de bronce delante de las gemas
-		for (const tx of TUBE_X) this.box.add(s.add.image(tx, TUBE_Y, SLOT_KEYS.caps).setScale(ART * TUBE_SC));
 		// el botón amarillo del arte se ilumina al arrancar
 		this.press = s.add.circle(BUTTON.x, BUTTON.y, BUTTON.r, 0xfff2a0, 0).setBlendMode(Phaser.BlendModes.ADD);
 		this.box.add(this.press);
