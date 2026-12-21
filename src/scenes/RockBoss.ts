@@ -431,7 +431,7 @@ export class RockBossFx {
 	}
 	private finals: RockBossKind[];
 
-	/** Guardián con arte para este mundo, o -1 (sigue el guardián de siempre). Dragón: mundos "Tierra Firme" (1, 5, 9…). */
+	/** Guardián con arte para este mundo, o -1 (sigue el guardián de siempre). Dragón: mundos "Tierra Firme" (1, 18, 35…). */
 	finalKind(themeIdx: number) {
 		return this.finals.findIndex(k => k.available && k.theme === themeIdx);
 	}

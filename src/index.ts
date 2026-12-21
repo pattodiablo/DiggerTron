@@ -58,6 +58,7 @@ window.addEventListener('load', async function () {
 	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);
 	game.events.once(Phaser.Core.Events.READY, () => game.renderer?.on?.(Phaser.Renderer.Events.RESTORE_WEBGL, resetGfxCache));
 	game.scene.start("Boot");
+	if (process.env.NODE_ENV === "development") (window as any).__game = game;   // pruebas: saltar de mundo desde la consola
 
 	// Reajustar en cuanto cambia el alto visible (barras del navegador, giro, iframe).
 	// En pantallas anchas el lienzo además sigue el ancho del contenedor (p. ej. pantalla completa en Poki).
