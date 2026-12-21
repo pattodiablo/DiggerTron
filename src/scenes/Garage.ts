@@ -730,14 +730,8 @@ export default class Garage extends Phaser.Scene {
 			bg.lineStyle(3, EDGE, 0.75); bg.strokeRoundedRect(L, T, CW, CH, 26);
 			// marco del icono (borde cobre, como el boceto)
 			bg.lineStyle(3, COPPER, 1); bg.strokeRoundedRect(L + 16, T + 12, 66, CH - 24, 22);
-			let icon: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image;
-			if (u.id === "luck" && this.textures.exists("laserIcon")) {
-				// láser: icono dibujado por Pat
-				icon = this.add.image(L + 49, 0, "laserIcon").setDisplaySize(62, 62);
-			} else {
-				icon = this.add.graphics().setPosition(L + 49, 0).setScale(0.78);
-				this.drawUpgIcon(icon, u.id, u.color);
-			}
+			// iconos dibujados por Pat; los cuadros van en el orden de UPGRADES (arte/exportar_iconos_mejoras.py)
+			const icon = this.add.image(L + 49, 0, "upgradeIcons", k);
 			const name = this.add.text(L + 96, T + 12, tl(u.name), txt(24, "#ffffff")).setOrigin(0, 0);
 			const eff = this.add.text(-L - 16, T + 12, "", txt(24, "#ffffff")).setOrigin(1, 0);
 			const pips = this.add.graphics().setPosition(L + 98, T + 56);
@@ -749,51 +743,6 @@ export default class Garage extends Phaser.Scene {
 			const card: UpgCard = { id: u.id, box, pips, price, coin, eff };
 			this.cards.push(card);
 		});
-	}
-
-	private drawUpgIcon(g: Phaser.GameObjects.Graphics, id: UpgId, c: number) {
-		g.clear();
-		if (id === "power") {
-			// broca: cono con espiral
-			g.fillStyle(0xc9ced6, 1); g.fillTriangle(-22, -20, 22, -20, 0, 30);
-			g.fillStyle(0x5b6068, 1);
-			for (let k = 0; k < 4; k++) { const y = -14 + k * 11, w = 20 - k * 5; g.fillTriangle(-w, y, w, y - 4, w, y + 1); }
-			g.fillStyle(c, 1); g.fillRoundedRect(-26, -32, 52, 13, 4);
-		} else if (id === "tank") {
-			// blindaje: broca (como Potencia) con un escudo delante y destellos (los brillitos que se ven en la broca)
-			g.fillStyle(0xc9ced6, 1); g.fillTriangle(-26, -26, 10, -26, -8, 28);
-			g.fillStyle(0x5b6068, 1);
-			for (let k = 0; k < 4; k++) { const y = -20 + k * 10, w = 16 - k * 4; g.fillTriangle(-8 - w, y, -8 + w, y - 4, -8 + w, y + 1); }
-			g.fillStyle(0x5b6068, 1); g.fillRoundedRect(-30, -36, 44, 11, 4);
-			// escudo
-			const sx = 12, sy = 4;
-			g.fillStyle(0x0b0e14, 1); g.fillRoundedRect(sx - 17, sy - 19, 34, 20, 5); g.fillTriangle(sx - 17, sy - 1, sx + 17, sy - 1, sx, sy + 24);
-			g.fillStyle(c, 1); g.fillRoundedRect(sx - 14, sy - 16, 28, 17, 4); g.fillTriangle(sx - 14, sy, sx + 14, sy, sx, sy + 19);
-			g.fillStyle(0xffffff, 0.55); g.fillRoundedRect(sx - 11, sy - 13, 9, 12, 3);
-			// destellos
-			const star = (x: number, y: number, r: number, col: number) => {
-				g.fillStyle(col, 1);
-				g.fillTriangle(x - r, y, x + r, y, x, y - r * 2.2); g.fillTriangle(x - r, y, x + r, y, x, y + r * 2.2);
-				g.fillTriangle(x, y - r, x, y + r, x - r * 2.2, y); g.fillTriangle(x, y - r, x, y + r, x + r * 2.2, y);
-			};
-			star(-20, 8, 3, 0xff9ad5); star(28, -24, 3.5, 0x9fe8ff); star(-2, -10, 2.5, 0xfff3a0);
-		} else if (id === "heat") {
-			// termómetro + copo (enfría)
-			g.fillStyle(0xeef1f5, 1); g.fillRoundedRect(-18, -30, 16, 44, 8); g.fillCircle(-10, 18, 13);
-			g.fillStyle(0xff5a4a, 1); g.fillRect(-13, -6, 6, 22); g.fillCircle(-10, 18, 8);
-			g.lineStyle(4, c, 1);
-			for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3; g.lineBetween(16 - Math.cos(a) * 13, -6 - Math.sin(a) * 13, 16 + Math.cos(a) * 13, -6 + Math.sin(a) * 13); }
-		} else {
-			// láser: cañón arriba y rayo rosa hacia abajo, con destello en la punta
-			g.fillStyle(c, 0.35); g.fillRect(-11, -10, 22, 44);
-			g.fillStyle(c, 1); g.fillRect(-6, -10, 12, 44);
-			g.fillStyle(0xffffff, 1); g.fillRect(-2, -10, 4, 44);
-			g.fillStyle(0x6f7a8c, 1); g.fillRoundedRect(-18, -36, 36, 22, 5);
-			g.fillStyle(0xb9c3d1, 1); g.fillRoundedRect(-18, -36, 36, 8, 4);
-			g.fillStyle(0x2b313c, 1); g.fillRect(-10, -16, 20, 7);
-			g.fillStyle(0xffffff, 1);
-			g.fillTriangle(0, 22, -14, 34, 14, 34); g.fillStyle(c, 1); g.fillCircle(0, 32, 6);
-		}
 	}
 
 	private buyUpgrade(card: UpgCard) {
