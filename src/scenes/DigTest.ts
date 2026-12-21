@@ -155,7 +155,7 @@ const GEM_TYPES: GemType[] = [
 	{ name: "Peridoto",    shape: "trillion",  color: 0xc7e84a, minDepth: 180 },
 	{ name: "Tanzanita",   shape: "star6",     color: 0x5a3fd1, minDepth: 180 },
 	{ name: "Alejandrita", shape: "shield",    color: 0x2fa38f, minDepth: 220 },
-	{ name: "Diamante",    shape: "brilliant", color: 0xdff6ff, minDepth: 220 },
+	{ name: "Diamante",    shape: "brilliant", color: 0xff4fc0, minDepth: 220 },   // rosa: el del arte de Pat (gema del láser)
 ];
 const START_UNLOCKED = 1;           // solo Cuarzo al empezar
 
@@ -825,6 +825,7 @@ export default class DigTest extends Phaser.Scene {
 	private slotFill: Phaser.GameObjects.Image[] = [];
 	private slotText: Phaser.GameObjects.Text[] = [];
 	private slotMult: Phaser.GameObjects.Text[] = [];      // puntos de nivel
+	private slotLaser: Phaser.GameObjects.Image[] = [];    // icono del láser sobre la gema final (en vez de "Lv.20")
 	private slotGlow: Phaser.GameObjects.Arc[] = [];
 	private slotFrameG!: Phaser.GameObjects.Graphics;
 	private slotChargeG!: Phaser.GameObjects.Graphics;   // nivel de energía de cada casillero
@@ -1080,7 +1081,7 @@ export default class DigTest extends Phaser.Scene {
 		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];
 		this.lockCanPrev = Array(SLOTS).fill(false); this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
-		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = []; this.slotSil = [];
+		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotLaser = []; this.slotGlow = []; this.slotSil = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.gemTopSeen = -1; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
@@ -2411,6 +2412,9 @@ export default class DigTest extends Phaser.Scene {
 			this.slotMult.push(this.add.text(r.cx, r.y + 2, "", {
 				fontFamily: LV_FONT, fontStyle: "bold", fontSize: 15, color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
 			}).setOrigin(0.5, 0).setDepth(33));
+			const li = this.add.image(r.x + r.w - 16, r.y + 16, "laserIcon").setDepth(33).setVisible(false);
+			li.setDisplaySize(34, 34);
+			this.slotLaser.push(li);
 			if (i < SLOTS) {
 				const open = this.slotOpen[i];
 				// centrada en el casillero para poder girarla al desprenderse
@@ -2551,14 +2555,18 @@ export default class DigTest extends Phaser.Scene {
 		for (let i = 0; i <= CORE; i++) {
 			const t = this.tokens[i];
 			const dim = this.slotDim[i], fill = this.slotFill[i], txt = this.slotText[i], mult = this.slotMult[i];
+			const las = this.slotLaser[i];
+			las.setVisible(false);
 			if (!t) { dim.setVisible(false); fill.setVisible(false); txt.setText(""); mult.setText(""); continue; }
 			if (i === CORE) { dim.setVisible(false); fill.setVisible(false); txt.setText(""); mult.setText(""); continue; }   // núcleo: solo energía
-			mult.setText(pips(t.color)).setColor(css(lvColor(t.color)));
+			// gema final: sin "Lv.20", lleva el icono del láser (Pat: se tiene que entender que es para el láser)
+			if (t.color === FINAL_GEM) mult.setText(""); else mult.setText(pips(t.color)).setColor(css(lvColor(t.color)));
 			const shown = Math.max(0, t.charge - this.arriving[i]);   // la carga sube cuando la gema llega
 			const dragging = this.drag?.from === i || this.hiddenSlots.has(i);
 			// la gema siempre se ve completa (para reconocer el tipo); la carga la marca el casillero
 			dim.setVisible(false);
 			fill.setTexture(gemKey(t.color)).setCrop().setVisible(!dragging).setAlpha(shown > 0.001 ? 1 : 0.55);
+			las.setVisible(t.color === FINAL_GEM && !dragging && this.textures.exists("laserIcon"));
 			txt.setText("");   // sin % chiquito: la carga ya la marca el color del casillero
 		}
 		// nivel de energía: el casillero se llena de color desde abajo
@@ -8531,7 +8539,14 @@ export default class DigTest extends Phaser.Scene {
 			for (const [a, b, c, d] of [[18, 26, 36, 22], [21, 33, 35, 30], [24, 40, 32, 38]]) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); }
 			poly(ctx, [24, 22, 28, 22, 26, 30], "#ffffff", "#ffffff");
 		}, false);
-		GEM_TYPES.forEach((g, i) => this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, gemSet), true));
+		GEM_TYPES.forEach((g, i) => {
+			// gema final (Diamante): arte de Pat, distinta a las demás porque sirve para cargar el láser; sin engarce de era
+			if (i === FINAL_GEM && this.textures.exists("gemFinal")) this.canvasTex(gemKey(i), 66, 66, ctx => {
+				ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+				ctx.drawImage(this.textures.get("gemFinal").getSourceImage() as HTMLImageElement, 1, 1, 64, 64);
+			}, false);
+			else this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, gemSet), true);
+		});
 		this.buildCrusherTextures();   // pixel art: filtro nearest
 	}
 
