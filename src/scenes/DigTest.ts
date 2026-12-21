@@ -261,7 +261,7 @@ const CHAIN_WINDOW_MS = 1500;       // tiempo para empezar la siguiente fusión 
 const CHAIN_LINK_HEAL = 0.04;       // cada eslabón desde ×2 repara un poco casco y broca
 const CHAIN_FULL = 5;               // con ×5: todo el equipo reparado (casco, broca y calor)
 const CHAIN_COLORS = [0xfff2a0, 0xffd23f, 0xffa030, 0xff6b9d, 0xc77dff];   // ×2 amarillo … ×6+ violeta
-// Forja de gemas (Pat, 19 dic; antes tragamonedas, 21 dic forja para no parecer casino): una cadena de SLOT_CHAIN fusiones saca el yunque; sus 3 moldes muestran
+// Slot de gemas (Pat, 19 dic; 21 dic: como maquinaria del vehículo, tubos de vidrio, sin palanca ni luces): una cadena de SLOT_CHAIN fusiones lo saca; sus 3 tubos muestran
 // gemas del tablero. 3 iguales: todas las gemas más bajas se vuelven esa y se fusionan solas en cascada.
 // 2 iguales: solo una parte. Nada: monedas de consuelo y botón de anuncio para girar otra vez. Nunca baja una gema.
 const SLOT_CHAIN = 5;               // Pat pensó ×7; con la ventana de 1,5 s casi nadie llegaba: ×5 (cambiar acá)

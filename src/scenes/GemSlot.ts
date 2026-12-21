@@ -2,208 +2,254 @@ import Phaser from "phaser";
 import { sfx } from "./Sfx";
 
 /**
- * Forja de gemas (Pat, 21 dic): el premio al azar de la cadena larga de fusiones.
- * Antes era una tragamonedas; Pat la cambió para que no parezca un juego de casino (Poki no acepta "gambling"):
- * ahora es un yunque con 3 moldes de metal fundido. En cada molde burbujean gemas del tablero
- * y un martillo golpea uno por uno: la gema que queda en el molde es la que sale.
- * Solo la parte visual; DigTest decide el resultado y transforma el tablero. Sin textos.
+ * Slot de gemas (Pat): el premio al azar de la cadena larga de fusiones.
+ * 19 dic: tragamonedas; 21 dic: forja (a Pat no le gustó); 21 dic (Pat): vuelve el slot, pero como parte de la
+ * maquinaria interna del vehículo: panel naranja de metal con marco gris y remaches, 3 tubos de vidrio verticales
+ * donde corren las gemas, tuberías y un manómetro. Sin palanca, sin luces de casino y sin textos.
+ * Solo la parte visual; DigTest decide el resultado y transforma el tablero.
  */
 
-export const SLOT_W = 380, SLOT_H = 250;      // caja que ocupa la forja (para ubicarla y los botones de abajo)
-const SOCK_Y = 6;                             // centro de los moldes (relativo a la forja)
-const SOCK_X = [-112, 0, 112];
-const SOCK_R = 44;
-const GEM_SC = 1.15;
-const HAMMER_L = 150;                         // del eje del mango al centro de la cabeza
-const HAMMER_REST = 58, HAMMER_UP = 75;       // ángulos (grados): en reposo y al tomar impulso
-const STOP_FIRST = 950, STOP_GAP = 480;       // cuándo cae el martillo en cada molde (ms)
-const FLICKER_MS = 95;                        // las gemas burbujean cambiando así de rápido
-const IRON = 0x3a3f48, IRON_HI = 0x5d646d, IRON_DARK = 0x1c1f24;
-const MOLTEN = 0xff8a1e, MOLTEN_HOT = 0xffd23f;
+export const SLOT_W = 420, SLOT_H = 250;      // tamaño del panel
+const TUBE_W = 84, TUBE_H = 150, TUBE_GAP = 26;
+const TUBE_Y = -4;                            // centro vertical de los tubos (relativo al panel)
+const TUBE_X = [-(TUBE_W + TUBE_GAP), 0, TUBE_W + TUBE_GAP];
+const STEP = 68;                              // distancia entre gemas de un mismo tubo
+const GEM_SC = 1.05;
+const SHOW_Y = TUBE_H / 2 - 18;               // más allá de esto la gema queda bajo las tapas de bronce
+const SPIN_PX_S = 1300;                       // velocidad de giro (px/s)
+const STOP_FIRST = 950, STOP_GAP = 420;       // cuándo para cada tubo (ms)
+// paleta: naranja del vehículo + metal gris del HUD
+const ORANGE = 0xf0a024, ORANGE_HI = 0xffc24a, ORANGE_DARK = 0xb36a10, ORANGE_SH = 0x7a4608;
+const STEEL = 0x8e969f, STEEL_DARK = 0x3a3f48, STEEL_HI = 0xc4c9d0, WELL = 0x12161c;
+const BRASS = 0xc98a2e, BRASS_HI = 0xf2c94c, BRASS_DARK = 0x6b4a14;
 
-type Socket = { gem: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Arc; live: boolean; final: number; acc: number; ph: number };
+type Reel = { imgs: Phaser.GameObjects.Image[]; off: number; spinning: boolean; final: number; cx: number };
 
 export class GemSlot {
 	readonly box: Phaser.GameObjects.Container;
-	private socks: Socket[] = [];
-	private hammer: Phaser.GameObjects.Container;
-	private rings: Phaser.GameObjects.Graphics;
-	private halo: Phaser.GameObjects.Ellipse;
-	private embers: Phaser.GameObjects.Particles.ParticleEmitter;
-	private sparks: Phaser.GameObjects.Particles.ParticleEmitter;
+	private reels: Reel[] = [];
+	private glows: Phaser.GameObjects.Graphics;
+	private needle: Phaser.GameObjects.Graphics;
+	private button: Phaser.GameObjects.Container;
 	private pool: number[] = [];
-	private bubbleAcc = 0;
+	private tickAcc = 0;
+	private needleK = 0;
 	private btns: Phaser.GameObjects.Container[] = [];
 	private alive = true;
 
 	constructor(private scene: Phaser.Scene, x: number, y: number, depth: number, private texOf: (gem: number) => string) {
 		const s = scene;
 		this.box = s.add.container(x, y).setDepth(depth);
-		// resplandor de fragua detrás
-		this.halo = s.add.ellipse(0, SOCK_Y + 10, SLOT_W + 40, 190, MOLTEN, 0.22).setBlendMode(Phaser.BlendModes.ADD);
-		this.box.add(this.halo);
-		s.tweens.add({ targets: this.halo, alpha: 0.5, scaleX: 0.94, duration: 520, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-		// yunque
-		const g = s.add.graphics();
-		const top = SOCK_Y - 26, face = 60;
-		g.fillStyle(0x000000, 0.35); g.fillEllipse(6, top + 168, 300, 34);
-		// pie y cintura
-		g.fillStyle(IRON_DARK, 1);
-		g.fillRoundedRect(-120, top + 118, 240, 40, 8);
-		g.fillTriangle(-70, top + face, 70, top + face, 100, top + 122); g.fillTriangle(-70, top + face, -100, top + 122, 100, top + 122);
-		g.fillStyle(IRON, 1);
-		g.fillRoundedRect(-116, top + 120, 232, 32, 7);
-		g.fillTriangle(-64, top + face, 64, top + face, 92, top + 122); g.fillTriangle(-64, top + face, -92, top + 122, 92, top + 122);
-		// cara de arriba con cuerno a la izquierda
-		g.fillStyle(IRON_DARK, 1);
-		g.fillRoundedRect(-172, top - 4, 344, face + 8, 12);
-		g.fillTriangle(-172, top - 4, -172, top + face + 4, -215, top + 6);
-		g.fillStyle(IRON, 1);
-		g.fillRoundedRect(-168, top, 336, face, 10);
-		g.fillTriangle(-168, top, -168, top + face - 14, -208, top + 8);
-		g.fillStyle(IRON_HI, 1); g.fillRoundedRect(-160, top + 4, 320, 10, 5);
-		// moldes con metal fundido
-		for (const sx of SOCK_X) {
-			g.fillStyle(IRON_DARK, 1); g.fillCircle(sx, SOCK_Y, SOCK_R + 7);
-			g.fillStyle(0x7a2a08, 1); g.fillCircle(sx, SOCK_Y, SOCK_R + 2);
-			g.fillStyle(MOLTEN, 1); g.fillCircle(sx, SOCK_Y, SOCK_R - 2);
-			g.fillStyle(MOLTEN_HOT, 1); g.fillCircle(sx - 8, SOCK_Y - 8, SOCK_R - 20);
-		}
-		// remaches
-		g.fillStyle(IRON_HI, 1);
-		for (const rx of [-100, 100]) g.fillCircle(rx, top + 138, 5);
-		this.box.add(g);
-		// gemas burbujeando en los moldes
-		SOCK_X.forEach((sx, i) => {
-			const glow = s.add.circle(sx, SOCK_Y, SOCK_R - 4, 0xffffff, 0).setBlendMode(Phaser.BlendModes.ADD);
-			const gem = s.add.image(sx, SOCK_Y, texOf(0)).setScale(GEM_SC).setAlpha(0.85);
-			this.box.add([glow, gem]);
-			this.socks.push({ gem, glow, live: false, final: 0, acc: 0, ph: i * 2.1 });
-		});
-		this.rings = s.add.graphics();
-		this.box.add(this.rings);
-		// martillo: el eje está en la punta del mango (derecha); la cabeza a HAMMER_L a la izquierda
-		const hg = s.add.graphics();
-		hg.fillStyle(0x6b4423, 1); hg.fillRoundedRect(-HAMMER_L + 20, -8, HAMMER_L - 4, 16, 7);   // mango de madera
-		hg.fillStyle(0x8a5a2e, 1); hg.fillRect(-HAMMER_L + 20, -8, HAMMER_L - 10, 5);
-		hg.fillStyle(0x2a1a0e, 1); hg.fillRoundedRect(-14, -10, 18, 20, 5);                    // empuñadura
-		hg.fillStyle(IRON_DARK, 1); hg.fillRoundedRect(-HAMMER_L - 30, -44, 60, 88, 8);         // cabeza
-		hg.fillStyle(IRON_HI, 1); hg.fillRoundedRect(-HAMMER_L - 26, -40, 52, 80, 6);
-		hg.fillStyle(0xc4c6d0, 1); hg.fillRoundedRect(-HAMMER_L - 26, -40, 14, 80, 5);
-		hg.fillStyle(0x9a9daa, 1); hg.fillRect(-HAMMER_L - 26, 30, 52, 10);                      // cara de golpe (abajo)
-		this.hammer = s.add.container(SOCK_X[1] + HAMMER_L, this.hammerY(), [hg]).setAngle(HAMMER_REST);
-		this.box.add(this.hammer);
-		// brasas que suben y chispas del golpe (fuera del contenedor, en coordenadas de pantalla)
-		this.embers = s.add.particles(0, 0, "px", {
-			x: { min: x - 150, max: x + 150 }, y: y + SOCK_Y, speedY: { min: -120, max: -50 }, speedX: { min: -20, max: 20 },
-			lifespan: { min: 600, max: 1100 }, scale: { start: 1.6, end: 0 }, tint: [MOLTEN, MOLTEN_HOT, 0xff5030],
-			blendMode: Phaser.BlendModes.ADD, frequency: 60
-		}).setDepth(depth + 0.05);
-		this.sparks = s.add.particles(0, 0, "px", {
-			speed: { min: 160, max: 460 }, angle: { min: 190, max: 350 }, gravityY: 900, lifespan: { min: 300, max: 650 },
-			scale: { start: 1.6, end: 0 }, tint: [0xffffff, MOLTEN_HOT, MOLTEN], blendMode: Phaser.BlendModes.ADD, emitting: false
-		}).setDepth(depth + 0.2);
-	}
+		const L = -SLOT_W / 2, T = -SLOT_H / 2, R = SLOT_W / 2, B = SLOT_H / 2;
+		const tt = TUBE_Y - TUBE_H / 2, tb = TUBE_Y + TUBE_H / 2;
+		const winL = TUBE_X[0] - TUBE_W / 2 - 16, winR = TUBE_X[2] + TUBE_W / 2 + 16;
 
-	/** Altura del eje del martillo para que la cara de golpe caiga justo sobre la gema. */
-	private hammerY() { return SOCK_Y - 72; }
+		// ---------- atrás: tuberías que entran y salen, y el hueco oscuro de la ventana
+		const back = s.add.graphics();
+		back.fillStyle(0x000000, 0.35); back.fillRoundedRect(L + 8, T + 12, SLOT_W, SLOT_H, 20);
+		for (const tx of TUBE_X) {   // tubos de vidrio que siguen arriba y abajo del panel
+			back.fillStyle(0x9fd8ff, 0.25); back.fillRect(tx - 18, T - 34, 36, 40); back.fillRect(tx - 18, B - 6, 36, 40);
+			back.lineStyle(3, STEEL_HI, 0.6); back.strokeRect(tx - 18, T - 34, 36, 40); back.strokeRect(tx - 18, B - 6, 36, 40);
+		}
+		// caños grises a los costados
+		back.fillStyle(STEEL_DARK, 1); back.fillRect(L - 34, TUBE_Y - 16, 40, 32); back.fillRect(R - 6, TUBE_Y - 16, 40, 32);
+		back.fillStyle(STEEL, 1); back.fillRect(L - 34, TUBE_Y - 12, 40, 24); back.fillRect(R - 6, TUBE_Y - 12, 40, 24);
+		back.fillStyle(ORANGE_DARK, 1); back.fillRoundedRect(L - 46, TUBE_Y - 30, 22, 60, 6); back.fillRoundedRect(R + 24, TUBE_Y - 30, 22, 60, 6);
+		back.fillStyle(ORANGE, 1); back.fillRoundedRect(L - 44, TUBE_Y - 26, 16, 52, 5); back.fillRoundedRect(R + 28, TUBE_Y - 26, 16, 52, 5);
+		back.fillStyle(WELL, 1); back.fillRect(winL, tt - 8, winR - winL, TUBE_H + 16);
+		// interior de los tubos (vidrio sobre fondo oscuro)
+		for (const tx of TUBE_X) {
+			back.fillStyle(0x1d3442, 1); back.fillRect(tx - TUBE_W / 2, tt, TUBE_W, TUBE_H);
+			back.fillStyle(0x2c5468, 1); back.fillRect(tx - TUBE_W / 2 + 8, tt, TUBE_W - 16, TUBE_H);
+		}
+		this.box.add(back);
+
+		// ---------- gemas que corren dentro de los tubos
+		for (let k = 0; k < 3; k++) {
+			const cx = TUBE_X[k];
+			const imgs = [0, 1, 2].map(() => s.add.image(cx, TUBE_Y, texOf(0)).setScale(GEM_SC));
+			this.box.add(imgs);
+			this.reels.push({ imgs, off: 0, spinning: false, final: 0, cx });
+		}
+		this.glows = s.add.graphics();
+		this.box.add(this.glows);
+
+		// ---------- vidrio, abrazaderas y tapas de bronce
+		const glass = s.add.graphics();
+		for (const tx of TUBE_X) {
+			const l = tx - TUBE_W / 2;
+			glass.fillStyle(0xffffff, 0.22); glass.fillRect(l + 8, tt, 9, TUBE_H);        // reflejo
+			glass.fillStyle(0xffffff, 0.1); glass.fillRect(l + 22, tt, 5, TUBE_H);
+			glass.fillStyle(0x000000, 0.2); glass.fillRect(l + TUBE_W - 12, tt, 12, TUBE_H);
+			glass.lineStyle(3, 0xbfe6ff, 0.55); glass.strokeRect(l, tt, TUBE_W, TUBE_H);
+			// tapas arriba y abajo
+			for (const cy of [tt, tb]) {
+				glass.fillStyle(BRASS_DARK, 1); glass.fillRoundedRect(l - 8, cy - 14, TUBE_W + 16, 28, 6);
+				glass.fillStyle(BRASS, 1); glass.fillRoundedRect(l - 6, cy - 12, TUBE_W + 12, 22, 5);
+				glass.fillStyle(BRASS_HI, 1); glass.fillRect(l - 2, cy - 10, TUBE_W + 4, 5);
+			}
+			// anillos finos de la línea de premio (arriba y abajo de la gema del centro)
+			for (const dy of [-40, 40]) {
+				glass.fillStyle(BRASS_DARK, 1); glass.fillRect(l - 4, TUBE_Y + dy - 5, TUBE_W + 8, 10);
+				glass.fillStyle(BRASS_HI, 1); glass.fillRect(l - 4, TUBE_Y + dy - 5, TUBE_W + 8, 3);
+			}
+			// pestañas a los lados de la gema del centro
+			glass.fillStyle(BRASS_HI, 1);
+			glass.fillTriangle(l - 2, TUBE_Y - 9, l - 2, TUBE_Y + 9, l + 9, TUBE_Y);
+			glass.fillTriangle(l + TUBE_W + 2, TUBE_Y - 9, l + TUBE_W + 2, TUBE_Y + 9, l + TUBE_W - 9, TUBE_Y);
+		}
+		// ejes entre tubos
+		for (let k = 0; k < 2; k++) {
+			const ax = TUBE_X[k] + TUBE_W / 2 + 4;
+			glass.fillStyle(STEEL_DARK, 1); glass.fillRect(ax, TUBE_Y - 8, TUBE_GAP - 8, 16);
+			glass.fillStyle(STEEL_HI, 1); glass.fillRect(ax, TUBE_Y - 8, TUBE_GAP - 8, 4);
+		}
+
+		// ---------- panel naranja con la ventana (se dibuja alrededor de la ventana)
+		const front = s.add.graphics();
+		const wt = tt - 22, wb = tb + 22, wl = winL - 6, wr = winR + 6;
+		const body = (c: number, i: number) => {
+			front.fillStyle(c, 1);
+			front.fillRoundedRect(L + i, T + i, SLOT_W - i * 2, wt - T - i, { tl: 18, tr: 18, bl: 0, br: 0 });
+			front.fillRoundedRect(L + i, wb, SLOT_W - i * 2, B - wb - i, { tl: 0, tr: 0, bl: 18, br: 18 });
+			front.fillRect(L + i, wt, wl - L - i, wb - wt);
+			front.fillRect(wr, wt, R - i - wr, wb - wt);
+		};
+		body(STEEL_DARK, 0);
+		body(STEEL, 4);
+		body(ORANGE_SH, 10);
+		body(ORANGE, 13);
+		front.fillStyle(ORANGE_HI, 1); front.fillRoundedRect(L + 22, T + 17, SLOT_W - 44, 7, 3);
+		// marco gris de la ventana
+		front.lineStyle(10, STEEL_DARK, 1); front.strokeRoundedRect(wl, wt, wr - wl, wb - wt, 10);
+		front.lineStyle(5, STEEL, 1); front.strokeRoundedRect(wl, wt, wr - wl, wb - wt, 10);
+		front.lineStyle(2, STEEL_HI, 1); front.strokeRoundedRect(wl + 3, wt + 3, wr - wl - 6, wb - wt - 6, 8);
+		// remaches
+		const rivet = (rx: number, ry: number) => {
+			front.fillStyle(ORANGE_SH, 1); front.fillCircle(rx + 1, ry + 1, 6);
+			front.fillStyle(STEEL, 1); front.fillCircle(rx, ry, 5);
+			front.fillStyle(STEEL_HI, 1); front.fillCircle(rx - 1.5, ry - 1.5, 2);
+		};
+		for (const [rx, ry] of [[L + 24, T + 36], [R - 24, T + 36], [L + 24, B - 24], [R - 24, B - 24], [wl + 8, wt - 4], [wr - 8, wt - 4], [wl + 8, wb + 4], [wr - 8, wb + 4]]) rivet(rx, ry);
+		// rejilla de ventilación a la izquierda
+		front.fillStyle(STEEL_DARK, 1); front.fillRoundedRect(L + 16, TUBE_Y + 18, 26, 44, 4);
+		front.fillStyle(STEEL, 1);
+		for (let k = 0; k < 5; k++) front.fillRect(L + 20, TUBE_Y + 23 + k * 8, 18, 3);
+		this.box.add([glass, front]);
+
+		// ---------- manómetro arriba a la derecha (la aguja sube mientras gira)
+		const gx = R - 26, gy = TUBE_Y - 52;
+		const gauge = s.add.graphics();
+		gauge.fillStyle(STEEL_DARK, 1); gauge.fillCircle(gx, gy, 19);
+		gauge.fillStyle(STEEL, 1); gauge.fillCircle(gx, gy, 17);
+		gauge.fillStyle(0xf4eee0, 1); gauge.fillCircle(gx, gy, 13);
+		gauge.lineStyle(3, 0xd02a2a, 1); gauge.beginPath(); gauge.arc(gx, gy, 10, Math.PI * 1.75, Math.PI * 2.1); gauge.strokePath();
+		this.needle = s.add.graphics().setPosition(gx, gy);
+		this.needle.fillStyle(0x1a1a1a, 1); this.needle.fillTriangle(-2, 0, 2, 0, 0, -11); this.needle.fillCircle(0, 0, 2.5);
+		this.needle.setRotation(-2.2);
+		// botón redondo amarillo abajo a la derecha (se hunde al girar; no hay palanca)
+		const bg = s.add.graphics();
+		bg.fillStyle(STEEL_DARK, 1); bg.fillCircle(0, 0, 20);
+		bg.fillStyle(STEEL, 1); bg.fillCircle(0, 0, 18);
+		const cap = s.add.graphics();
+		cap.fillStyle(ORANGE_SH, 1); cap.fillCircle(0, 2, 13);
+		cap.fillStyle(BRASS_HI, 1); cap.fillCircle(0, 0, 13);
+		cap.fillStyle(0xfff2a0, 1); cap.fillCircle(-4, -4, 4);
+		this.button = s.add.container(R - 26, TUBE_Y + 50, [bg, cap]);
+		this.box.add([gauge, this.needle, this.button]);
+	}
 
 	popIn() {
 		this.box.setScale(0.2).setAlpha(0);
 		this.scene.tweens.add({ targets: this.box, scale: 1, alpha: 1, duration: 320, ease: "Back.easeOut" });
 	}
 
-	/** Las gemas de `pool` burbujean en los moldes; el martillo golpea cada uno y deja `result`. Luego `onStop`. */
+	/** Gira: los tubos muestran gemas de `pool` y paran en `result` (3 tipos de gema). Llama a `onStop` al terminar. */
 	spin(pool: number[], result: number[], onStop: () => void, delay = 380) {
 		this.pool = pool.length ? pool : [0];
 		this.hideButtons();
-		this.rings.clear();
-		this.embers.start();
+		this.glows.clear();
+		const cap = this.button.list[1] as Phaser.GameObjects.Graphics;
+		this.scene.tweens.add({ targets: cap, scale: 0.8, duration: 110, yoyo: true, delay: Math.max(0, delay - 200) });
+		this.scene.time.delayedCall(Math.max(0, delay - 200), () => sfx.play("slotPull"));
 		this.scene.time.delayedCall(delay, () => {
 			if (!this.alive) return;
-			this.socks.forEach((k, i) => {
-				k.live = true; k.final = result[i];
-				k.gem.setAlpha(0.85).setScale(GEM_SC);
-				this.scene.time.delayedCall(STOP_FIRST + i * STOP_GAP, () => this.strike(i, i === 2 ? onStop : undefined));
+			this.reels.forEach((r, k) => {
+				r.spinning = true; r.final = result[k];
+				r.imgs.forEach(im => im.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setVisible(true));
+				this.scene.time.delayedCall(STOP_FIRST + k * STOP_GAP, () => this.stopReel(k, k === 2 ? onStop : undefined));
 			});
 		});
 	}
 
-	/** El martillo va al molde `i`, toma impulso y golpea: la gema queda fija. */
-	private strike(i: number, done?: () => void) {
+	private stopReel(k: number, done?: () => void) {
 		if (!this.alive) return;
-		const s = this.scene, h = this.hammer, k = this.socks[i];
-		s.tweens.killTweensOf(h);
-		s.tweens.add({ targets: h, x: SOCK_X[i] + HAMMER_L, angle: HAMMER_UP, duration: 170, ease: "Sine.easeOut", onComplete: () => {
-			sfx.play("slotPull");
-			s.tweens.add({ targets: h, angle: 0, duration: 90, ease: "Quad.easeIn", onComplete: () => {
-				if (!this.alive) return;
-				k.live = false;
-				k.gem.setTexture(this.texOf(k.final)).setAlpha(1).setScale(GEM_SC * 0.7);
-				s.tweens.add({ targets: k.gem, scale: GEM_SC, duration: 220, ease: "Back.easeOut" });
-				k.glow.setFillStyle(0xffffff, 0.7);
-				s.tweens.add({ targets: k.glow, fillAlpha: 0, duration: 260 });
-				sfx.play("slotStop");
-				const p = this.winPos(i);
-				this.sparks.explode(22, p.x, p.y - 20);
-				s.tweens.add({ targets: this.box, y: this.box.y + 5, duration: 50, yoyo: true });
-				s.tweens.add({ targets: h, angle: HAMMER_REST, duration: 220, ease: "Quad.easeOut", delay: 60 });
-				if (done) s.time.delayedCall(360, done);
-			} });
-		} });
+		const r = this.reels[k];
+		r.spinning = false;
+		// la gema final entra desde arriba con un rebote; abajo asoma otra
+		const [a, b, c] = r.imgs;
+		b.setTexture(this.texOf(r.final)).setY(TUBE_Y - STEP).setScale(GEM_SC).setVisible(true);
+		c.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(TUBE_Y).setScale(GEM_SC).setVisible(true);
+		a.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool))).setY(TUBE_Y - STEP * 2).setScale(GEM_SC).setVisible(true);
+		this.scene.tweens.add({
+			targets: [a, b, c], y: `+=${STEP}`, duration: 260, ease: "Back.easeOut",
+			onUpdate: () => { for (const im of [a, b, c]) im.setVisible(Math.abs(im.y - TUBE_Y) < SHOW_Y + 6); },
+		});
+		sfx.play("slotStop");
+		this.scene.tweens.add({ targets: this.box, y: this.box.y + 4, duration: 60, yoyo: true });
+		if (done) this.scene.time.delayedCall(320, done);
 	}
 
 	update(delta: number) {
 		if (!this.alive) return;
 		let any = false;
-		for (const k of this.socks) {
-			if (!k.live) continue;
+		for (const r of this.reels) {
+			if (!r.spinning) continue;
 			any = true;
-			k.acc += delta;
-			if (k.acc >= FLICKER_MS) {
-				k.acc = 0;
-				k.gem.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool)));
-			}
-			const t = this.scene.time.now / 120 + k.ph;
-			k.gem.setScale(GEM_SC * (0.9 + 0.08 * Math.sin(t)), GEM_SC * (0.9 + 0.08 * Math.cos(t)));
+			r.off += SPIN_PX_S * delta / 1000;
+			r.imgs.forEach((im, i) => {
+				const y = ((i * STEP + r.off) % (STEP * 3)) - STEP * 1.5;
+				const prev = im.y - TUBE_Y;
+				if (y < prev - STEP) im.setTexture(this.texOf(Phaser.Utils.Array.GetRandom(this.pool)));   // dio la vuelta
+				im.setY(TUBE_Y + y).setScale(GEM_SC, GEM_SC * 1.12).setVisible(Math.abs(y) < SHOW_Y + 6);
+			});
 		}
-		if (any) { this.bubbleAcc += delta; if (this.bubbleAcc > 140) { this.bubbleAcc = 0; sfx.play("slotTick"); } }
+		if (any) { this.tickAcc += delta; if (this.tickAcc > 70) { this.tickAcc = 0; sfx.play("slotTick"); } }
+		// manómetro: sube mientras gira, baja cuando para
+		this.needleK += ((any ? 1 : 0) - this.needleK) * Math.min(1, delta / 250);
+		this.needle.setRotation(-2.2 + this.needleK * 3.2 + (any ? Math.sin(this.scene.time.now / 40) * 0.08 : 0));
 	}
 
-	/** Moldes con la gema del premio: anillo del color del premio. Gran premio: onda y lluvia de chispas. */
+	/** Resalta los tubos ganadores (índices) con el color del premio. */
 	celebrate(kind: "jackpot" | "win" | "miss", wins: number[], color: number) {
 		const s = this.scene;
-		this.rings.clear();
-		for (const i of wins) {
-			this.rings.lineStyle(8, color, 1); this.rings.strokeCircle(SOCK_X[i], SOCK_Y, SOCK_R + 6);
-			s.tweens.add({ targets: this.socks[i].gem, scale: GEM_SC * 1.3, duration: 150, yoyo: true, repeat: 2 });
+		this.glows.clear();
+		for (const k of wins) {
+			const cx = TUBE_X[k];
+			this.glows.fillStyle(color, 0.25); this.glows.fillRect(cx - TUBE_W / 2, TUBE_Y - 36, TUBE_W, 72);
+			this.glows.lineStyle(6, color, 1); this.glows.strokeRect(cx - TUBE_W / 2 + 3, TUBE_Y - 34, TUBE_W - 6, 68);
 		}
-		if (wins.length) s.tweens.add({ targets: this.rings, alpha: { from: 1, to: 0.35 }, duration: 170, yoyo: true, repeat: 5 });
-		if (kind === "jackpot") {
-			this.halo.setFillStyle(color, 0.45);
-			const wave = s.add.circle(this.box.x, this.box.y + SOCK_Y, 40, color, 0).setStrokeStyle(10, color, 0.9).setDepth(this.box.depth + 0.3);
-			s.tweens.add({ targets: wave, scale: 6, alpha: 0, duration: 600, ease: "Cubic.easeOut", onComplete: () => wave.destroy() });
-			this.sparks.explode(60, this.box.x, this.box.y + SOCK_Y - 20);
-			s.tweens.add({ targets: this.box, scale: 1.08, duration: 120, yoyo: true, repeat: 2 });
-		} else if (kind === "win") {
-			s.tweens.add({ targets: this.box, scale: 1.05, duration: 120, yoyo: true });
-		} else {
-			// sin premio: las gemas se apagan y se vuelven chispas (DigTest las convierte en monedas)
-			this.embers.stop();
-			for (const k of this.socks) s.tweens.add({ targets: k.gem, alpha: 0.25, scale: GEM_SC * 0.7, duration: 300 });
-			this.sparks.explode(30, this.box.x, this.box.y + SOCK_Y);
-		}
+		if (wins.length) s.tweens.add({ targets: this.glows, alpha: { from: 1, to: 0.35 }, duration: 180, yoyo: true, repeat: 5 });
+		for (const k of wins) s.tweens.add({ targets: this.reels[k].imgs[1], scale: GEM_SC * 1.25, duration: 150, yoyo: true, repeat: 2 });
+		if (kind === "miss") {
+			s.tweens.add({ targets: this.box, x: this.box.x + 6, duration: 50, yoyo: true, repeat: 3 });
+			// escape de vapor
+			for (let i = 0; i < 6; i++) {
+				const p = s.add.circle(this.box.x + (i % 2 ? 1 : -1) * (SLOT_W / 2 + 20), this.box.y + TUBE_Y, 10, 0xffffff, 0.5).setDepth(this.box.depth + 0.1);
+				s.tweens.add({ targets: p, y: p.y - 70, scale: 3, alpha: 0, duration: 700, delay: i * 60, onComplete: () => p.destroy() });
+			}
+		} else s.tweens.add({ targets: this.box, scale: 1.08, duration: 120, yoyo: true, repeat: kind === "jackpot" ? 2 : 0 });
 	}
 
-	/** Posición en pantalla del molde i. */
-	winPos(i: number) { return { x: this.box.x + SOCK_X[i] * this.box.scaleX, y: this.box.y + SOCK_Y * this.box.scaleY }; }
+	/** Posición (en pantalla) del tubo k, para que vuelen cosas desde ahí. */
+	winPos(k: number) { return { x: this.box.x + TUBE_X[k] * this.box.scaleX, y: this.box.y + TUBE_Y * this.box.scaleY }; }
 
 	/**
-	 * Botones de abajo (Poki): violeta con claqueta = ver anuncio y forjar otra vez; verde con flecha = seguir.
+	 * Botones de abajo (Poki): violeta con claqueta = ver anuncio y girar otra vez; verde con flecha = seguir.
 	 * El verde es más grande que el del anuncio. Si no toca nada en `ms`, sigue solo.
 	 */
 	showAdButton(ms: number, onAd: () => void, onContinue: () => void) {
-		const s = this.scene, BW = 150, BH = 90, y = this.box.y + SLOT_H / 2 + 40, d = this.box.depth + 0.1;
+		const s = this.scene, BW = 150, BH = 90, y = this.box.y + SLOT_H / 2 + 62, d = this.box.depth + 0.1;
 		// --- anuncio (violeta, nunca verde)
 		const g = s.add.graphics();
 		g.fillStyle(0x5a3aa8, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 22);
@@ -219,11 +265,10 @@ export class GemSlot {
 		ic.fillStyle(0xffffff, 1);
 		for (let k = 0; k < 4; k++) ic.fillTriangle(5 + k * 13, -10, 12 + k * 13, -10, 7 + k * 13, 0);
 		ic.restore();
-		// martillito: otra vez a la forja
-		ic.save(); ic.translateCanvas(32, -2); ic.rotateCanvas(-0.6);
-		ic.fillStyle(0x8a5a2e, 1); ic.fillRect(-3, -4, 6, 30);
-		ic.fillStyle(0xffe066, 1); ic.fillRoundedRect(-16, -16, 32, 16, 4);
-		ic.restore();
+		// flecha circular (girar otra vez)
+		ic.lineStyle(7, 0xffe066, 1); ic.beginPath(); ic.arc(30, -2, 18, -Math.PI * 0.85, Math.PI * 0.6); ic.strokePath();
+		const ax = 30 + 18 * Math.cos(Math.PI * 0.6), ay = -2 + 18 * Math.sin(Math.PI * 0.6);
+		ic.fillStyle(0xffe066, 1); ic.fillTriangle(ax - 12, ay - 4, ax + 8, ay - 10, ax + 2, ay + 10);
 		const timer = s.add.graphics();
 		const ad = s.add.container(this.box.x - 88, y, [g, ic, timer]).setSize(BW, BH).setDepth(d);
 		// --- seguir (verde, más grande)
@@ -267,7 +312,6 @@ export class GemSlot {
 
 	close(done?: () => void) {
 		this.hideButtons();
-		this.embers.stop();
 		this.scene.tweens.add({
 			targets: this.box, scale: 0.2, alpha: 0, y: this.box.y - 60, duration: 260, ease: "Back.easeIn",
 			onComplete: () => { this.destroy(); done?.(); },
@@ -276,9 +320,6 @@ export class GemSlot {
 
 	destroy() {
 		this.alive = false;
-		this.embers.destroy();
-		const sp = this.sparks;
-		this.scene.time.delayedCall(800, () => sp.destroy());
 		this.box.destroy();
 	}
 }
