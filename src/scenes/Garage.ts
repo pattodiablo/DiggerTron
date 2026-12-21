@@ -838,9 +838,24 @@ export default class Garage extends Phaser.Scene {
 			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
 			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
 			const check = this.add.image(tx + 46, 0, "checkIcon").setScale(1.35);
-			const lock = this.add.graphics();   // las pinturas no se bloquean: queda vacío
+			// Pat (21 dic): colores gratis, se abren de a uno (uno por visita al taller, en orden).
+			// Cerrado: velo oscuro + candado. El que toca abrir: candado dorado abierto que late.
+			const lock = this.add.graphics();
 			const ring = this.add.graphics();
 			const parts: Phaser.GameObjects.GameObject[] = [bg, coin, price, check, lock, ring];
+			if (!it.exclusive) {
+				const lx = tx + 40;
+				lock.fillStyle(0x0b0e14, 0.6); lock.fillRoundedRect(-PW / 2, -PH / 2, PW, PH, PH / 2);
+				lock.lineStyle(4, 0xcfd9e6, 0.9); lock.beginPath(); lock.arc(lx, -5, 8, Math.PI, 0); lock.strokePath();
+				lock.fillStyle(0xcfd9e6, 0.95); lock.fillRoundedRect(lx - 12, -5, 24, 18, 4);
+				lock.fillStyle(0x0b0e14, 1); lock.fillRect(lx - 1.5, 0, 3, 7);
+				const free = this.add.graphics().setPosition(lx, 2);
+				free.lineStyle(4, GOLD, 1); free.beginPath(); free.arc(7, -10, 8, Math.PI, 0); free.strokePath();
+				free.fillStyle(GOLD, 1); free.fillRoundedRect(-12, -7, 24, 18, 4);
+				free.fillStyle(0x6a4a08, 1); free.fillRect(-1.5, -2, 3, 7);
+				parts.push(free);
+				(lock as any).free = free;
+			}
 			if (it.exclusive) {
 				// exclusiva: en vez de precio, un cofrecito (solo sale del cofre diario)
 				const cb = this.add.image(tx + 30, 9, "chestBody").setOrigin(0.5, 1).setScale(1.5);
@@ -918,7 +933,7 @@ export default class Garage extends Phaser.Scene {
 		if (!had && !save.unlocked(b.kind, b.id)) return this.deny(b.box, b.price);
 		if (!save.buyOrEquip(b.kind, b.id)) return this.deny(b.box, b.price);
 		sfx.play(had ? "click" : "discover");
-		if (!had) { this.bumpCoins(); this.sparkle.setParticleTint(GOLD); this.sparkle.explode(16, b.box.x, b.box.y); }
+		if (!had) { if (b.kind === "bit") this.bumpCoins(); this.sparkle.setParticleTint(GOLD); this.sparkle.explode(16, b.box.x, b.box.y); }
 		this.buildRig();
 		this.tweens.add({ targets: this.rigBox, scaleX: { from: 1.08, to: 1 }, scaleY: { from: 0.94, to: 1 }, duration: 260, ease: "Back.easeOut" });
 		this.tweens.add({ targets: b.box, scale: 1.08, duration: 90, yoyo: true });
@@ -984,6 +999,7 @@ export default class Garage extends Phaser.Scene {
 			poki.measure("garage", "dig", "interact");   // Poki: volvió a excavar desde el taller
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
 			if (this.tow && !this.quit && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
+			save.paintRunStarted();   // en la próxima visita se abre otro color gratis
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : this.resume ? { resume: this.resume } : undefined;
 			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera.
 			// Al abrir el juego (bienvenida) todavía no se jugó nada: sin corte.
@@ -1124,7 +1140,16 @@ export default class Garage extends Phaser.Scene {
 			const locked = !owned && !save.unlocked(b.kind, b.id);
 			b.lock.setVisible(locked);
 			const ex = b.kind === "paint" && !!(item as { exclusive?: boolean }).exclusive;
-			b.coin.setVisible(!owned && !locked && !ex); b.price.setVisible(!owned && !locked && !ex);
+			const freePaint = b.kind === "paint" && !ex;   // colores gratis: sin precio
+			b.coin.setVisible(!owned && !locked && !ex && !freePaint); b.price.setVisible(!owned && !locked && !ex && !freePaint);
+			const free = (b.lock as any).free as Phaser.GameObjects.Graphics | undefined;
+			if (free) {
+				const ready = !owned && !locked;
+				free.setVisible(ready);
+				if (ready && !(free as any).pulse) {
+					(free as any).pulse = this.tweens.add({ targets: free, scale: { from: 1, to: 1.25 }, duration: 420, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+				} else if (!ready && (free as any).pulse) { (free as any).pulse.remove(); (free as any).pulse = null; free.setScale(1); }
+			}
 			if (ex) ((b.lock as any).chest as Phaser.GameObjects.Image[])?.forEach(o => o.setVisible(!owned));
 			b.price.setText(fmtPrice(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
 			// pintura ya comprada pero no puesta: su nombre en gris, en lugar del precio
@@ -1133,7 +1158,8 @@ export default class Garage extends Phaser.Scene {
 			b.check.setVisible(on);
 			const r = b.kind === "paint" ? b.h / 2 : 22;
 			b.ring.clear();
-			b.ring.lineStyle(on ? 5 : 3, on ? GOLD : EDGE, on ? 1 : 0.75);
+			const ready = b.kind === "paint" && !ex && !owned && !locked;
+			b.ring.lineStyle(on || ready ? 5 : 3, on || ready ? GOLD : EDGE, on ? 1 : ready ? 0.85 : 0.75);
 			b.ring.strokeRoundedRect(-b.w / 2, -b.h / 2, b.w, b.h, r);
 		}
 	}

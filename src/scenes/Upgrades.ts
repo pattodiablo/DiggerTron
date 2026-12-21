@@ -131,11 +131,14 @@ export interface SaveData {
 	lv: Record<UpgId, number>;
 	bit: string; paint: string;
 	ownedBits: string[]; ownedPaints: string[];
+	/** Pat (21 dic): los colores son gratis pero se abren de a uno: true = ya abriste uno en esta visita al taller
+	 *  (se libera al volver a excavar). */
+	paintWait: boolean;
 }
 
 const fresh = (): SaveData => ({
 	coins: 0, hull: 1, lv: { power: 0, tank: 0, heat: 0, luck: 0 },
-	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"],
+	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"], paintWait: false,
 });
 
 let data: SaveData = load();
@@ -158,6 +161,7 @@ function load(): SaveData {
 		d.ownedPaints = [...new Set(["amarillo", ...(s.ownedPaints ?? []).filter(okP)])];
 		if (s.bit && d.ownedBits.includes(s.bit)) d.bit = s.bit;
 		if (s.paint && d.ownedPaints.includes(s.paint)) d.paint = s.paint;
+		d.paintWait = s.paintWait === true;
 	} catch { /* guardado corrupto o sin localStorage: se empieza de cero */ }
 	return d;
 }
@@ -205,9 +209,16 @@ export const save = {
 		data.coins -= p; data.lv[id]++; write();
 		return true;
 	},
-	/** Brocas en orden: cada una se puede comprar solo si ya tienes la anterior (las pinturas, libres). */
+	/** Siguiente color gratis en la fila (el primero que no tienes, sin contar las exclusivas del cofre). */
+	nextFreePaint: () => PAINTS.find(p => !p.exclusive && !data.ownedPaints.includes(p.id))?.id ?? null,
+	/** ¿Se puede abrir ya el siguiente color? (uno por visita al taller) */
+	paintReady: () => !data.paintWait,
+	/** Al volver a excavar: en la próxima visita al taller se puede abrir otro color. */
+	paintRunStarted() { if (data.paintWait) { data.paintWait = false; write(); } },
+	/** Brocas en orden: cada una se puede comprar solo si ya tienes la anterior.
+	 *  Pinturas (Pat, 21 dic): gratis, en orden y de a una por visita al taller. */
 	unlocked(kind: "bit" | "paint", id: string) {
-		if (kind !== "bit") return true;
+		if (kind === "paint") return data.ownedPaints.includes(id) || (!data.paintWait && save.nextFreePaint() === id);
 		const i = BITS.findIndex(b => b.id === id);
 		return i <= 0 || data.ownedBits.includes(BITS[i - 1].id);
 	},
@@ -220,8 +231,9 @@ export const save = {
 		if (!item) return false;
 		if (!owned.includes(id)) {
 			if ((item as { exclusive?: boolean }).exclusive) return false;   // solo con el cofre diario
-			if (!save.unlocked(kind, id) || data.coins < item.price) return false;
-			data.coins -= item.price; owned.push(id);
+			if (!save.unlocked(kind, id)) return false;
+			if (kind === "paint") { owned.push(id); data.paintWait = true; }   // gratis, pero cierra hasta la próxima visita
+			else { if (data.coins < item.price) return false; data.coins -= item.price; owned.push(id); }
 		}
 		if (kind === "bit") data.bit = id; else data.paint = id;
 		write();
