@@ -260,7 +260,15 @@ const leverSpeed = (throttle: number, coreType: number) => Math.pow(Math.max(0, 
 const PEDAL_MIN_MPS = 1.6, PEDAL_MAX_MPS = 8.5;   // m/s con la palanca apenas arriba / a fondo (en tierra)
 const pedalColor = (k: number) => { const c = k < 0.5 ? [Math.round(95 + 320 * k), 224, 90] : [255, Math.round(224 - 300 * (k - 0.5)), 60]; return (c[0] << 16) | (c[1] << 8) | c[2]; };
 const PEDAL_RESPONSE = 9;           // qué tan rápido responde (1/s)
-const PEDAL_START = 0.45;           // posición al salir tras la 1.ª fusión
+// Forzar (Pat, 22 dic: "el spring final" de main): el último tramo del riel no da más velocidad sino más fuerza.
+// Mientras el jugador la aguanta ahí pega hasta FORCE_POWER más, pero se calienta (a tope, FORCE_HOT_S s hasta
+// sobrecalentar); al soltarla vuelve como un resorte al tope del pedal.
+const PEDAL_TOP = 0.75;             // hasta aquí es pedal (velocidad 0..100 %); encima, la zona de forzar
+const FORCE_POWER = 1;              // +100 % de fuerza forzando a tope
+const FORCE_HOT_S = 3;
+const FORCE_HINT_MS = 2500;         // contra un jefe, sin haber forzado nunca: la manito lo muestra tras este tiempo…
+const FORCE_HINT_MAX = 3;           // …como mucho estas veces por partida
+const PEDAL_START = 0.35;           // posición al salir tras la 1.ª fusión
 const PEDAL_KEY_RATE = 1.3;         // teclado: recorrido/s con ↑/espacio o ↓ apretados
 const PEDAL_HULL_FROM = 4;          // m/s: chocar más lento no daña el casco
 const PEDAL_HULL_HIT = 0.0045;      // casco por cada m/s de más
@@ -841,6 +849,9 @@ export default class DigTest extends Phaser.Scene {
 	private lastThrottle = 1;
 	private leverDrag = false;
 	private leverKeyed = false; private brakeFxAt = 0;
+	private leverSpring = false;
+	private forceK = 0;                 // 0..1: cuánto la está forzando ahora
+	private forceHintAt = 0; private forceHints = 0;
 	private pedalV = 0;                 // palanca suavizada (0..1): lo que de verdad empuja
 	private motorLv = 0;                // motor: sube con cada fusión (escala parecida al nivel de gema)
 	private motorShown = 0;             // …el que se ve en la broca (llega con las chispas)
@@ -1174,6 +1185,7 @@ export default class DigTest extends Phaser.Scene {
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
+		this.forceK = 0; this.forceHintAt = 0; this.forceHints = 0;
 		this.pedalV = 0; this.motorLv = this.motorShown = carry && !carry.newEra ? carry.motor ?? 0 : 0; this.motorPop = 0; this.autoMerging = false; this.hardSince = 0; this.hardGiftT = 0; this.hardHandAt = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
@@ -1537,20 +1549,19 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = rock.plates ? 1 / HARD_PLATE_S : rockDps(MOTOR_DPS, this.motorLv, boostMul) * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
+				rock.dps = (rock.plates ? 1 / HARD_PLATE_S : rockDps(MOTOR_DPS, this.motorLv, boostMul)) * this.forceMul() * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
 				}
 				this.grindRock(rock, rock.dps * dt, time);
+				if (this.forceK > 0 && Math.random() < 0.6 * this.forceK) this.sparkFx.explode(4, W / 2 + Phaser.Math.Between(-60, 60), TIP_Y - 6);
 				if (Math.random() < 0.15 + 0.6 * this.throttle) this.sparkFx.explode(1 + Math.round(3 * this.throttle), W / 2 + Phaser.Math.Between(-45, 45), TIP_Y + 4);   // más giro, más chispas
 				// desgaste: moler roca normal casi nada; jefe en fase roja bastante más, y más aún caliente
 				// (la broca diamante del modificador protege la broca mientras dura)
 				if (!buffed) this.wearBit((rock.red && !rock.green ? BIT_GRIND_RED * (1 + 2 * this.heat) : BIT_GRIND) * 0.6 * dt);
-				// el pedal no calienta: solo enfría con el tiempo (calientan los toques al jefe rojo)
-				this.heat = Math.max(0, this.heat - COOL_RATE * dt);
 			}
-			if (!this.grinding) { this.heat = Math.max(0, this.heat - COOL_RATE * dt); }
+			this.forceHeat(dt);   // solo calienta en la zona de forzar
 			this.burnFuel(dt);
 			this.digRows();
 			this.dustTimer += delta;
@@ -1564,7 +1575,7 @@ export default class DigTest extends Phaser.Scene {
 				}
 			}
 			// la broca gastada hace vibrar más todo el vehículo
-			const sh = Math.round(1 + this.speedFeel * 3 + (boosting ? 1 : 0) + (1 - this.bitHp) * 4);
+			const sh = Math.round(1 + this.speedFeel * 3 + (boosting ? 1 : 0) + (1 - this.bitHp) * 4 + this.forceK * 4);
 			this.drill.x = W / 2 + Phaser.Math.Between(-sh, sh);
 			this.drill.y = Phaser.Math.Between(-sh, sh) + this.dropY;
 		} else {
@@ -2053,24 +2064,59 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Cada frame: el pedal. El teclado lo sube o lo baja, y lo que empuja lo sigue casi al instante. */
 	private updateMergeLever(dt: number) {
-		this.forcing = false;
 		const busy = !this.leverLive || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
+		let held = this.leverDrag;
 		if (!busy && !this.leverDrag) {
 			const up = this.forceKeys.some(k => k.isDown), down = !!this.brakeKey?.isDown;
+			held = up && !down;
 			if (up !== down) {
 				this.leverPos = Phaser.Math.Clamp((this.leverKeyed ? this.leverPos : this.throttle) + (up ? 1 : -1) * PEDAL_KEY_RATE * dt, 0, 1);
 				this.leverKeyed = true;
 				this.userThrottle(this.leverPos, true); this.placeHandle(this.leverPos);
+			} else if (this.throttle > PEDAL_TOP) {
+				// la soltó en la zona de forzar: vuelve como un resorte al tope del pedal
+				if (!this.leverSpring) { this.leverSpring = true; this.leverPos = this.throttle; sfx.play("leverOff"); }
+				this.leverPos = Math.max(PEDAL_TOP, this.leverPos - LEVER_SPRING_RATE * dt);
+				this.setThrottle(this.leverPos, true, true); this.placeHandle(this.leverPos);
+				this.leverKeyed = false;
 			} else this.leverKeyed = false;
 		}
-		const before = this.pedalV;
-		this.pedalV += (this.throttle - this.pedalV) * Math.min(1, dt * PEDAL_RESPONSE);
+		if (held || this.throttle <= PEDAL_TOP) this.leverSpring = false;
+		this.forceK = !busy && held && this.drilling ? Phaser.Math.Clamp((this.throttle - PEDAL_TOP) / (1 - PEDAL_TOP), 0, 1) : 0;
+		this.forcing = this.forceK > 0;
+		if (this.forceK > 0.5) tut.mark("force");
+		this.updateForceHint();
+		const before = this.pedalV, pedal = Math.min(1, this.throttle / PEDAL_TOP);
+		this.pedalV += (pedal - this.pedalV) * Math.min(1, dt * PEDAL_RESPONSE);
 		// frenazo: vapor a los costados y la cabina se va hacia adelante
-		if (before - this.throttle > 0.3 && this.drilling !== undefined && this.time.now > this.brakeFxAt && !busy) {
+		if (before - pedal > 0.3 && this.drilling !== undefined && this.time.now > this.brakeFxAt && !busy) {
 			this.brakeFxAt = this.time.now + 500;
 			for (const sd of [-1, 1]) this.steamFx.explode(5, W / 2 + sd * 100, TIP_Y - 190);
 			this.kickCabin(-45);
 		}
+	}
+
+	/** Calor por forzar; con la broca diamante no calienta. Sin forzar, enfría. */
+	private forceHeat(dt: number) {
+		if (this.forceK > 0 && this.drillBuffMs <= 0) {
+			this.heat += this.forceK / FORCE_HOT_S * upg.heat() * dt;
+			if (this.heat >= 1) this.overheat();
+		} else this.heat = Math.max(0, this.heat - COOL_RATE * dt);
+	}
+
+	/** Fuerza extra mientras la fuerza (choque y molienda). */
+	private forceMul() { return 1 + FORCE_POWER * this.forceK; }
+
+	/** Contra un jefe, a quien nunca la forzó: la manito empuja la palanca hasta arriba. */
+	private updateForceHint() {
+		const r = this.blockingRock(), now = this.time.now;
+		if (tut.done("force") || this.forceHints >= FORCE_HINT_MAX || !r || !r.red || !this.inContact(r)) { this.forceHintAt = 0; return; }
+		if (this.forceHintAt === 0) { this.forceHintAt = now + FORCE_HINT_MS; return; }
+		if (now < this.forceHintAt || now < this.tutHintAt || now - this.lastInputAt < 1200 || this.leverDrag || this.drag || this.autoMerge || this.laserDive || this.heat > 0.4) return;
+		this.forceHints++;
+		this.forceHintAt = now + 5000; this.tutHintAt = now + 1900;
+		const cx = LEVER_X + LEVER_W / 2;
+		this.dragHand(cx, this.handle.y, cx, this.leverY(1) + HANDLE_H / 2);
 	}
 
 	/** Jefe rojo apoyado en el taladro que ya se puso verde (se le puede dar con todo). */
@@ -6021,10 +6067,23 @@ export default class DigTest extends Phaser.Scene {
 	private drawHeat(time: number) {
 		const g = this.heatG, z = this.leverZoneG;
 		g.clear(); z.clear();
+		const yBot = UI_Y + UI_H - 14, x0 = LEVER_X + 10, w0 = LEVER_W - 20;
+		// zona de forzar: rayado naranja sobre el tope del pedal; al forzarla se enciende y late más rápido con el calor
+		const yCap = this.leverY(PEDAL_TOP) + HANDLE_H / 2, yMax = UI_Y + 14;
+		z.fillStyle(0xff7a2a, 0.22); z.fillRoundedRect(x0, yMax, w0, yCap - yMax, 8);
+		z.fillStyle(0xff9a4a, 0.35);
+		for (let yy = yMax + 6; yy < yCap - 4; yy += 14) z.fillRect(x0 + 3, yy, w0 - 6, 5);
+		if (this.forceK > 0) {
+			z.fillStyle(0xff4a2a, 0.6 + 0.3 * Math.sin(time / Phaser.Math.Linear(90, 35, Math.min(1, this.heat))));
+			const yF = this.leverY(this.throttle) + HANDLE_H / 2;
+			z.fillRect(x0, yF, w0, yCap - yF);
+		}
+		z.fillStyle(0xffb070, 0.95); z.fillRect(x0 - 4, yCap - 2, w0 + 8, 4);
 		// pedal: el riel se llena hasta donde está el mango, verde (despacio) → amarillo → rojo (a fondo)
 		if (!this.mergeGate && this.throttle > 0) {
-			const yTop = this.leverY(this.throttle) + HANDLE_H / 2, yBot = UI_Y + UI_H - 14, x0 = LEVER_X + 10, w0 = LEVER_W - 20;
-			z.fillStyle(pedalColor(this.throttle), 0.55 + 0.12 * Math.sin(time / Phaser.Math.Linear(260, 80, this.throttle)));
+			const pedal = Math.min(1, this.throttle / PEDAL_TOP);
+			const yTop = this.leverY(Math.min(this.throttle, PEDAL_TOP)) + HANDLE_H / 2;
+			z.fillStyle(pedalColor(pedal), 0.55 + 0.12 * Math.sin(time / Phaser.Math.Linear(260, 80, pedal)));
 			z.fillRoundedRect(x0, yTop, w0, yBot - yTop, 8);
 		}
 	}
@@ -6033,7 +6092,7 @@ export default class DigTest extends Phaser.Scene {
 	private rockImpact(r: Rock, speed: number) {
 		const mps = speed;   // velocidad real del pedal: solo cuenta para el golpe al casco
 		// la fuerza del choque la da el motor; ir rápido ayuda un poco
-		speed = 3.25 * corePower(this.motorLv) * (0.65 + 0.35 * this.pedalV) * this.overheatDmgMul();
+		speed = 3.25 * corePower(this.motorLv) * (0.65 + 0.35 * this.pedalV) * this.overheatDmgMul() * Math.sqrt(this.forceMul());
 		r.touched = true;
 		if (r.plates) return this.hardBounce(r, mps);
 		const gem = Math.sqrt(rockPower(this.motorLv));
@@ -7825,7 +7884,7 @@ export default class DigTest extends Phaser.Scene {
 			if (!wait("power") && !(mergePair && now - this.tutHintAt >= TUT_MERGE_GAP)) return;
 			const cx = LEVER_X + LEVER_W / 2;
 			this.tutShown.add("power"); this.tutLast = "power";
-			this.dragHand(cx, this.leverY(0) + HANDLE_H / 2, cx, this.leverY(0.85) + HANDLE_H / 2);
+			this.dragHand(cx, this.leverY(0) + HANDLE_H / 2, cx, this.leverY(PEDAL_TOP) + HANDLE_H / 2);
 			return;
 		}
 		if (!tut.done("merge")) return;   // sin par todavía: esperar a que haya dos iguales
