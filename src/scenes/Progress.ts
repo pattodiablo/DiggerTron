@@ -40,6 +40,7 @@ export interface DigSnapshot {
 export interface CarrySnapshot {
 	world: number; coins: number; unlocked: boolean[];
 	board: SavedToken[]; core: SavedToken | null; newEra?: boolean; motor?: number;
+	finals?: number;                    // gemas finales por contar en la vitrina del mundo recién superado (falta = ya contadas)
 }
 
 export type Snapshot =
@@ -95,6 +96,7 @@ function sanitizeCarry(c: any, L: Limits): CarrySnapshot | null {
 	return {
 		world: Math.floor(c.world), coins: isNum(c.coins) ? Math.max(0, c.coins) : 0,
 		unlocked: bools(c.unlocked, L.gemTypes), board, core: token(c.core, L), newEra: c.newEra === true, motor: isNum(c.motor) ? clamp(c.motor, 0, L.gemTypes) : undefined,
+		finals: isNum(c.finals) ? clamp(Math.floor(c.finals), 0, L.slots) : undefined,
 	};
 }
 

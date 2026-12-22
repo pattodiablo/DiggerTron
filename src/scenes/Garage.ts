@@ -25,6 +25,8 @@ import { EXTRA, GAME_H, GAME_W, SIDE, FULL_W, centerView } from "./Screen";
 import { buildRockSides } from "./RockSides";
 import { ArmorShine } from "./ArmorShine";
 import { daily } from "./Daily";
+import { VitrinaView, vitrina } from "./Vitrina";
+import { finalGemTexture, gemSlotOf } from "./FinalGem";
 import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
 
 const W = GAME_W, H = GAME_H;
@@ -86,6 +88,7 @@ export default class Garage extends Phaser.Scene {
 	private parked: Parked[] = [];       // premios del cofre que esperan al taladro
 	private raised: Phaser.GameObjects.Container[] = [];
 	private touchAt = 0;
+	private vitrinaView!: VitrinaView;
 
 	constructor() { super("Garage"); }
 
@@ -107,6 +110,12 @@ export default class Garage extends Phaser.Scene {
 		if (this.carry && typeof this.carry.coins === "number") save.flush(this.carry.coins);
 		// guardado: si se cierra aquí, al volver se retoma en el taller (con lo que pasa al mundo siguiente)
 		const carry = this.carry;
+		// mundo recién superado: su gema final y las que quedaron en el tablero pasan a la vitrina. Se guardan ya mismo
+		// (y se quita la cuenta de la partida, para no sumarlas dos veces); el conteo animado viene después.
+		const beaten = this.world - 1, finals: number | undefined = carry?.finals;
+		vitrina.ensure(finals === undefined ? beaten : beaten - 1);
+		const before = vitrina.counts();
+		if (carry && finals !== undefined) { vitrina.add(beaten, 1 + finals); delete carry.finals; }
 		const tow = this.tow ?? this.resume;
 		progress.setSource(carry ? () => ({ stage: "garage", carry: { ...carry, coins: save.get().coins } })
 			: tow ? () => ({ stage: "dig", dig: tow }) : null);
@@ -137,13 +146,14 @@ export default class Garage extends Phaser.Scene {
 		this.buildUpgrades();
 		this.buildSkins();
 		this.buildPlay();
+		this.vitrinaView = new VitrinaView(this, (g, look, r) => this.drawPlanet(g, look, r));
+		this.buildVitrinaButton();
 		this.refresh();
 		this.cameras.main.fadeIn(300, 0, 0, 0);
-		// cofre diario: aparece ANTES de que caiga el taladro; al abrirlo (y cobrar) recién cae
-		if ((!this.tow || this.quit) && daily.available()) {
+		if (finals !== undefined) {
 			this.rigBox.setY(-2000);
-			this.time.delayedCall(350, () => this.runChest());
-		} else this.dropRig();
+			this.time.delayedCall(320, () => this.vitrinaView.celebrate(beaten, finals, before).then(() => { if (this.scene.isActive()) this.arrive(); }));
+		} else this.arrive();
 		if (process.env.NODE_ENV === "development") {
 			(window as any).__garage = this;
 			(window as any).__daily = daily;
@@ -151,8 +161,17 @@ export default class Garage extends Phaser.Scene {
 			this.input.keyboard!.on("keydown-Y", (e: KeyboardEvent) => { daily.devReady(e.shiftKey ? 6 : undefined); this.scene.restart({ ...(data ?? {}) }); });
 			// dev: C da 500 monedas, R borra el guardado (monedas, tienda y partida)
 			this.input.keyboard!.on("keydown-C", () => { save.flush(save.get().coins + 500); this.refresh(); });
-			this.input.keyboard!.on("keydown-R", () => { save.reset(); progress.reset(); this.scene.restart(this.carry ?? undefined); });
+			this.input.keyboard!.on("keydown-R", () => { save.reset(); progress.reset(); vitrina.reset(); this.scene.restart(this.carry ?? undefined); });
 		}
+	}
+
+	/** Llegada del taladro: primero el cofre diario, si toca; después cae. */
+	private arrive() {
+		// cofre diario: aparece ANTES de que caiga el taladro; al abrirlo (y cobrar) recién cae
+		if ((!this.tow || this.quit) && daily.available()) {
+			this.rigBox.setY(-2000);
+			this.time.delayedCall(350, () => this.runChest());
+		} else this.dropRig();
 	}
 
 	update(_t: number, delta: number) {
@@ -393,6 +412,22 @@ export default class Garage extends Phaser.Scene {
 	private bumpCoins() {
 		this.tweens.killTweensOf(this.coinIcon); this.coinIcon.setScale(0.7);
 		this.tweens.add({ targets: this.coinIcon, scale: 0.86, duration: 70, yoyo: true });
+	}
+
+	// ------------------------------------------------------------------ vitrina de gemas finales (Vitrina.ts)
+
+	/** Botón a la derecha de las monedas: la gema final y cuántas se juntaron. Abre la vitrina. */
+	private buildVitrinaButton() {
+		const BW = 150, BH = 42, x = W - 30 - BW / 2, y = COIN_Y - 4;
+		const total = vitrina.total();
+		const g = this.add.graphics();
+		g.fillStyle(0x000000, 0.45); g.fillRoundedRect(-BW / 2 + 2, -BH / 2 + 4, BW, BH, 14);
+		g.fillStyle(CARD, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 14);
+		g.lineStyle(3, GOLD, 0.9); g.strokeRoundedRect(-BW / 2, -BH / 2, BW, BH, 14);
+		const gem = this.add.image(-BW / 2 + 32, 0, finalGemTexture(this, gemSlotOf(Math.max(1, this.world - 1)))).setScale(0.62);
+		const label = this.add.text(18, 0, `×${fmt(total)}`, txt(28)).setOrigin(0.5);
+		const box = this.add.container(x, y, [g, gem, label]).setSize(BW, BH + 10).setDepth(20).setInteractive({ useHandCursor: true });
+		box.on("pointerdown", () => { sfx.play("click"); poki.measure("vitrina", "open", "interact"); this.vitrinaView.browse(); });
 	}
 
 	// ------------------------------------------------------------------ taladro de muestra

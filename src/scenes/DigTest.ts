@@ -2,6 +2,7 @@ import { t as tl, upper } from "./I18n";
 import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
+import { finalGemColor, paintFinalGem } from "./FinalGem";
 import { BITS, adReward, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
 import { DEMO_IDS, type DemoId } from "./Demo";
@@ -622,7 +623,7 @@ let surfaceTop = GRASS_TOP;          // colores de la superficie del mundo actua
 let surfaceSprinkles = false;
 let surfaceSpace = false;            // era Estelar: estrellas en las capas (applyWorldTheme)
 /** Lo que pasa de un mundo al siguiente (scene.restart). */
-interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board: Token[]; core: Token | null; newEra?: boolean; motor?: number; }
+interface WorldCarry { world: number; coins: number; unlocked: boolean[]; board: Token[]; core: Token | null; newEra?: boolean; motor?: number; finals?: number; }
 
 // ---------- Engarces: cada ERA_WORLDS mundos las gemas se renuevan ----------
 // Al llegar al mundo 5, 9, 13… la colección y el tablero vuelven a empezar (solo Cuarzo), pero todas las
@@ -1117,6 +1118,7 @@ export default class DigTest extends Phaser.Scene {
 	private hullSparkT = 0;
 	private hullWarned = false;
 	private towing = false;
+	private finalsBagged = 0;          // gemas finales que ya subieron al taladro rumbo a la vitrina (al vencer al guardián)
 	private coreEnergyG!: Phaser.GameObjects.Graphics;   // energía del núcleo (la gema se convierte en energía al entrar)
 	private coreFillK = 1;          // 0→1 mientras la energía nueva llena el núcleo
 	private coreHotK = 0;           // 0..1 qué tan al rojo está la energía (sobrecalentado)
@@ -1227,6 +1229,8 @@ export default class DigTest extends Phaser.Scene {
 		this.world = resume ? resume.world : carry ? carry.world : 1;
 		gemEra = planetOf(this.world);   // fuerza de las gemas de este mundo (sube con cada planeta)
 		gemSet = settingOf(eraOf(this.world));   // engarce: el de la era
+		GEM_TYPES[FINAL_GEM].color = finalGemColor(this.world);   // cada mundo tiene su color de gema final (vitrina)
+		this.finalsBagged = 0;
 		if (!resume) poki.measure("world", this.world, "start");   // Poki: empezó el mundo N (partida nueva o mundo siguiente)
 		this.glimpse = undefined; this.glimpseDone = false;
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
@@ -7413,6 +7417,7 @@ export default class DigTest extends Phaser.Scene {
 		poki.measure("world", this.world, "complete");
 		this.drones.killAll(0xffffff);
 		this.heat = 0; this.overheatMs = 0;
+		this.bagFinalGems();
 		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
 		this.cameras.main.flash(300, 255, 255, 255);
 		// motas violetas que suben lentamente por el túnel
@@ -7444,6 +7449,28 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/** Mundo superado: las gemas finales que quedaron en el tablero suben al taladro; en el taller se cuentan y van a la vitrina. */
+	private bagFinalGems() {
+		let k = 0;
+		for (let i = 0; i < SLOTS; i++) {
+			if (this.tokens[i]?.color !== FINAL_GEM || this.drag?.from === i) continue;   // la que se está arrastrando se cuenta igual (nextWorldCarry)
+			this.tokens[i] = null;
+			this.finalsBagged++;
+			const r = this.slotRect(i);
+			const gem = this.add.image(r.cx, r.cy, gemKey(FINAL_GEM)).setScale(GS).setDepth(80);
+			const wait = 500 + k++ * 130;
+			this.tweens.add({ targets: gem, y: r.cy - 26, scale: GS * 1.25, duration: 220, delay: wait, ease: "Back.easeOut" });
+			this.tweens.add({
+				targets: gem, x: W / 2, y: TIP_Y - 230, scale: GS * 0.4, duration: 460, delay: wait + 260, ease: "Cubic.easeIn",
+				onComplete: () => {
+					gem.destroy(); sfx.play("pickup"); this.kickCabin(30);
+					this.starFx.setParticleTint(finalGemColor(this.world)); this.starFx.explode(10, W / 2, TIP_Y - 230);
+				}
+			});
+		}
+		if (k) { this.giftSlot = -1; this.updateSlots(); }
+	}
+
 	/** Se abre un abismo bajo la broca y el taladro cae al mundo siguiente. */
 	private fallToNextWorld() {
 		const hole = this.add.graphics().setDepth(4).setPosition(W / 2, TIP_Y - 30);
@@ -7471,13 +7498,15 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	private nextWorldCarry(): WorldCarry {
-		const board = this.tokens.slice(0, SLOTS).filter((t): t is Token => !!t)
+		// las gemas finales no pasan al mundo siguiente: van a la vitrina del taller (Pat, 22 dic)
+		const finals = this.finalsBagged + this.tokens.slice(0, SLOTS).filter(t => t?.color === FINAL_GEM).length;
+		const board = this.tokens.slice(0, SLOTS).filter((t): t is Token => !!t && t.color !== FINAL_GEM)
 			.sort((a, b) => b.color - a.color || b.charge - a.charge).slice(0, WORLD_KEEP_SLOTS)
 			.map(t => ({ ...t }));
 		const core = this.tokens[CORE];
 		if (planetOf(this.world + 1) !== planetOf(this.world))   // planeta nuevo: no pasan gemas (vuelven a empezar desde Cuarzo)
-			return { world: this.world + 1, coins: this.coins, unlocked: [], board: [], core: null, newEra: true };
-		return { world: this.world + 1, coins: this.coins, unlocked: [...this.unlocked], board, core: core ? { ...core } : null, motor: this.motorLv };
+			return { world: this.world + 1, coins: this.coins, unlocked: [], board: [], core: null, newEra: true, finals };
+		return { world: this.world + 1, coins: this.coins, unlocked: [...this.unlocked], board, core: core ? { ...core } : null, motor: this.motorLv, finals };
 	}
 
 	/** Al llegar a un mundo nuevo: el taladro cae desde el cielo y se anuncia el mundo. */
@@ -9603,7 +9632,7 @@ export default class DigTest extends Phaser.Scene {
 		}, false);
 		GEM_TYPES.forEach((g, i) => {
 			// gema final (Diamante): distinta a las demás porque sirve para cargar el láser; sin engarce de era
-			if (i === FINAL_GEM) this.canvasTex(gemKey(i), 66, 66, ctx => this.paintFinalGem(ctx), true);
+			if (i === FINAL_GEM) this.canvasTex(gemKey(i), 66, 66, ctx => paintFinalGem(ctx, finalGemColor(this.world)), true);
 			else this.canvasTex(gemKey(i), 66, 66, ctx => this.paintGem(ctx, g, gemSet), true);
 		});
 		this.buildCrusherTextures();   // pixel art: filtro nearest
@@ -9726,86 +9755,6 @@ export default class DigTest extends Phaser.Scene {
 			const lo = this.gemSilhouette(g, 33, inner);
 			this.paintSetting(out, lo.dist, lo.cx, lo.cy, 33, 2, setting);
 		}
-	}
-
-	/**
-	 * Gema final (Diamante, carga del láser) en pixel art como las demás, con la idea del dibujo de Pat:
-	 * hexágono rosa tallado dentro de un marco de metal con soportes de bronce, bobinas de cobre y un núcleo
-	 * de luz con anillo de bronce en el centro. 66×66, sin engarce de era (ya trae su marco).
-	 */
-	private paintFinalGem(out: CanvasRenderingContext2D) {
-	const S = 66, C = 33;
-	const px = (x: number, y: number, c: number | string) => { out.fillStyle = typeof c === "number" ? css(c) : c; out.fillRect(x, y, 1, 1); };
-	const PINK = 0xf23aae, METAL = 0x8d939c, BRONZE = 0xc98a3a, COPPER = 0xc0602c, DARK = 0x1c1418;
-	const N = [0, 1, 2].map(k => [Math.cos(k * Math.PI / 3), Math.sin(k * Math.PI / 3)]);
-	const hexR = (x: number, y: number) => Math.max(...N.map(([a, b]) => Math.abs(x * a + y * b))) / Math.cos(Math.PI / 6);
-	// lado del hexágono (0..5) por ángulo: lados centrados en 0°, 60°, …
-	const side = (x: number, y: number) => ((Math.round(Math.atan2(y, x) / (Math.PI / 3)) % 6) + 6) % 6;
-	const lightOf = (s: number) => { const a = s * Math.PI / 3; return -(Math.cos(a) * 0.62 + Math.sin(a) * 0.78); };
-	const faceF = (l: number) => l > 0.6 ? 1.42 : l > 0.2 ? 1.2 : l > -0.2 ? 1.0 : l > -0.6 ? 0.8 : 0.64;
-	const RO = 31, RF = 25, RT = 13;   // borde exterior, interior del marco, mesa
-	for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-		const dx = x + 0.5 - C, dy = y + 0.5 - C, h = hexR(dx, dy), s = side(dx, dy), l = lightOf(s);
-		if (h > RO) continue;
-		if (h > RO - 1.2) { px(x, y, DARK); continue; }
-		if (h > RF + 1) {   // marco de metal
-			let f = faceF(l) * 0.95;
-			if (h > RO - 2.2) f = l > -0.1 ? 1.5 : 0.75;   // filo exterior
-			if (h < RF + 2) f = l > -0.1 ? 0.6 : 1.25;      // filo interior (invertido: hundido)
-			px(x, y, shade(METAL, f)); continue;
-		}
-		if (h > RF) { px(x, y, DARK); continue; }
-		// piedra rosa: corona con facetas, mesa clara
-		if (h > RT + 1) {
-			let f = faceF(l);
-			if (h > RF - 1) f = l > -0.1 ? 1.65 : 0.5;
-			px(x, y, shade(PINK, f));
-		} else if (h > RT) px(x, y, shade(PINK, 1.75));
-		else {
-			const rim = (dx * 0.62 + dy * 0.78) / RT;
-			px(x, y, shade(PINK, rim < -0.25 ? 1.3 : rim < 0.15 ? 1.17 : 1.06));
-		}
-	}
-	// aristas de la corona: líneas claras de los vértices de la mesa a los del marco
-	for (let k = 0; k < 6; k++) {
-		const a = -Math.PI / 2 + k * Math.PI / 3;
-		for (let r = RT + 1; r < RF - 0.5; r += 0.5) {
-			const x = Math.floor(C + r * Math.cos(a)), y = Math.floor(C + r * Math.sin(a));
-			px(x, y, shade(PINK, lightOf(((k * 2 + 9) / 2) % 6) > -0.2 ? 1.7 : 1.35));
-		}
-	}
-	// destello en cruz arriba a la izquierda (como en las demás gemas)
-	{ const sx = C - 13, sy = C - 12; px(sx, sy, 0xffffff); px(sx - 1, sy, 0xffd8f2); px(sx + 1, sy, 0xffd8f2); px(sx, sy - 1, 0xffd8f2); px(sx, sy + 1, 0xffd8f2); }
-	// núcleo: anillo de bronce + luz rosa
-	for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-		const dx = x + 0.5 - C, dy = y + 0.5 - C, r = Math.hypot(dx, dy);
-		if (r > 9) continue;
-		if (r > 8) { px(x, y, DARK); continue; }
-		const l = -(dx * 0.62 + dy * 0.78) / Math.max(r, 1);
-		if (r > 5) { px(x, y, shade(BRONZE, r > 7 ? (l > 0 ? 1.35 : 0.7) : r < 6 ? (l > 0 ? 0.6 : 1.2) : 1.0)); continue; }
-		if (r > 4) { px(x, y, DARK); continue; }
-		px(x, y, r < 1.6 ? 0xffffff : r < 2.8 ? 0xffc6ec : PINK);
-	}
-	// soportes de bronce en los 6 vértices del marco, con remache
-	for (let k = 0; k < 6; k++) {
-		const a = -Math.PI / 2 + k * Math.PI / 3, rr = (RO + RF) / 2 - 0.5;
-		const cx = Math.round(C + rr * Math.cos(a) - 0.5), cy = Math.round(C + rr * Math.sin(a) - 0.5);
-		for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
-			const edge = Math.abs(i) === 2 || Math.abs(j) === 2;
-			const f = edge ? 0 : (i + j < -1 ? 1.35 : i + j > 1 ? 0.75 : 1.0);
-			px(cx + i, cy + j, edge ? DARK : shade(BRONZE, f));
-		}
-		px(cx, cy, DARK); px(cx - 1, cy - 1, shade(BRONZE, 1.6));
-	}
-	// bobinas de cobre en el medio de cada lado (cruzan el marco)
-	for (const k of [0, 3]) {
-		const a = k * Math.PI / 3, tx = -Math.sin(a), ty = Math.cos(a);
-		const rr = (RO + RF) / 2 * Math.cos(Math.PI / 6) + 0.3;
-		for (let t = -2; t <= 2; t++) for (let r = -3; r <= 3; r++) {
-			const x = Math.floor(C + (rr + r) * Math.cos(a) + t * tx), y = Math.floor(C + (rr + r) * Math.sin(a) + t * ty);
-			px(x, y, Math.abs(t) === 2 ? DARK : (r & 1) ? shade(COPPER, 0.6) : shade(COPPER, t < 0 ? 1.45 : 1.1));
-		}
-	}
 	}
 
 	/** Arte de Pat recoloreado: cada píxel conserva su luz relativa al tono medio de la gema original. */
