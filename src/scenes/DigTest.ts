@@ -730,18 +730,19 @@ const SHELL_HIDE_S = 2.5, SHELL_OPEN_S = 3.5;   // caracol y tortuga: escondidos
 const SHELL_HIDDEN = 0.3, SHELL_OPEN = 1.5;
 const EYE_CLOSED_S = 3.5, EYE_OPEN_S = 2.2;     // monstruo ojo: con el ojo abierto recibe mucho más
 const EYE_CLOSED = 0.75, EYE_OPEN = 1.5;
-const BOMB_FUSE_S = 7;                          // cereza bomba: si nadie fusiona antes, revienta contra el casco
+const BOMB_FUSE_S = 5;                          // cereza bomba: si nadie fusiona antes, revienta contra el casco
 const BOMB_SELF = 0.22, BOMB_HULL = 0.02;       // fusionando con la mecha prendida le explota a ella (vida) / al casco
-const PUNCH_EVERY: [number, number] = [9, 13]; // frutilla robot: carga un puñetazo
+const PUNCH_EVERY: [number, number] = [6, 9];  // frutilla robot: carga un puñetazo
 const PUNCH_WINDUP = 1.5, PUNCH_HULL = 0.015;
 const PUNCH_DODGE = 0.35;                       // palanca a esto o menos cuando pega: el puño falla
-const CLAMP_EVERY: [number, number] = [10, 14]; // nave tenaza: agarra la broca (le hace CLAMP_ARMOR) hasta forzar
+const CLAMP_EVERY: [number, number] = [7, 10];  // nave tenaza: agarra la broca (le hace CLAMP_ARMOR) hasta forzar
 const CLAMP_MAX_S = 5, CLAMP_ARMOR = 0.6, CLAMP_FREE = 1.1;   // suelta, un poco más: en promedio, lo mismo
-const GRAB_EVERY: [number, number] = [8, 12];  // esfera de tentáculos: atrapa una gema (máx. GRAB_MAX); tocar la suelta
+const GRAB_EVERY: [number, number] = [6, 9];   // esfera de tentáculos: atrapa una gema (máx. GRAB_MAX); tocar la suelta
 const GRAB_MAX = 2, GRAB_LIFE = 14000;
 const COOKIE_SOFT_AT = 0.5, COOKIE_HARD = 0.9, COOKIE_SOFT = 1.25;   // galleta: a media vida se le cae la costra
 const WORM_BITE = 0.02;                         // gusano de gomitas: cada fusión le arranca un pedazo (antes del blindaje)
 const TIER_AT = [0.66, 0.33];
+const TRICK_HINTS = 3;                          // veces que la manito enseña cómo vencer cada truco (por partida)
 // Gema incrustada (Pat, 22 dic): contra un guardián, sin pares en el tablero, le aparece una gema brillando en el cuerpo
 // (siempre pareja de una que ya tenés). Forzando la palanca salta al tablero; si nadie fuerza, cae sola al rato.
 // Con el tablero lleno no hay dónde ponerla: al salir se une directo con su pareja (embedFuse).
@@ -1048,7 +1049,8 @@ export default class DigTest extends Phaser.Scene {
 	private embedHints = 0;
 	private forceGem = { r: null as Rock | null, t: 0, n: 0 };
 	/** Truco del enemigo de turno (ver "Trucos de los enemigos"). */
-	private trick = { r: null as Rock | null, t: 0, next: 0, phase: 0, n: 0, fx: null as Phaser.GameObjects.Arc | null };
+	private trick = { r: null as Rock | null, t: 0, next: 0, phase: 0, n: 0, fx: null as Phaser.GameObjects.Arc | null, aura: null as Phaser.GameObjects.Arc | null, tick: 0 };
+	private trickHints: Record<string, number> = {};
 	private lavaT = 0;
 	private queen: { r: Rock; facets: (Phaser.GameObjects.Image | null)[]; regrowAt: number } | null = null;
 	private heart: { r: Rock; phase: number } | null = null;
@@ -1296,7 +1298,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.swapWait = 0; this.swapNextAt = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.boardGrab = Array(SLOTS).fill(null); this.grabUntil = Array(SLOTS).fill(0); this.trick = { r: null, t: 0, next: 0, phase: 0, n: 0, fx: null }; this.embed = null; this.noPairT = 0; this.forceGem = { r: null, t: 0, n: 0 }; this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.boardGrab = Array(SLOTS).fill(null); this.grabUntil = Array(SLOTS).fill(0); this.trick = { r: null, t: 0, next: 0, phase: 0, n: 0, fx: null, aura: null, tick: 0 }; this.embed = null; this.noPairT = 0; this.forceGem = { r: null, t: 0, n: 0 }; this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -5866,17 +5868,40 @@ export default class DigTest extends Phaser.Scene {
 
 	private get tipPos() { return { x: this.drill.x, y: TIP_Y + this.drill.y }; }
 
+	/** Anillo de color alrededor del enemigo mientras dura su truco (null = sin anillo). `k`: intensidad del latido. */
+	private setAura(r: Rock | null, color = 0, k = 1) {
+		const T = this.trick;
+		if (!r) { T.aura?.destroy(); T.aura = null; return; }
+		const x = r.x, y = Math.min(r.img.y + 70, UI_Y - 50);
+		if (!T.aura) T.aura = this.add.circle(x, y, 120).setDepth(6.9).setBlendMode(Phaser.BlendModes.ADD);
+		const pulse = 0.5 + 0.5 * Math.sin(this.time.now / (k > 1 ? 90 : 180));
+		T.aura.setPosition(x, y).setStrokeStyle(8 + 6 * pulse * k, color, Math.min(1, 0.35 + 0.45 * pulse * k)).setScale(1 + 0.06 * pulse * k);
+	}
+
+	/** ¿Puede la manito enseñar ahora este truco? (las primeras TRICK_HINTS veces, sin pisar otra ayuda) */
+	private hintOk(key: string) {
+		const n = this.trickHints[key] ?? 0, now = this.time.now;
+		if (n >= TRICK_HINTS || now < this.tutHintAt || this.drag || this.leverDrag || this.autoMerge) return false;
+		this.trickHints[key] = n + 1;
+		this.tutHintAt = now + 1900;
+		return true;
+	}
+
 	/** Cada frame: el truco del enemigo contra el que está apoyado el taladro. */
 	private updateTricks(time: number, dt: number) {
 		const r = this.blockingRock() ?? null;
 		if (this.trick.r !== r) {   // enemigo nuevo: se olvida el anterior
 			const old = this.trick;
 			if (old.r && old.r.img.active) this.bossFx.setMood(old.r.img, null);
-			old.fx?.destroy();
-			this.trick = { r, t: 0, next: 3, phase: 0, n: 0, fx: null };
+			old.fx?.destroy(); old.aura?.destroy();
+			const t0 = r ? this.bossFx.tagOf(r.img) : "";
+			// que el truco se vea enseguida: el caparazón se cierra al segundo, el ojo se abre pronto, puño/tenaza/tentáculo a 1 s
+			const t = t0 === "shell" ? SHELL_OPEN_S - 1 : t0 === "eye" ? EYE_CLOSED_S - 1.5 : 0;
+			this.trick = { r, t, next: 1, phase: 0, n: 0, fx: null, aura: null, tick: 0 };
 		}
 		const T = this.trick;
 		const tag = r ? this.bossFx.tagOf(r.img) ?? "" : "";
+		if (r && !this.inContact(r)) this.setAura(null);
 		this.updateGrabs(tag === "grab");
 		if (!r || !this.inContact(r) || this.towing || this.laserDive || this.laserBurning) {
 			if (tag === "clamp" && T.phase) this.releaseClamp();
@@ -5892,18 +5917,28 @@ export default class DigTest extends Phaser.Scene {
 		T.t += dt;
 		switch (tag) {
 			case "shell": {   // 0 asomado, 1 escondido
+				if (T.phase) {   // escondido: la broca rebota (chispas grises y ✕ sobre la punta)
+					this.setAura(r, 0x9aa4b4, 0.5);
+					T.tick += dt;
+					if (T.tick >= 0.7) { T.tick = 0; const tip = this.tipPos; this.sparkFx.explode(6, tip.x, tip.y); this.iconPop(tip.x + 50, tip.y - 30, "✕", "#c8d0dc", 30); }
+				} else this.setAura(r, 0xffd23a, 1);
 				if (T.t < (T.phase ? SHELL_HIDE_S : SHELL_OPEN_S)) break;
 				T.t = 0; T.phase = 1 - T.phase;
-				this.bossFx.setMood(r.img, T.phase ? { tint: 0x8c8c9c, sy: 0.86 } : null);
-				sfx.play(T.phase ? "glassTink" : "tapRock");
-				if (!T.phase) this.sparkFx.explode(6, r.x, Math.min(r.img.y + 30, UI_Y - 40));
+				this.bossFx.setMood(r.img, T.phase ? { tint: 0x6c6c7c, sy: 0.8 } : null);
+				sfx.play(T.phase ? "glassTink" : "weakSpawn");
+				if (!T.phase) {   // se asoma: ¡ahora!
+					const y = Math.min(r.img.y + 30, UI_Y - 40);
+					this.sparkFx.explode(14, r.x, y); this.iconPop(r.x, y - 20, "★", "#ffd23a", 44);
+				} else this.shakeCam(120, 0.004);
 				break;
 			}
 			case "eye": {     // 0 cerrado, 1 abierto
+				this.setAura(r, T.phase ? 0xffd23a : 0x6a5a70, T.phase ? 1 : 0.35);
 				if (T.t < (T.phase ? EYE_OPEN_S : EYE_CLOSED_S)) break;
 				T.t = 0; T.phase = 1 - T.phase;
-				this.bossFx.setMood(r.img, T.phase ? null : { tint: 0x8a7a80, sy: 1 });
+				this.bossFx.setMood(r.img, T.phase ? null : { tint: 0x6a5a66, sy: 0.96 });
 				if (T.phase) {
+					this.iconPop(r.x, Math.min(r.img.y + 30, UI_Y - 60), "★", "#ffd23a", 44);
 					sfx.play("weakSpawn");
 					const ring = this.add.circle(r.x, Math.min(r.img.y + 70, UI_Y - 50), 40).setStrokeStyle(8, 0xffe066, 1).setDepth(7);
 					this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 500, onComplete: () => ring.destroy() });
@@ -5915,7 +5950,9 @@ export default class DigTest extends Phaser.Scene {
 				const on = Math.floor(time / (420 - 330 * f)) % 2 === 0;
 				this.bossFx.setMood(r.img, { tint: on ? 0xffffff : 0xff7a6a, sy: 1 });
 				if (Math.random() < dt * (6 + 20 * f)) this.sparkFx.explode(1, r.x + r.img.displayWidth * 0.2, r.img.y - 6);
-				if (T.t >= BOMB_FUSE_S) this.explodeBomb(r, false);
+				this.setAura(r, 0xff3b30, 0.6 + f);
+				if (T.t > 0.8 && !T.n) { T.n = 1; const p = this.tutMergePair(-1); if (p && this.hintOk("bomb")) { const a = this.slotRect(p[0]), b = this.slotRect(p[1]); this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[p[0]]!.color); } }
+				if (T.t >= BOMB_FUSE_S) { this.explodeBomb(r, false); T.n = 0; }
 				break;
 			}
 			case "punch": this.updatePunch(r, dt); break;
@@ -5952,7 +5989,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: orb, x: r.x, y: Math.min(r.img.y + 40, UI_Y - 40), duration: 300, delay: 60, ease: "Cubic.easeIn",
 				onComplete: () => { orb.destroy(); if (this.rocks.includes(r) && r.hp > 0) done(); } });
 		};
-		if (tag === "bomb" && T.t > 0.6) { T.t = 0; shoot(() => this.explodeBomb(r, true)); }
+		if (tag === "bomb" && T.t > 0.6) { T.t = 0; T.n = 0; shoot(() => this.explodeBomb(r, true)); }
 		else if (tag === "worm") shoot(() => {
 			this.damageRock(r, WORM_BITE, 0xff6ab0);
 			for (const c of [0xff5a8a, 0x5adf6a, 0xffd040]) { this.burstFx.setParticleTint(c); this.burstFx.explode(6, r.x, Math.min(r.img.y + 40, UI_Y - 40)); }
@@ -5985,17 +6022,24 @@ export default class DigTest extends Phaser.Scene {
 			sfx.play("bossSummon");
 			T.fx = this.add.circle(tip.x, tip.y - 40, 150).setStrokeStyle(8, 0xff3b30, 0.9).setDepth(9.8);
 			this.tweens.add({ targets: T.fx, scale: 0.25, duration: PUNCH_WINDUP * 1000, ease: "Quad.easeIn" });
+			this.iconPop(tip.x, tip.y - 150, "⚠", "#ff5a3a", 48);
+			this.setAura(r, 0xff3b30, 1.4);
+			if (this.throttle > PUNCH_DODGE && this.hintOk("punch")) {   // la manito baja la palanca
+				const cx = LEVER_X + LEVER_W / 2;
+				this.dragHand(cx, this.handle.y, cx, this.leverY(0.15) + HANDLE_H / 2);
+			}
 			return;
 		}
 		T.fx?.setPosition(tip.x, tip.y - 40);
 		if (T.t < PUNCH_WINDUP) return;
 		T.fx?.destroy(); T.fx = null;
 		T.phase = 0; T.t = 0; T.next = Phaser.Math.FloatBetween(PUNCH_EVERY[0], PUNCH_EVERY[1]);
-		this.bossFx.setMood(r.img, null);
+		this.bossFx.setMood(r.img, null); this.setAura(null);
 		if (this.throttle <= PUNCH_DODGE) {   // falla: el robot se desequilibra
 			sfx.play("slotMiss");
 			this.sparkFx.explode(14, r.x, Math.min(r.img.y + 40, UI_Y - 40));
 			this.bossFx.hit(r.img, 1);
+			this.iconPop(r.x, Math.min(r.img.y + 20, UI_Y - 60), "★", "#ffd23a", 44);
 		} else {
 			sfx.play("rockSmash");
 			this.damageHull(PUNCH_HULL, true);
@@ -6014,9 +6058,17 @@ export default class DigTest extends Phaser.Scene {
 			sfx.play("bugLand");
 			T.fx = this.add.circle(tip.x, tip.y - 30, 70).setStrokeStyle(10, 0xff5a3a, 0.9).setDepth(9.8);
 			this.tweens.add({ targets: T.fx, scale: 0.85, duration: 260, yoyo: true, repeat: -1 });
+			this.iconPop(tip.x, tip.y - 150, "⚠", "#ff5a3a", 48);
+			this.shakeCam(160, 0.005);
+			if (this.hintOk("clamp")) {   // la manito sube la palanca a fondo
+				const cx = LEVER_X + LEVER_W / 2;
+				this.dragHand(cx, this.handle.y, cx, this.leverY(1) + HANDLE_H / 2);
+			}
 			return;
 		}
 		T.fx?.setPosition(tip.x, tip.y - 30);
+		this.setAura(r, 0xff5a3a, 1.2);
+		if (Math.random() < dt * 8) this.sparkFx.explode(1, tip.x + Phaser.Math.Between(-40, 40), tip.y - 20);
 		T.n = this.forceK > 0.4 ? T.n + dt : 0;
 		if (T.n >= 0.4 || T.t >= CLAMP_MAX_S) this.releaseClamp();
 	}
@@ -6026,6 +6078,7 @@ export default class DigTest extends Phaser.Scene {
 		T.fx?.destroy(); T.fx = null;
 		T.phase = 0; T.t = 0; T.n = 0; T.next = Phaser.Math.FloatBetween(CLAMP_EVERY[0], CLAMP_EVERY[1]);
 		if (T.r && T.r.img.active) this.bossFx.setMood(T.r.img, null);
+		this.setAura(null);
 		this.sparkFx.explode(12, tip.x, tip.y - 30);
 		sfx.play("glassTink");
 	}
@@ -6043,6 +6096,8 @@ export default class DigTest extends Phaser.Scene {
 		img.setScale(sx * 0.2, sy * 0.2);
 		this.tweens.add({ targets: img, scaleX: sx, scaleY: sy, duration: 220, ease: "Back.easeOut" });
 		this.boardGrab[i] = img; this.grabUntil[i] = this.time.now + GRAB_LIFE;
+		this.tweens.add({ targets: img, angle: { from: -6, to: 6 }, duration: 380, yoyo: true, repeat: -1, delay: 240 });
+		if (this.hintOk("grab")) this.time.delayedCall(450, () => { if (this.boardGrab[i] === img) this.tapHand(sr.cx, sr.cy); });
 		const ring = this.add.circle(r.x, Math.min(r.img.y + 60, UI_Y - 40), 20).setStrokeStyle(5, 0xb060ff, 1).setDepth(9.9);
 		this.tweens.add({ targets: ring, scale: 3, alpha: 0, duration: 380, onComplete: () => ring.destroy() });
 		sfx.play("bugLand");
