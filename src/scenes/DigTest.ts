@@ -266,6 +266,13 @@ const PEDAL_RESPONSE = 9;           // qué tan rápido responde (1/s)
 const PEDAL_TOP = 0.75;             // hasta aquí es pedal (velocidad 0..100 %); encima, la zona de forzar
 const FORCE_POWER = 1;              // +100 % de fuerza forzando a tope
 const FORCE_HOT_S = 3;
+// Eventos de Poki sobre la palanca (Pat, 22 dic): cuántas veces la mueve y la fuerza cada jugador en la sesión.
+// Se avisa solo al llegar a cada marca, así cada evento cuenta jugadores ("lever move-10 reached" = la movió 10 veces o más).
+const LEVER_MARKS: Record<"move" | "force" | "overheat", number[]> = { move: [1, 3, 10, 25, 50], force: [1, 3, 10, 25], overheat: [1, 3, 10] };
+const LEVER_MOVE_MIN = 0.1;         // un gesto cuenta como mover si cambió la palanca al menos esto
+const LEVER_FORCE_MIN = 0.3;        // s aguantándola en la zona de forzar para contar como forzada
+const leverCount = { move: 0, force: 0, overheat: 0 };   // de la sesión: sigue entre mundos y visitas al taller
+const countLever = (k: "move" | "force" | "overheat") => { if (LEVER_MARKS[k].includes(++leverCount[k])) poki.measure("lever", `${k}-${leverCount[k]}`, "reached"); };
 const FORCE_HINT_MS = 2500;         // contra un jefe, sin haber forzado nunca: la manito lo muestra tras este tiempo…
 const FORCE_HINT_MAX = 3;           // …como mucho estas veces por partida
 const PEDAL_START = 0.35;           // posición al salir tras la 1.ª fusión
@@ -850,6 +857,7 @@ export default class DigTest extends Phaser.Scene {
 	private leverDrag = false;
 	private leverKeyed = false; private brakeFxAt = 0;
 	private leverSpring = false;
+	private leverFrom = -1; private leverMoved = false; private forceHeld = 0; private leverDragFrom = 0;   // gesto en curso (eventos)
 	private forceK = 0;                 // 0..1: cuánto la está forzando ahora
 	private forceHintAt = 0; private forceHints = 0;
 	private pedalV = 0;                 // palanca suavizada (0..1): lo que de verdad empuja
@@ -1185,6 +1193,7 @@ export default class DigTest extends Phaser.Scene {
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
+		this.leverFrom = -1; this.leverMoved = false; this.forceHeld = 0;
 		this.forceK = 0; this.forceHintAt = 0; this.forceHints = 0;
 		this.pedalV = 0; this.motorLv = this.motorShown = carry && !carry.newEra ? carry.motor ?? 0 : 0; this.motorPop = 0; this.autoMerging = false; this.hardSince = 0; this.hardGiftT = 0; this.hardHandAt = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
@@ -1766,7 +1775,7 @@ export default class DigTest extends Phaser.Scene {
 		// toda la zona de la palanca responde: tocar o arrastrar
 		const zone = this.add.zone(LEVER_X, UI_Y - 20, LEVER_W, UI_H + 40).setOrigin(0, 0).setDepth(33)
 			.setInteractive({ useHandCursor: true });
-		zone.on("pointerdown", (p: Phaser.Input.Pointer) => { this.leverDrag = true; this.leverFromPointer(p.y); });
+		zone.on("pointerdown", (p: Phaser.Input.Pointer) => { this.leverDrag = true; this.leverDragFrom = this.throttle; this.leverFromPointer(p.y); });
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
 		this.input.on("pointerup", () => {
 			// pedal: se queda donde la deja (así puede fusionar con las dos manos)
@@ -2064,6 +2073,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Cada frame: el pedal. El teclado lo sube o lo baja, y lo que empuja lo sigue casi al instante. */
 	private updateMergeLever(dt: number) {
+		const at = this.throttle;
 		const busy = !this.leverLive || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
 		let held = this.leverDrag;
 		if (!busy && !this.leverDrag) {
@@ -2085,6 +2095,7 @@ export default class DigTest extends Phaser.Scene {
 		this.forceK = !busy && held && this.drilling ? Phaser.Math.Clamp((this.throttle - PEDAL_TOP) / (1 - PEDAL_TOP), 0, 1) : 0;
 		this.forcing = this.forceK > 0;
 		if (this.forceK > 0.5) tut.mark("force");
+		this.trackLever(at, dt);
 		this.updateForceHint();
 		const before = this.pedalV, pedal = Math.min(1, this.throttle / PEDAL_TOP);
 		this.pedalV += (pedal - this.pedalV) * Math.min(1, dt * PEDAL_RESPONSE);
@@ -2094,6 +2105,16 @@ export default class DigTest extends Phaser.Scene {
 			for (const sd of [-1, 1]) this.steamFx.explode(5, W / 2 + sd * 100, TIP_Y - 190);
 			this.kickCabin(-45);
 		}
+	}
+
+	/** Eventos: un gesto (arrastre o tecla) cuenta una vez como mover, y una vez como forzar si la aguantó arriba. */
+	private trackLever(at: number, dt: number) {
+		if (!this.leverDrag && !this.leverKeyed) { this.leverFrom = -1; this.leverMoved = false; this.forceHeld = 0; return; }
+		if (this.leverFrom < 0) this.leverFrom = this.leverDrag ? this.leverDragFrom : at;
+		if (!this.leverMoved && Math.abs(this.throttle - this.leverFrom) >= LEVER_MOVE_MIN) { this.leverMoved = true; countLever("move"); }
+		if (this.forceK <= 0 || this.forceHeld >= LEVER_FORCE_MIN) return;
+		this.forceHeld += dt;
+		if (this.forceHeld >= LEVER_FORCE_MIN) countLever("force");
 	}
 
 	/** Calor por forzar; con la broca diamante no calienta. Sin forzar, enfría. */
@@ -6056,6 +6077,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.overheatMs > 0) { this.overheatMs = OVERHEAT_MS; return; }   // sigue recalentado: no se corta (ni vuelve a estallar)
 		this.overheatMs = OVERHEAT_MS;
 		this.overheatSince = this.time.now;
+		if (this.forceK > 0) countLever("overheat");
 		this.overheatCharge = Math.max(0.01, this.tokens[CORE]?.charge ?? 1);
 		sfx.play("overheat");
 		this.damageHull(HULL_OVERHEAT_HIT);
