@@ -67,6 +67,8 @@ interface BossKind {
 	theme?: number;
 	/** mecánica especial para DigTest */
 	tag?: string;
+	/** otras texturas que tienen que estar cargadas (p. ej. las fases del Corazón) */
+	needs?: string[];
 }
 const greyCrack = (r: number, g: number, b: number) => r > 150 && r - b > 90 && r > g + 30;
 
@@ -101,7 +103,8 @@ class RockBossKind {
 		this.bake();
 	}
 
-	get available() { return this.w > 0; }
+	/** Con la carga diferida (LazyArt.ts) el arte puede llegar después: se prepara la primera vez que se lo pide ya cargado. */
+	get available() { if (this.w === 0) this.bake(); return this.w > 0; }
 	get theme() { return this.kind.theme; }
 	get tag() { return this.kind.tag; }
 
@@ -115,7 +118,8 @@ class RockBossKind {
 		const tm = this.scene.textures;
 		const K = this.kind;
 		if (!tm.exists(K.tex)) return;
-		if (K.legsTex && (!K.bodyTex || !tm.exists(K.bodyTex) || !tm.exists(K.legsTex))) return;
+		if (K.legsTex && (!K.bodyTex || !tm.exists(K.bodyTex) || !tm.exists(K.legsTex) || !this.scene.cache.json.exists(K.legsTex))) return;
+		if (K.needs && !K.needs.every(n => tm.exists(n))) return;
 		const tex = tm.get(K.tex);
 		const GLOW_TEX = this.glowTex, PIECES_TEX = this.piecesTex;
 		const src = tex.getSourceImage() as HTMLImageElement;
@@ -407,7 +411,7 @@ export class RockBossFx {
 			sheet("conejoAlgodon", 9, 220), sheet("gatoOvillo", 9, 250),
 			sheet("globoChicle", 10, 210), sheet("barraChocolate", 10, 250),
 			sheet("gusanoGelatina", 11, 260), sheet("heladoCono", 11, 220),
-		].filter(k => k.available);
+		];   // sin filtrar: el arte de otros mundos llega después (LazyArt.ts); pick() solo elige los que ya están
 		// guardianes: uno por puesto de la vuelta (0–11) y el Corazón del planeta (12, mundo 13)
 		this.finals = [
 			K({ tex: ROCK_DRAGON_TEX, bodyTex: ROCK_DRAGON_BODY, legsTex: ROCK_DRAGON_LEGS, bodyW: 370,
@@ -426,7 +430,7 @@ export class RockBossFx {
 			sheet("monstruoOjo", 9, 420),
 			sheet("gusanoGomitas", 10, 300),
 			sheet("galletaGuardian", 11, 440, { tag: "hail" }),   // lanza migas (granizo) al casco
-			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack }),
+			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
 	private finals: RockBossKind[];
@@ -438,14 +442,15 @@ export class RockBossFx {
 	finalScale(kind: number) { return this.finals[kind]?.scale ?? 1; }
 	dressFinal(img: Phaser.GameObjects.Image, rowPx: number, kind: number) { return this.finals[kind].dress(img, rowPx); }
 
-	get available() { return this.kinds.length > 0; }
+	get available() { return this.kinds.some(k => k.available); }
 
 	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
 	pick(n: number, themeIdx = -1) {
 		// los 2 enemigos rocosos del mundo se turnan; el mundo 13 (jefe final) trae de todos; sin mundo propio, el turno general
-		const own = this.kinds.map((k, i) => k.theme !== undefined && k.theme === themeIdx ? i : -1).filter(i => i >= 0);
+		// (solo tipos con el arte ya cargado: si el de este mundo no llegó todavía, sale el bicho de roca de siempre)
+		const own = this.kinds.map((k, i) => k.theme !== undefined && k.theme === themeIdx && k.available ? i : -1).filter(i => i >= 0);
 		const all = themeIdx === 12;
-		const pool = own.length ? own : this.kinds.map((k, i) => all || k.theme === undefined ? i : -1).filter(i => i >= 0);
+		const pool = own.length ? own : this.kinds.map((k, i) => (all || k.theme === undefined) && k.available ? i : -1).filter(i => i >= 0);
 		return pool.length ? pool[((n % pool.length) + pool.length) % pool.length] : -1;
 	}
 

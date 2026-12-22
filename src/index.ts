@@ -3,6 +3,7 @@ import Phaser from "phaser";
 import Level from "./scenes/Level";
 import preloadAssetPackUrl from "../static/assets/preload-asset-pack.json";
 import Preload from "./scenes/Preload";
+import { ArtLoader } from "./scenes/LazyArt";
 import DigTest from "./scenes/DigTest";
 import Garage from "./scenes/Garage";
 import Demo from "./scenes/Demo";
@@ -52,7 +53,7 @@ window.addEventListener('load', async function () {
 			mode: Phaser.Scale.ScaleModes.FIT,
 			autoCenter: Phaser.Scale.Center.CENTER_BOTH
 		},
-		scene: [Boot, Preload, Level, Garage, DigTest, Demo, EasyOffer]
+		scene: [Boot, Preload, Level, Garage, DigTest, Demo, EasyOffer, ArtLoader]
 	});
 
 	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);

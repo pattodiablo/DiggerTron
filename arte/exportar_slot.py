@@ -40,7 +40,9 @@ def crop_scale(im, width):
 def main():
     os.makedirs(OUT, exist_ok=True)
     panel, pbox = crop_scale(key(os.path.join(HERE, "slot", "slot_panel_croma.png")), PANEL_W)
-    panel.save(os.path.join(OUT, "slot_panel.png"))
+    # paleta de 256 colores: pesa ~5 veces menos (612 KB → ~124 KB) y en pantalla no se nota (carga inicial para Poki)
+    panel.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG) \
+        .save(os.path.join(OUT, "slot_panel.png"), optimize=True)
     print("panel", panel.size, "recorte", pbox)
     tube_full = key(os.path.join(HERE, "slot", "slot_tubo_croma.png"))
     y0, y1 = GLASS_ROWS; x0, x1 = GLASS_COLS

@@ -67,6 +67,7 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 
 import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
+import { setCurrentWorld } from "./LazyArt";
 import { RockBossFx, ROCK_HEART_TEX, ROCK_VOLCANO_TEX, ROCK_GOLEM_TEX, SHEET_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { buildWorldRocks, crackKey, pickRock, rockBits } from "./WorldRocks";
@@ -1264,6 +1265,7 @@ export default class DigTest extends Phaser.Scene {
 		this.buildSpriteTextures();
 		this.buildFinalBossTexture();
 		this.bossFx = new RockBossFx(this);
+		setCurrentWorld(this.world);   // el arte de este mundo y del siguiente pasan primero en la carga en segundo plano
 		// en el espacio no hay raíces, esqueletos ni arañas: solo rocas (asteroides) y cristales
 		this.fgDecor = new ForegroundDecor(this, undefined, worldTheme(this.world).space ? ["roca", "cristales"] : undefined);
 		this.tunnelWalls = new TunnelWalls(this, row => BANDS[bandIndexForRow(row)]);

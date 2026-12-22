@@ -9,6 +9,7 @@
 // comprar, se repite en la próxima visita. Pasos guardados en Tutorial.ts ("repair", "upgrade").
 // Nunca durante la excavación. Los datos viven en Upgrades.ts (Store.ts); la partida en curso, en Progress.ts.
 
+import { setCurrentWorld } from "./LazyArt";
 import { t as tl, upper } from "./I18n";
 import Phaser from "phaser";
 import { sfx } from "./Sfx";
@@ -97,6 +98,7 @@ export default class Garage extends Phaser.Scene {
 		this.offline = Math.max(0, Math.floor(data?.offline ?? 0));
 		this.parked = []; this.raised = [];
 		this.world = this.carry ? this.carry.world : this.tow ? this.tow.world : this.resume ? this.resume.world : 1;
+		setCurrentWorld(this.world);   // el arte del mundo que viene se baja primero (LazyArt.ts)
 		this.hullShown = save.hull();
 		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.upgHint = []; this.tutBanner = undefined; this.tutStep = ""; this.landed = false; this.adUsed = false; this.adBusy = false;
 		poki.gameplayStop();

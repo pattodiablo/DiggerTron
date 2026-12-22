@@ -6,6 +6,7 @@
 /* START-USER-IMPORTS */
 import { t as tl } from "./I18n";
 import { poki } from "./Poki";
+import { sectionsFor, queueSections, markLoaded } from "./LazyArt";
 import assetPackUrl from "../../static/assets/asset-pack.json";
 import { daily } from "./Daily";
 import { progress } from "./Progress";
@@ -68,6 +69,17 @@ export default class Preload extends Phaser.Scene {
 	private finishing = false;
 	private finishT = 0;
 
+	private startWorld = 1;
+	private firstArt: string[] = [];
+
+	/** Mundo de la partida guardada (en el taller: el que viene), o 1. */
+	private savedWorld(): number {
+		try {
+			const snap = progress.load(PROGRESS_LIMITS);
+			return snap?.stage === "garage" ? snap.carry.world : snap?.stage === "dig" ? snap.dig.world : 1;
+		} catch { return 1; }
+	}
+
 	private readonly BAR_W = 460;
 	private readonly BAR_H = 34;
 
@@ -76,6 +88,10 @@ export default class Preload extends Phaser.Scene {
 		this.buildLoader();
 
 		this.load.pack("asset-pack", assetPackUrl);
+		// arte de enemigos: solo el del mundo con el que se arranca; el resto baja después en segundo plano (LazyArt.ts)
+		this.startWorld = this.savedWorld();
+		this.firstArt = sectionsFor(this.startWorld);
+		queueSections(this.load, this.firstArt);
 
 		this.load.on("progress", (value: number) => {
 			this.target = value;
@@ -85,6 +101,9 @@ export default class Preload extends Phaser.Scene {
 	}
 
 	create() {
+
+		markLoaded(this.firstArt);
+		this.scene.launch("ArtLoader", { world: this.startWorld });
 
 		if (process.env.NODE_ENV === "development") {
 
