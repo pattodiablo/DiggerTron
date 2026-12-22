@@ -3,13 +3,14 @@ name: Build and deploy to GitHub Pages
 # Se publica todo en un solo sitio:
 #   main           -> https://pattodiablo.github.io/DiggerTron/
 #   simpleversion  -> https://pattodiablo.github.io/DiggerTron/simpleversion/
-# Un push a cualquiera de las dos ramas vuelve a publicar ambas.
+#   claude/project-thread-tkwujg -> https://pattodiablo.github.io/DiggerTron/dual/ (prototipo palanca-pedal y fusión-motor)
+# Un push a cualquiera de estas ramas vuelve a publicar todas.
 # Solo main despliega (el entorno github-pages puede estar limitado a main):
 # un push a otra rama pide a main que vuelva a desplegar.
 
 on:
   push:
-    branches: [ "main", "simpleversion" ]
+    branches: [ "main", "simpleversion", "claude/project-thread-tkwujg" ]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,8 @@ defaults:
     shell: bash
 
 env:
-  EXTRA_BRANCHES: "simpleversion"
+  # rama:carpeta (sin ":" la carpeta se llama como la rama)
+  EXTRA_BRANCHES: "simpleversion claude/project-thread-tkwujg:dual"
 
 jobs:
   redeploy-from-main:
@@ -65,15 +67,16 @@ jobs:
 
       - name: Build other branches into subfolders
         run: |
-          for b in $EXTRA_BRANCHES; do
+          for entry in $EXTRA_BRANCHES; do
+            b="${entry%%:*}"; dir="${entry##*:}"
             if ! git ls-remote --exit-code --heads origin "$b" >/dev/null; then
               echo "La rama $b no existe, se omite"; continue
             fi
-            rm -rf "/tmp/branch-$b"
-            git clone --depth 1 --branch "$b" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "/tmp/branch-$b"
-            (cd "/tmp/branch-$b" && npm ci && npm run build)
-            rm -rf "dist/$b"
-            cp -r "/tmp/branch-$b/dist" "dist/$b"
+            src="$(mktemp -d)"
+            git clone --depth 1 --branch "$b" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$src"
+            (cd "$src" && npm ci && npm run build)
+            mkdir -p "dist/$dir"
+            cp -r "$src/dist/." "dist/$dir/"
           done
 
       - name: Upload artifact
