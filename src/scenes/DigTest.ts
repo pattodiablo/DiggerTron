@@ -784,14 +784,24 @@ const LOW_FUEL_BUG_EVERY = 3000;    // ms entre bichos en reserva baja
 const LOW_FUEL_MAX_BUGS = 2;        // bichos a la vez en el tablero en reserva baja
 
 // modificadores: a veces salen al fusionar (más probable cuanto más poderosa la gema creada)
-type ModKind = "rayo" | "bomba" | "broca";
-const MOD_SLOTS_N = 2;
+type ModKind = "rayo" | "bomba" | "broca" | "cambio";
+const MOD_SLOTS_N = 3;
+const SWAP_SLOT = 2;                 // el tercer casillero es solo del "cambio": nunca le quita lugar a los otros
 const MOD_CHANCE = [0.05, 0.10, 0.16, 0.24, 0.33, 0.45, 0.60];   // por rareza de la gema creada (Común..Divina)
 const MOD_INFO: Record<ModKind, { name: string; color: number; tex: string }> = {
 	rayo: { name: "Rayo", color: 0x7ff6ff, tex: "modRayo" },
 	bomba: { name: "Bomba", color: 0xff9f43, tex: "modBomba" },
 	broca: { name: "Broca diamante", color: 0x9dff6b, tex: "modBroca" },
+	cambio: { name: "Cambio", color: 0xff7ae0, tex: "modCambio" },
 };
+// cambio (Pat, 22 dic): lanza rayos a unas gemas del tablero y las convierte en otras al azar; siempre deja al menos un par.
+// Sale a veces al fusionar y llega solo cuando el tablero se queda lleno y sin pares.
+const SWAP_BASE = 3;                 // gemas que cambia (+1 cada 2 niveles)
+const SWAP_KEEP_TOP = 3;             // las gemas más altas del tablero no se tocan
+const SWAP_GAP_MS = 130;             // entre rayo y rayo
+const SWAP_FLIP_MS = 130;            // media vuelta de la gema al cambiar
+const SWAP_RESCUE_MS = 1800;         // ms atascado antes de que llegue solo
+const SWAP_RESCUE_EVERY = 20000;     // ms desde el último uso antes de regalar otro
 /** Para validar la partida guardada (Progress.ts). */
 export const PROGRESS_LIMITS: Limits = { gemTypes: GEM_TYPES.length, slots: SLOTS, modSlots: MOD_SLOTS_N, modKinds: Object.keys(MOD_INFO), tiers: MOD_CHANCE.length };
 const RAYO_ROCK = 0.08;             // rayo: fracción de vida a la roca (+0.02 por nivel)
@@ -1284,7 +1294,7 @@ export default class DigTest extends Phaser.Scene {
 		this.crackCount = 0; this.crackAt = -9999;
 		this.throttle = 0; this.gemTopSeen = -1; this.gearDropAt = 0; this.autoUpTo = 1; this.lastThrottle = 1; this.leverDrag = false; this.leverHint = [];
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
-		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
+		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.swapWait = 0; this.swapNextAt = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
 		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.boardGrab = Array(SLOTS).fill(null); this.grabUntil = Array(SLOTS).fill(0); this.trick = { r: null, t: 0, next: 0, phase: 0, n: 0, fx: null }; this.embed = null; this.noPairT = 0; this.forceGem = { r: null, t: 0, n: 0 }; this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
@@ -3970,6 +3980,8 @@ export default class DigTest extends Phaser.Scene {
 	private crusherHot = false;       // hay una gema arrastrada encima
 	private crushTaught = false;      // ya destruyó una gema: deja de enseñar el gesto
 	private stuckMs = 0;              // tiempo con el tablero lleno y sin parejas
+	private swapWait = 0;             // tiempo atascado sin tener un "cambio" (para que llegue solo)
+	private swapNextAt = 0;           // antes de esta hora no se regala otro
 
 	private crushRect() {
 		const { x, y, w, h } = CRUSH_BOX;
@@ -4071,7 +4083,11 @@ export default class DigTest extends Phaser.Scene {
 		this.crusherBin.setAngle(shake);
 		// tablero atascado (lleno y sin parejas): la trituradora late y enseña a arrastrarle una gema
 		const stuck = !this.drag && !this.exiting && this.boardFull() && !this.hasPair();
-		this.stuckMs = stuck ? this.stuckMs + delta : 0;
+		// el power-up "cambio" llega solo al rato; mientras esté a mano, la manito lo señala a él y no a la trituradora
+		const swap = this.boardMods[SWAP_SLOT];
+		this.swapWait = stuck && !swap ? this.swapWait + delta : 0;
+		if (this.swapWait >= SWAP_RESCUE_MS && this.time.now >= this.swapNextAt && this.swapTarget(new Set()) >= 0) { this.swapWait = 0; this.rescueSwap(); }
+		this.stuckMs = stuck && !swap ? this.stuckMs + delta : 0;
 		if (stuck && this.stuckMs >= CRUSH_HINT_AFTER) {
 			this.stuckMs = CRUSH_HINT_AFTER - CRUSH_HINT_EVERY;
 			this.crushHintFx();
@@ -4671,17 +4687,77 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Tirada al fusionar: a veces sale un modificador, que vuela a un casillero libre junto al núcleo. */
 	private maybeDropMod(from: number, type: number) {
-		const k = this.boardMods.findIndex(m => !m);
-		if (k < 0) return;                                  // los dos casilleros ocupados: no sale nada
+		const k = this.boardMods.findIndex((m, j) => !m && j !== SWAP_SLOT);
 		const tier = tierOf(type);
 		if (Math.random() >= MOD_CHANCE[tier]) return;
-		const kinds: ModKind[] = ["rayo", "bomba", "broca"];
+		const kinds: ModKind[] = ["rayo", "bomba", "broca", "cambio"];
 		const bugs = this.boardBugs.some(b => b);
-		const weights = [bugs ? 8 : 4, 2 + tier, 1 + tier];   // las fusiones altas dan más bombas y brocas
+		const weights = [bugs ? 8 : 4, 2 + tier, 1 + tier, 3];   // las fusiones altas dan más bombas y brocas
 		let roll = Math.random() * weights.reduce((a, b) => a + b, 0);
 		let n = 0;
 		while (n < kinds.length - 1 && (roll -= weights[n]) > 0) n++;
-		this.spawnMod(k, kinds[n], tier, from);
+		const slot = kinds[n] === "cambio" ? SWAP_SLOT : k;
+		if (slot < 0 || this.boardMods[slot]) return;       // su casillero está ocupado: no sale nada
+		this.spawnMod(slot, kinds[n], tier, from);
+	}
+
+	// ---------- cambio de gemas ----------
+
+	/** Tablero lleno y sin pares: el "cambio" sale de la mejor gema del tablero y la manito lo señala enseguida. */
+	private rescueSwap() {
+		const best = this.slotGems().reduce((a, b) => this.tokens[b]!.color > this.tokens[a]!.color ? b : a);
+		this.spawnMod(SWAP_SLOT, "cambio", tierOf(this.tokens[best]!.color), best);
+		this.modHintAt = this.time.now + 2000;
+	}
+
+	/** Gema que recibe el próximo rayo: al azar, sin romper pares ni tocar las más altas. -1 = ninguna sirve. */
+	private swapTarget(used: Set<number>): number {
+		const gems = this.slotGems().sort((a, b) => this.tokens[b]!.color - this.tokens[a]!.color);
+		const single = (i: number) => this.tokens.slice(0, SLOTS).filter(t => t?.color === this.tokens[i]!.color).length === 1;
+		const pick = (keep: number) => gems.slice(keep).filter(i => !used.has(i) && single(i));
+		let pool = pick(SWAP_KEEP_TOP);
+		if (!pool.length && !used.size) pool = pick(1);     // tablero chico: solo se cuida la mejor
+		return pool.length ? Phaser.Utils.Array.GetRandom(pool) : -1;
+	}
+
+	/** En qué se convierte la gema `i`. `twin`: en la gemela de otra del tablero de nivel parecido; si no, en una al azar cercana. */
+	private swapColor(i: number, twin: boolean): number {
+		const mine = this.tokens[i]!.color;
+		const others = [...new Set(this.slotGems().filter(j => j !== i).map(j => this.tokens[j]!.color))].filter(c => c !== mine);
+		if (!others.length) return -1;
+		if (twin) return Phaser.Utils.Array.GetRandom(others.sort((a, b) => Math.abs(a - mine) - Math.abs(b - mine)).slice(0, 3));
+		const top = Math.max(...others), pool: number[] = [];
+		for (let c = Math.max(0, mine - 2); c <= Math.min(top, mine + 3); c++) if (c !== mine && this.unlocked[c]) pool.push(c);
+		return pool.length ? Phaser.Utils.Array.GetRandom(pool) : -1;
+	}
+
+	/** Un rayo del "cambio" (x, y = de dónde sale): la gema gira y aparece otra. Se decide al caer el rayo, con el tablero de ese momento. */
+	private swapStrike(x: number, y: number, used: Set<number>, twin: boolean) {
+		if (this.exiting) return;
+		const i = this.swapTarget(used);
+		const to = i < 0 ? -1 : this.swapColor(i, twin || !this.hasPair());
+		if (to < 0) return;
+		used.add(i);
+		const t = this.tokens[i]!, r = this.slotRect(i), col = MOD_INFO.cambio.color;
+		const img = this.add.image(r.cx, r.cy, gemKey(t.color)).setScale(GS).setDepth(47);
+		this.tokens[i] = { color: to, charge: t.charge };
+		this.hiddenSlots.add(i);
+		this.updateSlots();
+		this.drawBolt(x, y, r.cx, r.cy, col);
+		sfx.play("cambio", used.size);
+		const flash = this.add.rectangle(r.cx, r.cy, r.w, r.h, col, 0.9).setDepth(46).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: flash, alpha: 0, duration: 380, onComplete: () => flash.destroy() });
+		this.tweens.add({
+			targets: img, scaleX: 0, scaleY: GS * 1.25, duration: SWAP_FLIP_MS, ease: "Sine.easeIn",
+			onComplete: () => {
+				img.setTexture(gemKey(to));
+				this.starFx.setParticleTint(lvColor(to)); this.starFx.explode(10, r.cx, r.cy);
+				this.tweens.add({
+					targets: img, scaleX: GS, scaleY: GS, duration: SWAP_FLIP_MS * 2, ease: "Back.easeOut",
+					onComplete: () => { img.destroy(); this.hiddenSlots.delete(i); this.updateSlots(); }
+				});
+			}
+		});
 	}
 
 	private spawnMod(k: number, kind: ModKind, tier: number, fromSlot: number) {
@@ -4771,6 +4847,7 @@ export default class DigTest extends Phaser.Scene {
 	/** ¿Tocarlo ahora hace algo? (el rayo y la bomba necesitan bichos o una roca a la vista; la broca, siempre). */
 	private modUseful(m: BoardMod) {
 		if (m.kind === "broca") return true;
+		if (m.kind === "cambio") return !this.exiting && !this.hasPair() && this.swapTarget(new Set()) >= 0;   // llama la atención solo si faltan pares
 		return this.boardBugs.some(b => b) || !!this.rockInView();
 	}
 
@@ -4816,6 +4893,17 @@ export default class DigTest extends Phaser.Scene {
 			this.iconPop(s.cx, s.cy - 30, "✕", "#ff6b5e", 30);
 			this.tweens.add({ targets: m.img, x: s.cx + 5, duration: 40, yoyo: true, repeat: 1 });
 		};
+
+		if (m.kind === "cambio") {
+			if (this.exiting || this.swapTarget(new Set()) < 0) { nope(); return; }
+			this.removeMod(k);
+			this.tweens.add({ targets: m.img, scale: 1.6, alpha: 0, angle: 360, duration: 420, onComplete: () => m.img.destroy() });
+			this.cameras.main.flash(80, 255, 190, 245);
+			this.swapNextAt = this.time.now + SWAP_RESCUE_EVERY;
+			const used = new Set<number>(), n = SWAP_BASE + Math.floor(m.tier / 2);
+			for (let j = 0; j < n; j++) this.time.delayedCall(j * SWAP_GAP_MS, () => this.swapStrike(s.cx, s.cy, used, j === 0));
+			return;
+		}
 
 		if (m.kind === "rayo") {
 			// fulmina todos los bichos del tablero y le da un chispazo a la roca que viene
@@ -8748,7 +8836,8 @@ export default class DigTest extends Phaser.Scene {
 			if (k >= 0 && wait("mod")) { const r = this.modRect(k); this.tutTap("mod", r.cx, r.cy); return; }
 		}
 		// modificador listo y útil sin usar: la manito lo señala de vez en cuando hasta que aprende a usarlos
-		const mk = this.boardMods.findIndex(m => m && m.ready && !m.active && this.modUseful(m));
+		const usable = (m: BoardMod | null) => !!m && m.ready && !m.active && this.modUseful(m);
+		const mk = usable(this.boardMods[SWAP_SLOT]) ? SWAP_SLOT : this.boardMods.findIndex(usable);   // sin pares, primero el "cambio"
 		if (mk >= 0 && this.modHintAt === 0) this.modHintAt = now + MOD_HINT_FIRST;
 		if (mk >= 0 && now >= this.modHintAt && now - this.lastInputAt >= 1500) {
 			this.modHintAt = now + (this.modUses < MOD_HINT_LEARNED ? MOD_HINT_NEWBIE : MOD_HINT_EVERY);
@@ -9739,6 +9828,17 @@ export default class DigTest extends Phaser.Scene {
 			ctx.strokeStyle = "#5fc7d9"; ctx.lineWidth = 3;
 			for (const [a, b, c, d] of [[18, 26, 36, 22], [21, 33, 35, 30], [24, 40, 32, 38]]) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); }
 			poly(ctx, [24, 22, 28, 22, 26, 30], "#ffffff", "#ffffff");
+		}, false);
+		this.canvasTex("modCambio", 56, 56, ctx => {
+			modBase(ctx, "#ff7ae0");
+			// dos gemas distintas y el rayo que convierte una en otra
+			const gem = (x: number, y: number, c: string, hi: string) => {
+				poly(ctx, [x, y - 12, x + 10, y, x, y + 12, x - 10, y], c);
+				poly(ctx, [x, y - 8, x + 4, y - 2, x - 4, y - 2], hi, hi);
+			};
+			gem(17, 30, "#2fd0c0", "#b8fff4");
+			gem(39, 30, "#ff8a2b", "#ffd9a8");
+			poly(ctx, [33, 10, 20, 32, 27, 32, 22, 49, 37, 26, 30, 26], "#ffe14d");
 		}, false);
 		GEM_TYPES.forEach((g, i) => {
 			// gema final (Diamante): distinta a las demás porque sirve para cargar el láser; sin engarce de era

@@ -21,7 +21,7 @@ export type SfxName =
 	| "rockHit" | "rockSmash" | "rockBreak" | "bigBreak" | "grindTick" | "tapRock" | "weakSpawn" | "weakHit"
 	| "gem" | "coin" | "merge" | "discover" | "bossDrop"
 	| "bugLand" | "bugHit" | "bugSquash"
-	| "modSpawn" | "rayo" | "bomba" | "broca"
+	| "modSpawn" | "cambio" | "rayo" | "bomba" | "broca"
 	| "overheat" | "overheatAlarm" | "bitAlarm" | "bossGreen" | "coreCrack" | "coreShatter" | "noFuel"
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
@@ -472,6 +472,11 @@ class Sfx {
 
 		// modificadores
 		modSpawn: () => this.arp("square", 660, [0, 7, 12], 0.04, 0.07),
+		// un rayo del "cambio": chispazo y dos notas que suben con cada gema
+		cambio: (n = 1) => {
+			this.noise(0.14, 0.2, "highpass", 5000, 1800, 0.8);
+			this.arp("triangle", 523 * Math.pow(2, (n - 1) * 2 / 12), [0, 7], 0.05, 0.09, 0.05);
+		},
 		rayo: () => {
 			this.noise(0.5, 0.35, "highpass", 6000, 1500, 0.8);
 			for (let i = 0; i < 6; i++) this.tone("sawtooth", 1800 - i * 200, 200, 0.06, 0.08, i * 0.05);
