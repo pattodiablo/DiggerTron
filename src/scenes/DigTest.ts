@@ -6058,7 +6058,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tweens.add({ targets: t, scale: 1.3 * size, duration: 110, ease: "Quad.easeOut",
 			onComplete: () => this.tweens.add({ targets: t, scale: size, duration: 140, ease: "Quad.easeIn" }) });
 		this.starFx.setParticleTint(col); this.starFx.explode(6 + 2 * this.chainN, r.cx, r.cy - 40);
-		sfx.play("merge", Math.min(6, this.chainN));
+		sfx.play("chain", this.chainN);   // nota que sube en armonía por eslabón; ×5 con remate
 	}
 
 	/** Cada frame: el reloj de la cadena (se detiene mientras arrastra) y el anillo alrededor del ×N. */

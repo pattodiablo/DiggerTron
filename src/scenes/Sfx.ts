@@ -26,7 +26,8 @@ export type SfxName =
 	| "bossAlert" | "finalAlert" | "bossSummon" | "finalBreak" | "fall" | "land" | "world"
 	| "locked" | "pay" | "unlock"
 	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire"
-	| "slotPull" | "slotTick" | "slotStop" | "slotWin" | "slotJackpot" | "slotMiss";
+	| "slotPull" | "slotTick" | "slotStop" | "slotWin" | "slotJackpot" | "slotMiss"
+	| "chain";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -568,6 +569,30 @@ class Sfx {
 			for (let i = 0; i < 6; i++) this.tone("sine", 2000 + i * 300, 2400 + i * 300, 0.08, 0.03, 0.55 + i * 0.07);
 		},
 		slotMiss: () => { this.tone("triangle", 440, 330, 0.12, 0.08); this.tone("triangle", 330, 262, 0.2, 0.08, 0.12); },
+		// cadena de fusiones (Pat, 22 dic): cada eslabón suma una nota del acorde de Do mayor (en el tono del slot),
+		// ×2 Do, ×3 Mi, ×4 Sol y ×5 Do agudo con remate corto (≤0,45 s: el slot de gemas arranca a los 0,5 s).
+		// v = eslabón (2, 3, 4, 5…); después de ×5 sigue subiendo por el acorde una octava más arriba.
+		chain: v => {
+			const n = Math.max(2, Math.round(v));
+			const steps = [0, 4, 7, 12, 16, 19, 24];            // notas del acorde, en semitonos sobre Do5
+			const top = Math.min(n - 2, steps.length - 1);
+			const f = (st: number) => 523.25 * Math.pow(2, st / 12);
+			// acorde que se va armando: las notas anteriores suenan suaves debajo de la nueva
+			for (let i = 0; i < top; i++) this.tone("triangle", f(steps[i]), f(steps[i]), 0.32, 0.035, 0, 0.01);
+			// la nota nueva: campana (triángulo + octava en seno) con un golpecito de subida
+			const nf = f(steps[top]);
+			this.tone("square", nf * 0.98, nf, 0.07, 0.05);
+			this.tone("triangle", nf, nf, 0.38, 0.11, 0, 0.005);
+			this.tone("sine", nf * 2, nf * 2, 0.3, 0.05, 0.01);
+			this.noise(0.08, 0.04 + 0.015 * top, "highpass", 5000, 9000, 1);
+			if (n === 5) {
+				// remate: acorde completo hacia arriba + bajo de Do + destellos
+				this.arp("square", 1046.5, [0, 4, 7, 12], 0.045, 0.06, 0.08);
+				this.tone("triangle", 130.8, 130.8, 0.45, 0.12, 0.02, 0.01);
+				this.tone("triangle", 261.6, 261.6, 0.4, 0.07, 0.02, 0.01);
+				for (let i = 0; i < 4; i++) this.tone("sine", 2093 + i * 330, 2400 + i * 330, 0.06, 0.03, 0.18 + i * 0.05);
+			}
+		},
 	};
 }
 
