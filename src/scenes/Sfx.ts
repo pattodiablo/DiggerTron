@@ -67,6 +67,8 @@ class Sfx {
 	// ------------------------------------------------------------------ desbloqueo robusto (iOS)
 
 	private adPaused = false;
+	/** Hay un anuncio en pantalla: nadie debe reanudar el audio. */
+	get inAd() { return this.adPaused; }
 	private silentEl?: HTMLAudioElement;
 
 	/**

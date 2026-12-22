@@ -202,6 +202,8 @@ export function resetGfxCache() {
 /** Hornea lo que quedó quieto. Se llama después de dibujar cada cuadro (fuera del render). */
 export function flushGfxCache() {
 	if (!pending.size) return;
+	const any = pending.values().next().value as any;
+	if (any?.scene?.sys?.renderer?.gl?.isContextLost()) { pending.clear(); return; }   // sin contexto WebGL: se hornea al volver
 	const list = [...pending];
 	pending.clear();
 	for (const g of list) if (g.active !== false && g.scene) bake(g);

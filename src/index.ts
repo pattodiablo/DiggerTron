@@ -11,7 +11,11 @@ import EasyOffer from "./scenes/EasyOffer";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
 import { GAME_H, VIEW_W, WIDE, fitViewW } from "./scenes/Screen";
-import { installGfxCache, flushGfxCache, resetGfxCache, installTextGuards } from "./scenes/Perf";
+import { installGfxCache, flushGfxCache, installTextGuards } from "./scenes/Perf";
+import { installPhaserFixes, watchContext } from "./scenes/Robust";
+
+// Pérdida de contexto WebGL, audio interrumpido y memoria de video (scenes/Robust.ts).
+installPhaserFixes();
 
 // Rendimiento (scenes/Perf.ts): paneles y marcos fijos se dibujan una vez en textura, y los textos
 // solo se re-dibujan cuando cambian de verdad.
@@ -48,6 +52,8 @@ window.addEventListener('load', async function () {
 		// Phaser mide su contenedor #game (no el body): en iOS, con el body como padre,
 		// usa una altura 100vh que incluye la barra de Safari y corta la parte de abajo.
 		parent: "game",
+		// el juego no usa stencil: sin él, cada panel horneado ocupa la mitad de memoria de video
+		render: { stencil: false },
 		scale: {
 			expandParent: false,
 			mode: Phaser.Scale.ScaleModes.FIT,
@@ -57,7 +63,7 @@ window.addEventListener('load', async function () {
 	});
 
 	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);
-	game.events.once(Phaser.Core.Events.READY, () => game.renderer?.on?.(Phaser.Renderer.Events.RESTORE_WEBGL, resetGfxCache));
+	game.events.once(Phaser.Core.Events.READY, () => watchContext(game));
 	game.scene.start("Boot");
 	if (process.env.NODE_ENV === "development") (window as any).__game = game;   // pruebas: saltar de mundo desde la consola
 

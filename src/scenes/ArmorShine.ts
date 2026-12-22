@@ -18,7 +18,7 @@ export class ArmorShine {
 		if (!scene.textures.exists(KEY)) {
 			// destello de 4 puntas con halo suave (blanco: se tiñe de arcoíris)
 			const c = document.createElement("canvas"); c.width = c.height = 32;
-			const ctx = c.getContext("2d")!;
+			const ctx = c.getContext("2d", { willReadFrequently: true })!;
 			const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 12);
 			g.addColorStop(0, "rgba(255,255,255,0.7)"); g.addColorStop(1, "rgba(255,255,255,0)");
 			ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 32);

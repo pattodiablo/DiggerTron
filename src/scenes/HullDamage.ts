@@ -39,7 +39,7 @@ export function ensureHullTextures(scene: Phaser.Scene): boolean {
 		const src = read(dmgImg, (s - 1) * FW, 0);
 		HULL_PARTS.forEach((p, k) => {
 			const cv = document.createElement("canvas"); cv.width = FW; cv.height = FH;
-			const ctx = cv.getContext("2d")!;
+			const ctx = cv.getContext("2d", { willReadFrequently: true })!;
 			const out = ctx.createImageData(FW, FH);
 			for (let i = 0; i < FW * FH; i++) {
 				if (own[i] !== k) continue;
