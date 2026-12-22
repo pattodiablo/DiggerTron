@@ -3,6 +3,7 @@ import { poki } from "./Poki";
 import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { finalGemColor, paintFinalGem } from "./FinalGem";
+import { VitrinaView, vitrina, vitrinaIcon } from "./Vitrina";
 import { BITS, adReward, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
 import { DEMO_IDS, type DemoId } from "./Demo";
@@ -8095,11 +8096,13 @@ export default class DigTest extends Phaser.Scene {
 
 	private settingsOpen = false;
 	private gearBtn?: Phaser.GameObjects.Container;
+	private vitrinaBtn?: Phaser.GameObjects.Container;   // abre la vitrina de gemas finales (desde la primera gema)
 
 	/** WL: monedas en la esquina de arriba a la izquierda y engranaje en la de la derecha (siguen el ancho del lienzo). */
 	private placeCorners(side: number) {
 		if (!WL) return;
 		if (this.gearBtn?.scene) this.gearBtn.setX(W + side - 50);
+		if (this.vitrinaBtn?.scene) this.vitrinaBtn.setX(W + side - 122);
 		if (this.coinText?.scene) this.layoutCoinHud();
 	}
 
@@ -8121,24 +8124,49 @@ export default class DigTest extends Phaser.Scene {
 		const veil = this.add.rectangle(W / 2, H / 2, VW, H, 0x000000, 0.45).setDepth(199).setVisible(false);
 		const panel = buildSettingsPanel(this, WL ? W / 2 : 30 + SETTINGS_W / 2, COIN_Y + 44 + settingsH(true) / 2, 201, v => {
 			if (v === this.settingsOpen) return;
-			this.settingsOpen = v;
 			veil.setVisible(v);
-			if (v) {
-				this.leverDrag = false;
-				sfx.drill(false, 0, 1, false, false, false);
-				this.tweens.pauseAll();
-				this.time.paused = true;
-				poki.gameplayStop();
-			} else {
-				this.tweens.resumeAll();
-				this.time.paused = false;
-				poki.gameplayStart();
-			}
+			this.pauseGame(v);
 		}, () => this.quitToGarage());
 		gear.on("pointerdown", () => {
 			if (this.exiting || this.towing) return;
 			sfx.play("click"); panel.show(!panel.visible());
 		});
+		this.buildVitrinaButton(bx + 72);
+	}
+
+	/** Vitrina de gemas finales (Pat, 22 dic: poder volver a abrirla): junto al engranaje, con el juego en pausa.
+	 *  No sale hasta tener la primera gema, para no distraer al que recién empieza. */
+	private buildVitrinaButton(x: number) {
+		this.vitrinaBtn = undefined;
+		vitrina.ensure(this.world - 1);
+		if (vitrina.total() === 0) return;
+		const view = new VitrinaView(this, 201);
+		const btn = this.vitrinaBtn = this.add.container(x, COIN_Y, [this.metalButtonBg(58), ...vitrinaIcon(this, 42, 44)]).setDepth(21).setSize(64, 64)
+			.setInteractive({ useHandCursor: true });
+		this.placeCorners(sideNow(this));
+		btn.on("pointerdown", () => {
+			if (this.exiting || this.towing || this.settingsOpen) return;
+			sfx.play("click");
+			poki.measure("vitrina", "open_dig", "interact");
+			this.pauseGame(true);
+			view.browse(() => this.pauseGame(false));
+		});
+	}
+
+	/** Pausa con un panel abierto (ajustes o vitrina); avisa a Poki. */
+	private pauseGame(v: boolean) {
+		this.settingsOpen = v;
+		if (v) {
+			this.leverDrag = false;
+			sfx.drill(false, 0, 1, false, false, false);
+			this.tweens.pauseAll();
+			this.time.paused = true;
+			poki.gameplayStop();
+		} else {
+			this.tweens.resumeAll();
+			this.time.paused = false;
+			poki.gameplayStart();
+		}
 	}
 
 	/** Salir (ajustes): guarda la partida y va al taller; desde ahí "Excavar" sigue en el mismo lugar.
