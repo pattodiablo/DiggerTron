@@ -69,6 +69,7 @@ import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx, ROCK_HEART_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
+import { buildWorldRocks, crackKey, pickRock, rockBits } from "./WorldRocks";
 import { buildRockSides } from "./RockSides";
 import { ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, planetOf, worldPow, worldSlot } from "./Eras";
 import { FONT, fs } from "./Fonts";
@@ -1014,6 +1015,7 @@ export default class DigTest extends Phaser.Scene {
 	private steamFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private hullSmokeFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // humo negro del casco dañado
 	private chunkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private rockBitFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // trozos con los colores de las rocas del mundo
 	private sparkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 
 	// candados del tablero
@@ -1406,7 +1408,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		while (r.dropAt >= s.hpFrac) r.dropAt -= BOSS_DROP_STEP;
 		if (r.red && s.hpFrac <= RED_GREEN_AT) { r.green = true; r.img.setTint(0x7dff8a); }
-		r.crack.setTexture(s.hpFrac > 0.66 ? "crack1" : s.hpFrac > 0.33 ? "crack2" : "crack3");
+		r.crack.setTexture(crackKey(this, r.img.texture.key, s.hpFrac > 0.66 ? 1 : s.hpFrac > 0.33 ? 2 : 3));
 	}
 
 	/** Modificador guardado: aparece directamente listo en su casillero. */
@@ -3015,11 +3017,13 @@ export default class DigTest extends Phaser.Scene {
 			speed: { min: 60, max: 220 }, angle: { min: 0, max: 360 }, lifespan: { min: 500, max: 900 },
 			scale: { start: 1.1, end: 0 }, rotate: { start: 0, end: 270 }, blendMode: Phaser.BlendModes.ADD, emitting: false
 		}).setDepth(79);
-		this.chunkFx = this.add.particles(0, 0, "chunk", {
+		const chunks = (tint: number[]) => this.add.particles(0, 0, "chunk", {
 			speed: { min: 150, max: 480 }, angle: { min: 0, max: 360 }, gravityY: 1100,
 			lifespan: { min: 600, max: 1000 }, scale: { start: 1.3, end: 0.4 }, rotate: { min: 0, max: 360 },
-			tint: [0xc4c6d0, 0x9a9daa, 0x6b6e7a, 0xe1e3ea], emitting: false
+			tint, emitting: false
 		}).setDepth(8);
+		this.chunkFx = chunks([0xc4c6d0, 0x9a9daa, 0x6b6e7a, 0xe1e3ea]);
+		this.rockBitFx = chunks(rockBits(worldSlot(this.world)));
 		this.sparkFx = this.add.particles(0, 0, "px", {
 			speed: { min: 120, max: 360 }, angle: { min: 200, max: 340 }, gravityY: 700, lifespan: { min: 200, max: 420 },
 			scale: { start: 1, end: 0 }, tint: [0xffffff, 0xffe066, 0xffb347], blendMode: Phaser.BlendModes.ADD, emitting: false
@@ -4521,12 +4525,12 @@ export default class DigTest extends Phaser.Scene {
 	 */
 	private rollRockRow(row: number, st: { last: number; nextBoss: number }) {
 		const rng = new Phaser.Math.RandomDataGenerator([`rock-${row}`]);
-		let decor: { x: number; tex: number; scale: number; flip: boolean } | null = null;
+		let decor: { x: number; tex: string; scale: number } | null = null;
 		if (row > 1 && rng.frac() < 0.07) {
 			const side = rng.frac() < 0.5;
 			const x = side ? rng.between(20, SHAFT_L * T - 50) : rng.between((SHAFT_R + 1) * T + 50, W - 20);
-			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 0.8), flip = rng.frac() < 0.5;
-			decor = { x, tex, scale, flip };
+			const tex = pickRock(rng), scale = rng.realInRange(0.55, 0.8);
+			decor = { x, tex, scale };
 		}
 		// con el jefe final invocado no salen más rocas desde un poco antes de él
 		if (this.finalRow >= 0 && row >= this.finalRow - FINAL_CLEAR) return { rng, decor, rock: false, red: false };
@@ -4557,8 +4561,8 @@ export default class DigTest extends Phaser.Scene {
 		for (const left of [true, false]) {
 			if (rng.frac() >= 0.09) continue;
 			const x = left ? rng.between(VX + 40, -40) : rng.between(W + 40, W - VX - 40);
-			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 1), flip = rng.frac() < 0.5;
-			const img = this.add.image(x, -300, `rock${tex}`).setOrigin(0.5, 0).setScale(scale).setFlipX(flip).setDepth(1.5);
+			const tex = pickRock(rng), scale = rng.realInRange(0.55, 1);
+			const img = this.add.image(x, -300, tex).setOrigin(0.5, 0).setScale(scale).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
 	}
@@ -4576,8 +4580,7 @@ export default class DigTest extends Phaser.Scene {
 		this.lastRockRow = st.last; this.nextBossRow = st.nextBoss;
 		// decorativas a los lados
 		if (decor) {
-			const img = this.add.image(decor.x, -300, `rock${decor.tex}`).setOrigin(0.5, 0).setScale(decor.scale)
-				.setFlipX(decor.flip).setDepth(1.5);
+			const img = this.add.image(decor.x, -300, decor.tex).setOrigin(0.5, 0).setScale(decor.scale).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
 		this.spawnSideDecor(row);
@@ -4592,10 +4595,10 @@ export default class DigTest extends Phaser.Scene {
 		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
 		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1, this.themeIdx()) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
-		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
+		const img = this.add.image(x, -300, pickRock(rng)).setOrigin(0.5, 0).setScale(scale).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
-		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
+		const crack = this.add.image(x, -300, crackKey(this, img.texture.key, 1)).setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const intro = this.world === 1 ? INTRO_ROCKS.find(r => r.row === row && !red) : undefined;
 		const firstBoss = red && this.world === 1 && row === FIRST_BOSS_W1;
@@ -4702,7 +4705,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			this.onBossGreen(r);
 		}
-		r.crack.setTexture(f > 0.66 ? "crack1" : f > 0.33 ? "crack2" : "crack3");
+		r.crack.setTexture(crackKey(this, r.img.texture.key, f > 0.66 ? 1 : f > 0.33 ? 2 : 3));
 		if (r.hp <= 0 && this.rocks.includes(r)) this.breakRock(r);
 	}
 
@@ -4744,7 +4747,7 @@ export default class DigTest extends Phaser.Scene {
 		const hit = this.add.circle(px, py, 16, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: hit, scale: 2.2, alpha: 0, duration: 160, onComplete: () => hit.destroy() });
 		this.sparkFx.explode(6, px, py);
-		this.chunkFx.explode(2, px, py);
+		this.bitsOf(r).explode(2, px, py);
 		this.shakeCam(50, 0.0015);
 		this.afterRockDamage(r);
 	}
@@ -5977,7 +5980,7 @@ export default class DigTest extends Phaser.Scene {
 		this.afterRockDamage(r);
 		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
-		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
+		this.bitsOf(r).explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 	}
 
 	/** Probabilidad de golpe crítico al primer impacto: velocidad, palanca, broca equipada (menos desgaste = mejor),
@@ -6378,7 +6381,7 @@ export default class DigTest extends Phaser.Scene {
 		this.cameras.main.flash(90, 255, 240, 200);
 		sfx.play("rockSmash");
 		this.sparkFx.explode(30, W / 2, TIP_Y);
-		this.chunkFx.explode(14, r.x, cy);
+		this.bitsOf(r).explode(14, r.x, cy);
 		this.tweens.timeScale = 0.4;                         // golpe seco: un instante a cámara lenta
 		this.time.delayedCall(90, () => { this.tweens.timeScale = 1; });
 		if (speed > 14) this.sparkFx.explode(20, r.x, cy);
@@ -6416,6 +6419,9 @@ export default class DigTest extends Phaser.Scene {
 		return r.final ? `w${this.world}-guardian` : `w${this.world}-boss${Math.max(1, this.bossIndex(r.row) + 1)}`;
 	}
 
+	/** Trozos que suelta una roca: los del color de su mundo; los jefes, los grises de siempre. */
+	private bitsOf(r: Rock) { return r.red ? this.chunkFx : this.rockBitFx; }
+
 	private breakRock(r: Rock) {
 		const cx = r.x, cy = Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80);
 		if (!r.final && this.bossFx.tagOf(r.img) === "urchin") this.time.delayedCall(60, () => this.splitUrchin(r, cx, cy));
@@ -6428,7 +6434,7 @@ export default class DigTest extends Phaser.Scene {
 		if (r.red) poki.measure("boss", this.bossId(r), "complete");
 		if (r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE)) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
 		// estallido
-		this.chunkFx.explode(26, cx, cy);
+		this.bitsOf(r).explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
 		this.emitters[bandIndexForRow(r.row)].explode(18, cx, cy);
 		const flashC = this.add.circle(cx, cy, 50, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
@@ -8544,42 +8550,14 @@ export default class DigTest extends Phaser.Scene {
 				ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-16, -110); ctx.lineTo(16, -110); ctx.lineTo(6, 0); ctx.closePath(); ctx.fill();
 			}
 		}, false);
-		// rocas pixel art: forma irregular, luz desde arriba a la izquierda
+		// las rocas de cada mundo se dibujan en WorldRocks.ts; aquí queda la silueta genérica para las grietas de los jefes
+		buildWorldRocks(this, worldSlot(this.world));
 		const RP = 5, RW = 21, RH = 17;
-		const pal = ["#3d3f48", "#6b6e7a", "#9a9daa", "#c4c6d0", "#e1e3ea"];
-		const rockMask: boolean[][][] = [];
-		for (let v = 0; v < 3; v++) {
-			const rng = new Phaser.Math.RandomDataGenerator([`rockshape-${v}`]);
-			const bumps = Array.from({ length: 12 }, () => rng.realInRange(-0.12, 0.12));
-			const inside = (x: number, y: number) => {
-				const nx = (x + 0.5 - RW / 2) / (RW / 2 - 0.5), ny = (y + 0.5 - RH / 2 - 0.6) / (RH / 2 - 1);
-				const a = Math.atan2(ny, nx), k = Math.floor(((a + Math.PI) / (2 * Math.PI)) * 12) % 12;
-				return nx * nx + ny * ny <= 1 + bumps[k] + (ny > 0.55 ? -0.25 : 0);
-			};
-			const mask: boolean[][] = [];
-			for (let y = 0; y < RH; y++) { mask.push([]); for (let x = 0; x < RW; x++) mask[y].push(inside(x, y)); }
-			rockMask.push(mask);
-			this.canvasTex(`rock${v}`, RW * RP, RH * RP, ctx => {
-				for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
-					if (!mask[y][x]) continue;
-					const edge = !mask[y - 1]?.[x] || !mask[y + 1]?.[x] || !mask[y][x - 1] || !mask[y][x + 1];
-					let c: string;
-					if (edge) c = pal[0];
-					else {
-						const light = -((x - RW / 2) / RW) * 1.1 - ((y - RH / 2) / RH) * 1.6 + rng.realInRange(-0.15, 0.15);
-						c = light > 0.45 ? pal[4] : light > 0.1 ? pal[3] : light > -0.3 ? pal[2] : pal[1];
-					}
-					ctx.fillStyle = c; ctx.fillRect(x * RP, y * RP, RP, RP);
-				}
-				// muescas/grietas propias de la roca
-				ctx.fillStyle = pal[1];
-				for (let k = 0; k < 3; k++) {
-					const x = rng.between(5, RW - 7), y = rng.between(5, RH - 6);
-					if (mask[y][x] && mask[y][x + 2]) ctx.fillRect(x * RP, y * RP, RP * 3, RP);
-				}
-			});
-		}
-		// grietas por etapas (se dibujan encima, misma silueta para todas las variantes)
+		const inRock = (x: number, y: number) => {
+			const nx = (x + 0.5 - RW / 2) / (RW / 2 - 0.5), ny = (y + 0.5 - RH / 2 - 0.6) / (RH / 2 - 1);
+			return nx * nx + ny * ny <= 1;
+		};
+		// grietas por etapas (jefes; las rocas de mundo traen las suyas, ver crackKey)
 		for (let st = 1; st <= 3; st++) {
 			this.canvasTex(`crack${st}`, RW * RP, RH * RP, ctx => {
 				const rng = new Phaser.Math.RandomDataGenerator(["crack"]);
@@ -8589,7 +8567,7 @@ export default class DigTest extends Phaser.Scene {
 					let x = rng.between(6, RW - 7), y = rng.between(3, 6);
 					const steps = 3 + st * 2;
 					for (let k = 0; k < steps; k++) {
-						if (rockMask[0][y]?.[x]) ctx.fillRect(x * RP, y * RP, RP, RP);
+						if (inRock(x, y)) ctx.fillRect(x * RP, y * RP, RP, RP);
 						x += rng.between(-1, 1); y += 1;
 						if (y >= RH - 2) break;
 					}

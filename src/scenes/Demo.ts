@@ -5,6 +5,7 @@
 // ni números: todo se entiende mirando. DigTest decide cuándo mostrar cada una (updateDemos) y Tutorial.ts
 // guarda las que ya vio ("demo_<id>").
 
+import { plainRock } from "./WorldRocks";
 import Phaser from "phaser";
 import { GAME_W, GAME_H, SIDE, FULL_W, centerView } from "./Screen";
 import { sfx } from "./Sfx";
@@ -384,7 +385,7 @@ export default class Demo extends Phaser.Scene {
 	private demoRock() {
 		const bg = this.dirt();
 		const dr = this.drill(0, 30, 0.85);
-		const rk = this.put(this.add.image(0, 30, "rock0").setOrigin(0.5, 0).setScale(1));
+		const rk = this.put(this.add.image(0, 30, plainRock(0)).setOrigin(0.5, 0).setScale(1));
 		const s0 = Math.min(1.4, 240 / Math.max(rk.width, 1)); rk.setScale(s0);
 		this.shake(dr, 3000, 2);
 		const sparks = () => this.burst(0, 34, 0xffe08a, 4, 5);
@@ -413,7 +414,7 @@ export default class Demo extends Phaser.Scene {
 	private demoHeat() {
 		this.dirt();
 		const dr = this.drill(40, 40, 0.8);
-		const rk = this.put(this.add.image(40, 40, "rock1").setOrigin(0.5, 0).setTint(0xff6a50));
+		const rk = this.put(this.add.image(40, 40, plainRock(1)).setOrigin(0.5, 0).setTint(0xff6a50));
 		rk.setScale(Math.min(1.3, 210 / Math.max(rk.width, 1)));
 		const lv = this.lever(-190, -120, 120, true);
 		lv.btn.y = lv.y(1);
