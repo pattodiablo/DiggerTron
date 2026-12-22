@@ -303,6 +303,13 @@ const HARD_MAX_LATER = 2;           // …desde el mundo 2 (a quien casi no fusi
 const BOSS_REF = 0.7;
 const BOSS_TOUGH_MAX = 2.2;
 const BOSS_BASE: Record<number, number> = { 2: 0.6 };   // por paisaje (themeIdx): los de Cuevas de Cristal se protegen y tardaban el doble que el resto
+// Jefes más duros al final de la 1.ª vuelta y en las eras siguientes (Pat, 22 dic: "los jefes caen muy rápido").
+// Con el motor alto las fusiones (que quitan un % fijo de vida) los rompían en 2–6 s. Ahí el jefe se blinda: todo lo que le
+// pega (molienda, choque, fusión, toque, punto débil, láser) entra dividido por r.late. Crece con lo que el motor supera al
+// esperado (como bossTough), así que a quien fusiona poco casi no le cambia. Sube de 0 en el mundo LATE_FROM a todo en LATE_FULL.
+const LATE_FROM = 10, LATE_FULL = 17;
+const LATE_EXP = 1.3;               // jefe rojo: blindaje = (aguante del motor)^1,3 → hasta ×2,8
+const LATE_EXP_FINAL = 1;           // guardián: (aguante del motor)^1 → hasta ×2,2
 const HARD_GIFT_S = 2;              // apoyado sin ninguna pareja en el tablero: la roca suelta una gema gemela cada tantos s
 const HARD_REACH = 420;             // px: una fusión alcanza a la roca blindada aunque todavía no esté apoyado
 
@@ -883,6 +890,7 @@ interface Rock {
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
 	tough?: number;   // jefe rojo: × vida por bossTough (no cambia las monedas que suelta)
+	late?: number;    // blindaje de los mundos altos: todo el daño entra dividido por esto (ver LATE_FROM)
 	plates?: number; plateImgs?: Phaser.GameObjects.Image[];   // roca blindada: placas al nacer (hp y maxHp se miden en placas) y las que quedan
 	introCoins?: number;                    // roca del arranque (mundo 1): monedas fijas, más que una roca normal
 }
@@ -2113,6 +2121,14 @@ export default class DigTest extends Phaser.Scene {
 	private bossTough(row: number) {
 		if (this.world === 1) return 1;
 		return (BOSS_BASE[this.themeIdx()] ?? 1) * Phaser.Math.Clamp(Math.sqrt(corePower(this.motorLv - this.motorNeed(row) * BOSS_REF)), 1, BOSS_TOUGH_MAX);
+	}
+
+	/** Blindaje de un jefe en los mundos altos (ver LATE_FROM): 1 antes del mundo LATE_FROM. */
+	private lateArmorFor(row: number, final: boolean) {
+		const k = this.world >= LATE_FULL ? 1 : Phaser.Math.Clamp((this.world - LATE_FROM) / (LATE_FULL - LATE_FROM), 0, 1);
+		if (k <= 0) return 1;
+		const ex = Phaser.Math.Clamp(Math.sqrt(corePower(this.motorLv - this.motorNeed(row) * BOSS_REF)), 1, BOSS_TOUGH_MAX);
+		return Math.pow(ex, (final ? LATE_EXP_FINAL : LATE_EXP) * k);
 	}
 
 	/** Placas con las que nace: según cuánto le falta al motor para este tramo (0 = la broca ya puede: la revienta). */
@@ -4563,8 +4579,8 @@ export default class DigTest extends Phaser.Scene {
 			if (boss && this.rocks.includes(boss)) {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
-				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1), beam, d.prev); return; }
-				this.damageRock(boss, this.laserBossFrac(), LASER_COLOR, true);
+				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1) / (boss.late ?? 1), beam, d.prev); return; }
+				this.damageRock(boss, this.laserBossFrac() / (boss.late ?? 1), LASER_COLOR, true);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
 			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
@@ -5124,7 +5140,7 @@ export default class DigTest extends Phaser.Scene {
 		const tough = red ? this.bossTough(row) : 1;
 		const hp = rockHp(row) * (red ? RED_HP_MUL * tough : 1) * this.worldHp() * (intro ? Math.max(0.05, intro.hpMul) : 1) * (firstBoss ? FIRST_BOSS_HP_W1 : 1);
 		const dpsText = this.rockWarnIcons(x, -300, 22);
-		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, introCoins: intro?.coins, tough };
+		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, introCoins: intro?.coins, tough, late: red ? this.lateArmorFor(row, false) : 1 };
 		if (hard) this.armorRock(rock);
 		if (intro && intro.hpMul === 0) this.introGlint(img);
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
@@ -5295,7 +5311,7 @@ export default class DigTest extends Phaser.Scene {
 		const hp = rockHp(row) * RED_HP_MUL * FINAL_HP_MUL * this.worldHp();
 		const dpsText = this.rockWarnIcons(x, -900, 26);
 		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText,
-			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale };
+			red: true, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, final: true, crackScale, late: this.lateArmorFor(row, true) };
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
 		this.rocks.push(rock);
 		if (this.bossFx.tagOf(img) === "queen") this.queen = { r: rock, facets: [], regrowAt: 0 };
@@ -5373,7 +5389,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, ease: "Cubic.easeIn",
 				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); } });
 		}
-		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1);
+		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1) / (r.late ?? 1);
 		if (bear) { this.starFx.setParticleTint(0xffd6ea); this.starFx.explode(6, px, py); }
 		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
@@ -5488,7 +5504,7 @@ export default class DigTest extends Phaser.Scene {
 		this.nextWeakAt = now + Phaser.Math.Between(WEAK_GAP_MS[0], WEAK_GAP_MS[1]);
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
 		this.lastTapAt = now; this.tapsDone++;
-		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG);
+		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG) / (r.late ?? 1);
 		const golem = this.bossFx.tagOf(r.img) === "golem";
 		this.heat = Math.max(0, this.heat - WEAK_COOL * (golem ? GOLEM_COOL : 1));
 		if (golem) this.steamFx.explode(12, x, y);   // el gólem: la grieta celeste suelta vapor (enfría)
@@ -5788,7 +5804,7 @@ export default class DigTest extends Phaser.Scene {
 	private drillArmor(r: Rock) { return r.red && this.bossFx.tagOf(r.img) === "bear" ? BEAR_DRILL : 1; }
 
 	/** Blindaje de una roca: el del guardián y el de las pinzas del cangrejo. */
-	private armorOf(r: Rock) { return (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
+	private armorOf(r: Rock) { return 1 / (r.late ?? 1) * (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
 	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
 	private queenFacets() { return this.queen ? this.queen.facets.filter(Boolean).length : 0; }
 	/** ¿La reina está sin escudo? (el láser le pega doble) */
@@ -7024,7 +7040,7 @@ export default class DigTest extends Phaser.Scene {
 		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r) * this.drillArmor(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
-		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP), r.hp * 0.95);   // al jefe nunca de un golpe
+		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP) / (r.late ?? 1), r.hp * 0.95);   // al jefe nunca de un golpe
 		if (crit) this.critFx(r, dmg);
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
