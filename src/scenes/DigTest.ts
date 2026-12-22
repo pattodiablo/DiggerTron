@@ -67,7 +67,7 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 
 import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
-import { RockBossFx, ROCK_HEART_TEX } from "./RockBoss";
+import { RockBossFx, ROCK_HEART_TEX, ROCK_VOLCANO_TEX, ROCK_GOLEM_TEX, SHEET_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
 import { buildRockSides } from "./RockSides";
 import { worldLevel, ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, planetOf, worldPow, worldSlot } from "./Eras";
@@ -523,6 +523,13 @@ const FINAL_MIN_AHEAD = 150;        // al completar el tablero, el guardián apa
 const FINAL_MAX_AHEAD = 500;        // …y como máximo estos
 const FINAL_CLEAR = 14;             // m sin rocas normales antes del jefe final
 // tras el guardián: túnel misterioso (sin gemas, bichos ni rocas) antes de caer al mundo siguiente
+// Vistazo del mundo 2 (Pat, 22 dic): GLIMPSE_BEFORE m antes del guardián del mundo 1 el túnel cruza una caverna abierta
+// al mundo siguiente, con su guardián y sus dos enemigos en la penumbra. Antes, grietas encendidas en las paredes.
+const GLIMPSE_BEFORE = 46;
+const GLIMPSE_PX = 4;               // tamaño del píxel de la caverna
+const GLIMPSE_ROWS = 18;            // alto en m
+const GLIMPSE_CRACKS = [24, 16, 9]; // m antes de la caverna
+const GLIMPSE_DEPTH = 5.51;         // sobre la oscuridad (5,5: se ve encendida) y bajo las gemas (5,6)
 const MYSTERY_M = 45;               // m de túnel misterioso
 const MYSTERY_MS = 7500;            // ms que tarda en recorrerlo (sale rápido, crucero y frena al final)
 const FINAL_COINS_SHOWN = 60;       // piezas como mucho al morir el guardián (si son más monedas, salen montones)
@@ -534,6 +541,11 @@ const FINAL_ARMOR = 0.3;
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
 const WORLD_PRICE_GROWTH = 1.6;     // × precio de los candados por cada mundo (igual que las monedas; con ×2 los candados terminaban costando más que todo un mundo)
 const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
+interface Glimpse {
+	root: Phaser.GameObjects.Container; light: Phaser.GameObjects.Image; flash: Phaser.GameObjects.Rectangle;
+	glows: Phaser.GameObjects.Image[]; beasts: Phaser.GameObjects.Image[];
+	embers: Phaser.GameObjects.Particles.ParticleEmitter; open: boolean;
+}
 interface WorldTheme {
 	name: string; sky: number;
 	bands: [number, number, number][];   // [base, dark, light] por capa
@@ -1107,6 +1119,8 @@ export default class DigTest extends Phaser.Scene {
 
 	// mundos y jefe final
 	private world = 1;
+	private glimpse?: Glimpse;         // vistazo del mundo siguiente (en pantalla)
+	private glimpseDone = false;
 	private finalRow = -1;             // fila del jefe final invocado (-1 = aún no)
 	private exiting = false;           // atravesando el jefe / cayendo al mundo siguiente
 	private dropY = 0;                 // desplazamiento vertical del taladro (caída entre mundos)
@@ -1162,6 +1176,7 @@ export default class DigTest extends Phaser.Scene {
 		gemEra = planetOf(this.world);   // fuerza de las gemas de este mundo (sube con cada planeta)
 		gemSet = settingOf(eraOf(this.world));   // engarce: el de la era
 		if (!resume) poki.measure("world", this.world, "start");   // Poki: empezó el mundo N (partida nueva o mundo siguiente)
+		this.glimpse = undefined; this.glimpseDone = false;
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
 		this.tweens.timeScale = 1;
 		this.applyWorldTheme();
@@ -1692,6 +1707,7 @@ export default class DigTest extends Phaser.Scene {
 			d.img.setY(y).setVisible(y < UI_Y - 30);
 			return true;
 		});
+		this.updateGlimpse(time, cam);
 		// primer plano lateral: no salen nuevos cerca del guardián (es más ancho que el canal)
 		this.fgDecor.update(this.depthPx, time, this.darkLevel, this.finalRow >= 0 && this.finalRow * T - this.depthPx < 2200);
 		this.worldGems = this.worldGems.filter(g => {
@@ -1724,7 +1740,6 @@ export default class DigTest extends Phaser.Scene {
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y, s: this.rigBit.scaleX }, !this.exiting);
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
-		this.updateAutoLever(dt);
 		this.updateMergeLever(dt);
 		this.updateHardRock(delta);
 		this.drawHeat(time);
@@ -1779,17 +1794,18 @@ export default class DigTest extends Phaser.Scene {
 		this.input.on("pointermove", (p: Phaser.Input.Pointer) => { if (this.leverDrag && p.isDown) this.leverFromPointer(p.y); });
 		this.input.on("pointerup", () => {
 			// pedal: se queda donde la deja (así puede fusionar con las dos manos)
+			if (this.leverDrag) this.syncAutoPedal();
 			this.leverDrag = false;
 		});
 
-		// Pat (21 dic): ya no hay botón "auto": la palanca la mueven las fusiones (siempre) y el jugador solo la fuerza
-		this.autoOn = false;
+		// Pat (22 dic): vuelve el botón "auto", apagado al empezar. Prendido, las fusiones mueven el pedal (autoPedal)
+		this.buildAutoButton();
 		this.setThrottle(0);
 	}
 
-	/** Botón "auto" sobre la palanca: luz verde = la palanca se ajusta sola; gris = manda solo el jugador. */
+	/** Botón "auto" bajo el velocímetro: luz verde = las fusiones mueven la palanca; gris (al empezar) = solo el jugador. */
 	private buildAutoButton() {
-		this.autoOn = store.get(AUTO_KEY) !== "0";
+		this.autoOn = store.get(AUTO_KEY) === "1";
 		const { x, y, w, h } = AUTO_BTN;
 		this.autoBtnG = this.add.graphics().setDepth(30);
 		this.autoBtnText = this.add.text(x + w / 2 + 12, y + h / 2, "auto", {
@@ -1819,9 +1835,7 @@ export default class DigTest extends Phaser.Scene {
 	private toggleAuto() {
 		this.autoOn = !this.autoOn;
 		store.set(AUTO_KEY, this.autoOn ? "1" : "0");
-		if (!this.autoOn && this.autoLv >= 0) this.stopAutoLever();
-		this.buffRaised = false;
-		this.leverTouchAt = this.time.now;   // al prenderlo, espera como si recién se hubiera tocado
+		if (this.autoOn) { this.syncAutoPedal(); this.mergeLv = Math.max(LEVER_FLOOR, this.mergeLv); }   // arranca desde donde está la palanca, o en reposo si estaba más abajo
 		sfx.play("click");
 		this.drawAutoButton();
 		this.tweens.add({ targets: this.autoBtnText, scale: 1.15, duration: 70, yoyo: true });
@@ -1972,6 +1986,7 @@ export default class DigTest extends Phaser.Scene {
 				},
 				onComplete: () => dot.destroy() });
 		}
+		if (!this.autoMerging) this.autoPush(r.cx, r.cy, col, chain);
 		this.time.delayedCall(400, () => {
 			this.motorShown = Math.max(this.motorShown, lv);
 			this.motorPop = Math.min(1, this.motorPop + (this.autoMerging ? 0.6 : 1));
@@ -2083,6 +2098,10 @@ export default class DigTest extends Phaser.Scene {
 				this.leverPos = Phaser.Math.Clamp((this.leverKeyed ? this.leverPos : this.throttle) + (up ? 1 : -1) * PEDAL_KEY_RATE * dt, 0, 1);
 				this.leverKeyed = true;
 				this.userThrottle(this.leverPos, true); this.placeHandle(this.leverPos);
+			} else if (this.autoOn) {
+				if (this.leverKeyed) this.syncAutoPedal();
+				this.leverKeyed = false;
+				this.autoPedal(dt);
 			} else if (this.throttle > PEDAL_TOP) {
 				// la soltó en la zona de forzar: vuelve como un resorte al tope del pedal
 				if (!this.leverSpring) { this.leverSpring = true; this.leverPos = this.throttle; sfx.play("leverOff"); }
@@ -2105,6 +2124,43 @@ export default class DigTest extends Phaser.Scene {
 			for (const sd of [-1, 1]) this.steamFx.explode(5, W / 2 + sd * 100, TIP_Y - 190);
 			this.kickCabin(-45);
 		}
+	}
+
+	/** "auto" prendido y nadie toca la palanca: sigue el nivel de las fusiones, que se queda un rato y después baja de a poco. */
+	private autoPedal(dt: number) {
+		if (this.time.now >= this.mergeHoldUntil && this.mergeLv > LEVER_FLOOR) this.mergeLv = Math.max(LEVER_FLOOR, this.mergeLv - LEVER_DECAY * dt);
+		const to = this.drillBuffMs > 0 ? PEDAL_TOP : this.mergeLv;
+		if (Math.abs(this.leverPos - this.throttle) > LEVER_STEP) this.leverPos = this.throttle;   // la movió otro (el jugador, el láser)
+		if (Math.abs(to - this.leverPos) < 0.0001 && Math.abs(to - this.throttle) < LEVER_STEP) return;
+		this.leverPos = to > this.leverPos ? Math.min(to, this.leverPos + LEVER_UP_RATE * dt) : Math.max(to, this.leverPos - LEVER_SPRING_RATE * dt);
+		this.setThrottle(this.leverPos, true, true); this.placeHandle(this.leverPos);   // el mango va continuo (la potencia encaja de 5 en 5 %)
+	}
+
+	/** El jugador soltó la palanca (o prendió "auto"): se queda donde la dejó y de ahí la empuja la próxima fusión.
+	 *  Si la soltó en la zona de forzar, vuelve como resorte al nivel que tenía por las fusiones. */
+	private syncAutoPedal() {
+		if (this.throttle > PEDAL_TOP) return;
+		this.mergeLv = this.leverPos = this.throttle;
+		this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS;
+	}
+
+	/** "auto" prendido: chispas de la fusión van a la palanca y, al llegar, la empujan (cadena ×3 = a tope). */
+	private autoPush(x0: number, y0: number, col: number, chain: number) {
+		if (!this.autoOn) return;
+		for (let k = 0; k < 5; k++) {
+			const dot = this.add.image(x0, y0, "leverSpark").setDepth(60).setScale(k === 0 ? 1.3 : 0.8).setTint(col).setBlendMode(Phaser.BlendModes.ADD);
+			const cx = (x0 + this.handle.x) / 2 + Phaser.Math.Between(-50, 50), cy = y0 - Phaser.Math.Between(60, 150), p = { t: 0 };
+			this.tweens.add({ targets: p, t: 1, delay: k * 30, duration: LEVER_FLY_MS, ease: "Sine.easeIn",
+				onUpdate: () => { const u = 1 - p.t; dot.setPosition(u * u * x0 + 2 * u * p.t * cx + p.t * p.t * this.handle.x, u * u * y0 + 2 * u * p.t * cy + p.t * p.t * this.handle.y); },
+				onComplete: () => dot.destroy() });
+		}
+		this.time.delayedCall(LEVER_FLY_MS, () => {
+			if (!this.autoOn || this.exiting) return;
+			const lv = Math.max(LEVER_FLOOR, this.mergeLv) + MERGE_PUSH;
+			this.mergeLv = Math.min(PEDAL_TOP, chain > 1 ? Math.max(lv, 0.55 + CHAIN_PUSH * (chain - 1)) : lv);
+			this.mergeHoldUntil = this.time.now + MERGE_HOLD_MS;
+			this.tweens.add({ targets: [this.handle, this.handleIcon], scaleX: 1.12, scaleY: 1.12, duration: 110, yoyo: true });
+		});
 	}
 
 	/** Eventos: un gesto (arrastre o tecla) cuenta una vez como mover, y una vez como forzar si la aguantó arriba. */
@@ -4619,7 +4675,6 @@ export default class DigTest extends Phaser.Scene {
 		// Se queda en su casillero mientras dura, vaciándose con el tiempo.
 		const ms = BROCA_MS + 1000 * m.tier;
 		this.drillBuffMs += ms;
-		this.startAutoRaise();   // Pat: con la punta invulnerable la palanca sube sola al máximo
 		sfx.play("broca");
 		this.heat = 0;
 		const running = this.boardMods.findIndex(o => o?.active);
@@ -4702,6 +4757,8 @@ export default class DigTest extends Phaser.Scene {
 		}
 		// con el jefe final invocado no salen más rocas desde un poco antes de él
 		if (this.finalRow >= 0 && row >= this.finalRow - FINAL_CLEAR) return { rng, decor, rock: false, red: false };
+		const gl = this.glimpseRow();
+		if (gl >= 0 && row >= gl - ROCK_ROWS - 3 && row <= gl + GLIMPSE_ROWS) return { rng, decor: null, rock: false, red: false };
 		// mundo 1: rocas fijas del arranque y ninguna otra antes del primer jefe
 		if (this.world === 1 && row < FIRST_BOSS_W1) {
 			if (!INTRO_ROCKS.some(r => r.row === row)) return { rng, decor, rock: false, red: false };
@@ -4817,6 +4874,117 @@ export default class DigTest extends Phaser.Scene {
 			this.shakeCam(500, 0.006);
 			this.tweens.add({ targets: this.miniFinalLabel, scale: 1.4, duration: 200, yoyo: true, repeat: 3 });
 		});
+	}
+
+	/** Primera fila de la caverna del vistazo, o -1 (solo en el mundo 1 y con el guardián ya fijado). */
+	private glimpseRow() { return this.world === 1 && this.finalRow >= 0 ? this.finalRow - GLIMPSE_BEFORE : -1; }
+
+	/** Cada frame: arma el vistazo cuando está por asomar, lo mueve con el terreno y lo borra al salir por arriba. */
+	private updateGlimpse(time: number, cam: number) {
+		const row = this.glimpseRow();
+		if (row < 0 || this.glimpseDone) return;
+		const y = row * T - cam;
+		if (y > UI_Y + GLIMPSE_CRACKS[0] * T) return;
+		if (y + (GLIMPSE_ROWS + 1) * T < 0) { this.glimpse?.root.destroy(); this.glimpse = undefined; this.glimpseDone = true; return; }
+		const gl = this.glimpse ??= this.buildGlimpse();
+		gl.root.setY(y);
+		const beat = 0.5 + 0.5 * Math.sin(time / 420);
+		gl.glows.forEach((o, i) => o.setAlpha(0.55 + 0.45 * Math.sin(time / 420 + i * 1.7) ** 2));
+		gl.beasts.forEach((o, i) => o.setScale(o.getData("s") * (1 + 0.012 * Math.sin(time / 600 + i)), o.getData("s") * (1 + 0.03 * Math.sin(time / 600 + i))));
+		gl.light.setAlpha(0.22 + 0.12 * beat);
+		// la broca rompe el techo: retumba y el guardián ruge
+		if (!gl.open && y < TIP_Y) {
+			gl.open = true;
+			if (y > TIP_Y - GLIMPSE_ROWS * T) {
+				this.shakeCam(450, 0.006); sfx.play("bossSummon");
+				gl.embers.start();
+				this.tweens.add({ targets: gl.flash, alpha: { from: 0.75, to: 0 }, duration: 700, ease: "Cubic.easeOut" });
+			}
+		}
+	}
+
+	private buildGlimpse(): Glimpse {
+		const th = worldTheme(this.world + 1), hot = 0xff7a2a;
+		const css = (c: number, a = 1) => `rgba(${c >> 16},${(c >> 8) & 255},${c & 255},${a})`;
+		const P = GLIMPSE_PX, w = Math.ceil(VW / P), h = GLIMPSE_ROWS * T / P;
+		// perfil del techo (con estalactitas) y del piso, en píxeles de la textura
+		const tooth = (x: number, n: number, salt: number) => {
+			const c = Math.floor(x / n), k = Math.abs((x % n) / n - 0.5) * 2;   // 0 en el centro del diente, 1 en el borde
+			return (hash(c, salt) % 100) / 100 * (1 - k);
+		};
+		const roof = (x: number) => Math.round(4 + 5 * tooth(x, 9, 11) + 24 * tooth(x + 5, 17, 23) ** 1.4);
+		const floor = (x: number) => Math.round(h - 5 - 5 * tooth(x, 8, 31) - 12 * tooth(x + 3, 21, 47));
+		this.canvasTex("glimpseCave", w, h, ctx => {
+			const sky = ctx.createLinearGradient(0, 0, 0, h);
+			sky.addColorStop(0, css(th.bands[3][1])); sky.addColorStop(0.4, css(th.bands[1][1])); sky.addColorStop(0.75, css(th.bands[1][2])); sky.addColorStop(1, css(th.sky));
+			for (let x = 0; x < w; x++) {
+				const y0 = roof(x), y1 = floor(x);
+				ctx.fillStyle = sky; ctx.fillRect(x, y0, 1, y1 - y0);
+				// montañas lejanas y cercanas
+				const far = Math.round(h * 0.62 - 26 * tooth(x + 9, 46, 61) - 6 * tooth(x, 13, 5)), near = Math.round(h * 0.84 - 20 * tooth(x, 38, 77) - 4 * tooth(x, 7, 9));
+				ctx.fillStyle = css(th.bands[0][1]); ctx.fillRect(x, far, 1, Math.max(0, y1 - far));
+				ctx.fillStyle = css(th.bands[2][0]); ctx.fillRect(x, near, 1, Math.max(0, y1 - near));
+				ctx.fillStyle = css(th.bands[0][2]); ctx.fillRect(x, far, 1, 1);
+				ctx.fillStyle = css(hot); ctx.fillRect(x, near, 1, 1);
+				// ríos de lava que bajan por la montaña cercana
+				if (hash(x, 83) % 13 === 0) { ctx.fillStyle = css(hot); ctx.fillRect(x, near, 1, 4 + hash(x, 3) % 12); ctx.fillStyle = css(0xffd060); ctx.fillRect(x, near, 1, 2); }
+				// borde roto del hueco: roca oscura con filo de luz
+				ctx.fillStyle = "#0b0605"; ctx.fillRect(x, y0 - 3, 1, 3); ctx.fillRect(x, y1, 1, 3);
+				ctx.fillStyle = css(th.bands[2][1]); ctx.fillRect(x, y0, 1, 2);
+				ctx.fillStyle = css(hot, 0.8); ctx.fillRect(x, y0 + 2, 1, 1);
+			}
+		});
+		this.canvasTex("glimpseCrack", 40, 26, ctx => {
+			for (const [c, t] of [[0xa02a10, 3], [hot, 2], [0xffe08a, 1]] as const) {
+				ctx.fillStyle = css(c);
+				let y = 13;
+				for (let x = 2; x < 38; x++) {
+					if (x % 3 === 0) y += (hash(x, 19) % 5) - 2;
+					y = Phaser.Math.Clamp(y, 5, 20);
+					const t2 = x < 6 || x > 33 ? 1 : t;
+					ctx.fillRect(x, y - (t2 >> 1), 1, t2);
+					if (x % 11 === 6 && t < 3) for (let k = 1, sg = x % 2 ? 1 : -1; k <= 2 + t * 2; k++) ctx.fillRect(x + k, y + sg * k, 1, 1);   // ramita en diagonal
+				}
+			}
+		});
+		const root = this.add.container(0, 0).setDepth(GLIMPSE_DEPTH);
+		const glows: Phaser.GameObjects.Image[] = [], beasts: Phaser.GameObjects.Image[] = [];
+		GLIMPSE_CRACKS.forEach((m, i) => {
+			for (const side of [-1, 1]) {
+				const im = this.add.image(W / 2 + side * (200 + 26 * i), -m * T + side * 24, "glimpseCrack").setScale(4 + i * 0.8).setFlipX(side < 0).setAngle(side * 12);
+				root.add(im); glows.push(im);
+			}
+		});
+		root.add(this.add.image(VX, 0, "glimpseCave").setOrigin(0, 0).setScale(P));
+		const H0 = GLIMPSE_ROWS * T;
+		const light = this.add.image(W / 2, H0 * 0.7, "softGlow").setTint(hot).setBlendMode(Phaser.BlendModes.ADD).setScale(9, 5);
+		root.add(light);
+		// en la penumbra: el guardián a la izquierda (a los lados del taladro se ve siempre) y los dos enemigos a la derecha
+		const beast = (tex: string, x: number, y: number, s: number, tint: number) => {
+			if (!this.textures.exists(tex)) return;
+			const body = this.add.image(x, y, tex).setTint(tint), parts = [body];
+			const key = `glimpse_${tex}`, src = this.textures.get(tex).getSourceImage() as HTMLImageElement;
+			// encima, solo lo encendido del dibujo (ojos y grietas); el gólem es dorado entero: queda en penumbra
+			if (tex !== ROCK_GOLEM_TEX) this.canvasTex(key, src.width, src.height, ctx => {
+				ctx.drawImage(src, 0, 0);
+				const d = ctx.getImageData(0, 0, src.width, src.height), a = d.data;
+				for (let i = 0; i < a.length; i += 4) if (!(a[i] > 200 && a[i + 1] > 70 && a[i + 2] < 110 && a[i] - a[i + 2] > 110)) a[i + 3] = 0;
+				ctx.putImageData(d, 0, 0);
+			});
+			if (tex !== ROCK_GOLEM_TEX) { const lit = this.add.image(x, y, key); parts.push(lit); glows.push(lit); }
+			for (const o of parts) { o.setOrigin(0.5, 1).setScale(s).setData("s", s); root.add(o); beasts.push(o); }
+		};
+		beast(SHEET_TEX("escarabajoBrasaRoca"), 640, H0 * 0.55, 0.62, 0x5a4038);
+		beast(ROCK_VOLCANO_TEX, 128, H0 * 0.8, 1.9, 0x54403c);
+		beast(ROCK_GOLEM_TEX, 596, H0 * 0.93, 0.95, 0x7a5a48);
+		const embers = this.add.particles(0, 0, "px", {
+			x: { min: VX, max: VX + VW }, y: { min: H0 * 0.4, max: H0 - 30 }, speedY: { min: -90, max: -30 }, speedX: { min: -20, max: 20 },
+			lifespan: 1800, alpha: { start: 1, end: 0 }, scale: { min: 0.5, max: 1.2 }, tint: [0xffd060, hot, 0xff4a1a],
+			blendMode: Phaser.BlendModes.ADD, frequency: 45, emitting: false
+		});
+		const flash = this.add.rectangle(VX, 0, VW, H0, 0xffd0a0).setOrigin(0, 0).setAlpha(0);
+		root.add([embers, flash]);
+		return { root, glows, beasts, light, embers, flash, open: false };
 	}
 
 	/** Jefe final: roca gigante que tapa el canal. Usa las mismas reglas que un jefe rojo. */
