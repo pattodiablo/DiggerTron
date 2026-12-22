@@ -35,6 +35,7 @@ export interface DigSnapshot {
 	laser: number;                      // carga del mega láser 0..1 (-1 = aún no apareció en este mundo)
 	motor?: number;                     // nivel del motor (tamaño de la broca); falta en partidas de antes del 22 dic
 	bit?: number;                       // vida de la broca 0..1 (falta en guardados viejos = nueva)
+	lockBank?: number;                  // monedas que traía al empezar el mundo (precio de los candados); falta antes del 22 dic
 }
 
 export interface CarrySnapshot {
@@ -87,6 +88,7 @@ function sanitizeDig(d: any, L: Limits): DigSnapshot | null {
 		laser: isNum(d.laser) && d.laser >= 0 ? Math.min(1, d.laser) : -1,
 		bit: isNum(d.bit) ? clamp(d.bit, 0, 1) : 1,
 		motor: isNum(d.motor) ? clamp(d.motor, 0, L.gemTypes) : undefined,
+		lockBank: isNum(d.lockBank) ? Math.max(0, d.lockBank) : undefined,
 	};
 }
 

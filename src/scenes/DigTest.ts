@@ -564,6 +564,16 @@ const FINAL_HP_MUL = 6;             // × vida de un jefe rojo en ese metro
 const FINAL_ARMOR = 0.3;
 const WORLD_HP_GROWTH = 1.6;        // × vida de las rocas por cada mundo
 const WORLD_PRICE_GROWTH = 1.6;     // × precio de los candados por cada mundo (igual que las monedas; con ×2 los candados terminaban costando más que todo un mundo)
+// Candados más caros en los mundos altos (Pat, 22 dic: "llego con harta plata y desbloqueo todos de una sola").
+// 1) Siguen la curva de dificultad: dentro de cada planeta cada mundo los encarece LOCK_CURVE más (1.º ×1, 2.º ×1,1,
+//    3.º ×1,2, 4.º ×1,3, Corazón ×1,4). El mundo 1 queda igual.
+// 2) Responden al ahorro: desde el mundo 2, lo que el jugador trae al empezar por encima de LOCK_SAVINGS_FREE × lo que
+//    cuestan los candados se suma en parte (LOCK_SAVINGS) al precio, repartido entre los candados. Así puede abrir de una
+//    los más baratos, pero no todos: el guardián sigue saliendo después de excavar un rato.
+const LOCK_CURVE = 0.1;
+const LOCK_SAVINGS = 0.85;
+const LOCK_SAVINGS_FREE = 0.5;
+const LOCK_SUM = LOCK_PRICE.reduce((a, b) => a + b, 0);
 const WORLD_KEEP_SLOTS = 7;         // gemas del tablero que pasan al mundo siguiente (las mejores)
 interface Glimpse {
 	root: Phaser.GameObjects.Container; light: Phaser.GameObjects.Image; flash: Phaser.GameObjects.Rectangle;
@@ -1156,6 +1166,7 @@ export default class DigTest extends Phaser.Scene {
 	private bossLockAt = 0;                                    // cuándo se transformó (para la animación)
 	private bossLockWait = false;                              // transformación programada
 	private skullFlying = false;                               // la calavera va del candado al minimapa: la del minimapa espera a que llegue
+	private lockBank = 0;                                      // monedas que traía al empezar el mundo (encarecen los candados; ver LOCK_SAVINGS)
 	private lockBreaking = -1;                                 // casillero que se está rompiendo solo (regalo)
 
 	// HUD / debug
@@ -1301,6 +1312,7 @@ export default class DigTest extends Phaser.Scene {
 			}
 		}
 		this.coins = save.get().coins;   // las monedas se guardan entre partidas (y la tienda las gasta)
+		this.lockBank = resume ? resume.lockBank ?? 0 : this.coins;   // ahorro al entrar al mundo (al retomar, el guardado)
 		this.resumeFrom = -1; this.resumeRock = null; this.lastSaveAt = 0; this.giftAt = 0;
 		if (resume) this.applyResume(resume);
 
@@ -1503,7 +1515,7 @@ export default class DigTest extends Phaser.Scene {
 			mods: this.boardMods.map(m => m && !m.active ? { kind: m.kind, tier: m.tier } : null),
 			finalRow: this.finalRow, rock, tapsDone: this.tapsDone,
 			laser: this.laserOn ? this.laserCharge : -1,
-			bit: this.bitHp, motor: this.motorLv,
+			bit: this.bitHp, motor: this.motorLv, lockBank: this.lockBank,
 		} };
 	}
 
@@ -2764,7 +2776,10 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Precio de un candado en el mundo actual. */
 	private lockPrice(i: number) {
-		return round2(LOCK_PRICE[i] * Math.pow(WORLD_PRICE_GROWTH, econPow(this.world)));   // sigue a las monedas (econPow), no a la vida de las rocas   // 2 cifras: en pantalla "60K", no "60,4K"
+		// sigue a las monedas (econPow) y a la curva del planeta (LOCK_CURVE), no a la vida de las rocas
+		const k = Math.pow(WORLD_PRICE_GROWTH, econPow(this.world)) * (1 + LOCK_CURVE * worldLevel(this.world));
+		const extra = this.world > 1 ? LOCK_SAVINGS * Math.max(0, this.lockBank - LOCK_SAVINGS_FREE * LOCK_SUM * k) : 0;   // parte del ahorro traído
+		return round2(LOCK_PRICE[i] * (k + extra / LOCK_SUM));   // 2 cifras: en pantalla "60K", no "60,4K"
 	}
 
 	/** Gasta la carga de la gema del núcleo según la palanca. */

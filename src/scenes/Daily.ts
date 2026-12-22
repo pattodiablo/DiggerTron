@@ -15,6 +15,7 @@
 
 import { store } from "./Store";
 import { adReward, round2 } from "./Upgrades";
+import { econPow } from "./Eras";
 
 const KEY = "diggertron.daily.v1";
 const H = 3600 * 1000;
@@ -57,8 +58,9 @@ function read(): DailyData | null {
 
 function write() { if (data) try { store.setJson(KEY, data); } catch { /* */ } }
 
-/** Ingreso aproximado de un mundo (ver la economía en Upgrades.ts). */
-const worldIncome = (world: number) => 900 * Math.pow(1.6, Math.max(0, world - 1));
+/** Ingreso aproximado de un mundo (ver la economía en Upgrades.ts): sigue a econPow, como las monedas de las rocas.
+ *  (Antes subía ×1,6 por mundo entero: en el mundo 17 la ausencia daba ~3 veces lo que se junta en un mundo.) */
+const worldIncome = (world: number) => 900 * Math.pow(1.6, econPow(world));
 
 export const daily = {
 	/**
