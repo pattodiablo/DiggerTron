@@ -7,7 +7,6 @@ import { ArtLoader } from "./scenes/LazyArt";
 import DigTest from "./scenes/DigTest";
 import Garage from "./scenes/Garage";
 import Demo from "./scenes/Demo";
-import EasyOffer from "./scenes/EasyOffer";
 import { loadGameFonts } from "./scenes/Fonts";
 import { poki } from "./scenes/Poki";
 import { GAME_H, VIEW_W, WIDE, fitViewW } from "./scenes/Screen";
@@ -59,7 +58,7 @@ window.addEventListener('load', async function () {
 			mode: Phaser.Scale.ScaleModes.FIT,
 			autoCenter: Phaser.Scale.Center.CENTER_BOTH
 		},
-		scene: [Boot, Preload, Level, Garage, DigTest, Demo, EasyOffer, ArtLoader]
+		scene: [Boot, Preload, Level, Garage, DigTest, Demo, ArtLoader]
 	});
 
 	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);

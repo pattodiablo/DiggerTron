@@ -20,7 +20,6 @@ export interface DemoData {
 	id: DemoId;
 	veh: string;       // textura del vehículo (broca y pintura equipadas)
 	gems: string[];    // texturas de gema: [nivel 1, nivel 2, nivel 3]
-	tapMerge?: boolean;   // "merge": modo fácil (la manito toca la gema y salta sola) en vez de arrastrar
 	onClose?: (skipAll: boolean) => void;   // skipAll: tocó "saltar" (no mostrar más tarjetas)
 }
 
@@ -342,7 +341,7 @@ export default class Demo extends Phaser.Scene {
 		this.demoJoin(h, 3000, b, c, g2, g3, () => level(c, 2, 0.6));
 	}
 
-	/** La manito une la gema de `a` con la de `b` (tocándola o arrastrándola, según el modo) en el instante `t`. */
+	/** La manito une la gema de `a` con la de `b` (la toca y salta sola) en el instante `t`. */
 	private demoJoin(h: Phaser.GameObjects.Image, t: number, a: ReturnType<Demo["slot"]>, b: ReturnType<Demo["slot"]>, from: string, to: string, done: () => void) {
 		const sc = (k: string) => 64 / Math.max(this.textures.getFrame(k).width, 1);
 		this.at(t, () => {
@@ -358,16 +357,14 @@ export default class Demo extends Phaser.Scene {
 			this.stage.bringToTop(h);
 			const ring = this.put(this.add.circle(a.x, a.y, 26).setStrokeStyle(5, 0xfff2a8, 1));
 			this.tw({ targets: ring, scale: 2, alpha: 0, duration: 350, onComplete: () => ring.destroy() });
-			const tap = !!this.d.tapMerge, ms = tap ? 420 : 650, hop = { t: 0 };
-			if (tap) this.tw({ targets: h, scale: 1.15, alpha: 0, duration: 260, delay: 60 });
-			this.tw({ targets: hop, t: 1, duration: ms, ease: "Sine.easeInOut",
+			const hop = { t: 0 };
+			this.tw({ targets: h, scale: 1.15, alpha: 0, duration: 260, delay: 60 });
+			this.tw({ targets: hop, t: 1, duration: 420, ease: "Sine.easeInOut",
 				onUpdate: () => {
-					gem.setPosition(a.x + (b.x - a.x) * hop.t, a.y + (b.y - a.y) * hop.t - (tap ? Math.sin(hop.t * Math.PI) * 45 : 0));
-					if (!tap) h.setPosition(gem.x, gem.y + 4);
+					gem.setPosition(a.x + (b.x - a.x) * hop.t, a.y + (b.y - a.y) * hop.t - Math.sin(hop.t * Math.PI) * 45);
 				},
 				onComplete: () => {
 					gem.destroy();
-					if (!tap) this.tw({ targets: h, scale: 1.15, alpha: 0, duration: 220 });
 					b.img!.setTexture(to).setScale(sc(to) * 0.4);
 					this.tw({ targets: b.img, scale: sc(to) * 1.15, duration: 280, ease: "Back.easeOut" });
 					const flash = this.put(this.add.circle(b.x, b.y, 40, 0xffffff, 0.9).setBlendMode(Phaser.BlendModes.ADD));
