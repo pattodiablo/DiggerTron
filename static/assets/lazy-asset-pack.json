@@ -384,6 +384,11 @@
                 "url": "assets/jefes/donaArcoiris.png",
                 "type": "image",
                 "key": "rk_donaArcoiris"
+            },
+            {
+                "url": "assets/jefes/tortaArcoiris.png",
+                "type": "image",
+                "key": "rk_tortaArcoiris"
             }
         ]
     },

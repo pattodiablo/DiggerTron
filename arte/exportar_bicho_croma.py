@@ -4,6 +4,7 @@ Quita el verde croma de un bicho de Pat (pixel art) y lo deja a su resolución d
 Uso (desde la raíz): python3 arte/exportar_bicho_croma.py arte/escarabajoBrasa.png static/assets/bichos/escarabajoBrasa.png [DOWN] [ANCHO]
 DOWN: tamaño aproximado de cada "píxel" del dibujo en la imagen (por defecto 8).
 STRICT=1 (variable de entorno): quita también el vapor o humo verdoso semitransparente.
+BG=r,g,b (variable de entorno): fondo verde claro u otro tono, recorta por distancia a ese color.
 KEEP_GREEN=1 (variable de entorno): no apaga los verdes del dibujo (hojas, tallos), solo el borde.
 ANCHO: si se da, reduce al final a ese ancho (el escarabajo brasa va a 66 px, como bug.png). Requiere Pillow y numpy.
 """
@@ -20,6 +21,10 @@ alpha = np.clip((110 - green) / 60, 0, 1)
 KEEP = os.environ.get("KEEP_GREEN") == "1"   # arte con verdes propios (hojas): solo se limpia el borde
 if os.environ.get("STRICT") == "1": alpha = np.clip((45 - green) / 30, 0, 1)   # vapor/humo semitransparente: fuera
 if KEEP: alpha = np.clip((150 - green) / 50, 0, 1)
+BG = os.environ.get("BG")   # "r,g,b": fondo verde de otro tono; se recorta por distancia a ese color
+if BG:
+    bg = np.array([float(v) for v in BG.split(",")])
+    alpha = np.clip((np.sqrt(((a - bg) ** 2).sum(-1)) - 35) / 35, 0, 1)
 g2 = np.where((alpha < 1) | ((green > 25) & (not KEEP)), np.minimum(g, np.maximum(r, b) + 8), g)
 rgb = np.stack([r, g2, b], -1)
 H, W = alpha.shape

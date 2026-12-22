@@ -438,6 +438,7 @@ export class RockBossFx {
 			sheet("charcoChocolate", 13, 470),
 			sheet("frutillaRobot", 14, 440),
 			sheet("reyCacao", 15, 400),
+			sheet("tortaArcoiris", 16, 420),
 			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
