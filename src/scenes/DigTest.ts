@@ -745,7 +745,12 @@ const TIER_AT = [0.66, 0.33];
 // Gema incrustada (Pat, 22 dic): contra un guardián, sin pares en el tablero, le aparece una gema brillando en el cuerpo
 // (siempre pareja de una que ya tenés). Forzando la palanca salta al tablero; si nadie fuerza, cae sola al rato.
 // Con el tablero lleno no hay dónde ponerla: al salir se une directo con su pareja (embedFuse).
-const EMBED_WAIT_S = 3, EMBED_PULL_S = 0.5, EMBED_AUTO_S = 9, EMBED_HINTS = 3;                   // torta arcoíris: se cae un piso y suelta 2 gemas
+const EMBED_WAIT_S = 3, EMBED_PULL_S = 0.5, EMBED_AUTO_S = 9, EMBED_HINTS = 3;
+// Forzar arranca gemas (Pat, 22 dic: "que salgan gemas cuando subo la palanca"): contra un jefe rojo o un guardián,
+// cada FORCE_GEM_S de palanca forzada salta una gema del punto de contacto al tablero (pareja de la más baja que tenés),
+// hasta FORCE_GEM_MAX por pelea (jefe rojo / guardián). El sobrecalentamiento ya limita cuánto se puede forzar.
+const FORCE_GEM_S = 1.4;
+const FORCE_GEM_MAX = [2, 5];                   // torta arcoíris: se cae un piso y suelta 2 gemas
 // ---------- Mundo 3 "Cuevas de Cristal": reina de cristal (guardián, arte de Pat) ----------
 // La protege un escudo de facetas de cristal: mientras quede alguna, todo (salvo el láser) le hace QUEEN_SHIELD_ARMOR
 // de lo normal. Cada fusión rompe una faceta (en vez de los drones). Sin escudo, el mega láser le pega doble.
@@ -1031,6 +1036,7 @@ export default class DigTest extends Phaser.Scene {
 	private embed: { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Arc; type: number; t: number; pull: number; ox: number } | null = null;
 	private noPairT = 0;
 	private embedHints = 0;
+	private forceGem = { r: null as Rock | null, t: 0, n: 0 };
 	/** Truco del enemigo de turno (ver "Trucos de los enemigos"). */
 	private trick = { r: null as Rock | null, t: 0, next: 0, phase: 0, n: 0, fx: null as Phaser.GameObjects.Arc | null };
 	private lavaT = 0;
@@ -1280,7 +1286,7 @@ export default class DigTest extends Phaser.Scene {
 		this.leverTouchAt = 0; this.autoLv = -1; this.autoRock = null; this.autoIgnoreRock = null; this.autoArrow = undefined; this.autoGlow = undefined; this.autoUp = false; this.buffRaised = false; this.greenSlamRock = null; this.greenHandAt = 0;
 		this.drag = null; this.magnetTo = -1; this.gemsWithoutPair = 0; this.crushTaught = false; this.stuckMs = 0; this.crusherHot = false; this.crusherSpin = 0;
 		this.boostMs = 0; this.autoCoreWait = 0; this.hiddenSlots = new Set(); this.lastCoreType = 0;
-		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.boardGrab = Array(SLOTS).fill(null); this.grabUntil = Array(SLOTS).fill(0); this.trick = { r: null, t: 0, next: 0, phase: 0, n: 0, fx: null }; this.embed = null; this.noPairT = 0; this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
+		this.worldBugs = []; this.boardLava = Array(SLOTS).fill(null); this.boardGrab = Array(SLOTS).fill(null); this.grabUntil = Array(SLOTS).fill(0); this.trick = { r: null, t: 0, next: 0, phase: 0, n: 0, fx: null }; this.embed = null; this.noPairT = 0; this.forceGem = { r: null, t: 0, n: 0 }; this.lavaT = 0; this.queen = null; this.crab = null; this.heart = null; this.boardBugs = Array(SLOTS).fill(null); this.boardRepairs = Array(SLOTS).fill(null); this.bugTipShown = false; this.bugsThisWorld = 0; this.rescueWait = 0;
 		this.boardMods = Array(MOD_SLOTS).fill(null); this.modTipShown = false; this.drillBuffMs = 0;
 		this.rocks = []; this.decor = []; this.lastRockRow = 0; this.nextBossRow = this.world === 1 ? FIRST_BOSS_W1 : RED_FROM; this.noGemRows = new Set(); this.coins = 0; this.coinShown = 0; this.rockScanRow = -1; this.rockForecast = { key: -2, list: [] }; this.miniLabels = []; this.grinding = false;
 		this.heat = 0; this.overheatMs = 0;
@@ -5992,6 +5998,7 @@ export default class DigTest extends Phaser.Scene {
 	/** Gema incrustada en el guardián cuando no quedan pares (ver EMBED_*). */
 	private updateEmbed(dt: number, time: number) {
 		const r = this.blockingRock();
+		this.updateForceGems(r ?? null, dt);
 		const fighting = !!r && !!r.final && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive;
 		const e = this.embed;
 		if (!fighting) {
@@ -6030,17 +6037,44 @@ export default class DigTest extends Phaser.Scene {
 		if (e.pull >= EMBED_PULL_S || e.t >= EMBED_AUTO_S) this.popEmbed();
 	}
 
-	/** La gema incrustada salta al tablero (si no hay lugar, espera). */
-	private popEmbed() {
-		const e = this.embed!;
+	/** Forzando contra un jefe rojo o un guardián, salta una gema cada FORCE_GEM_S (ver FORCE_GEM_*). */
+	private updateForceGems(r: Rock | null, dt: number) {
+		const big = !!r && (r.red || !!r.final) && this.inContact(r) && !this.exiting && !this.towing && !this.laserDive && !this.laserBurning;
+		if (!big) return;
+		const F = this.forceGem;
+		if (F.r !== r) { F.r = r; F.t = 0; F.n = 0; }
+		if (this.forceK <= 0.3 || this.embed || this.drag) return;
+		const tip = this.tipPos;
+		if (Math.random() < dt * 18) this.sparkFx.explode(1, tip.x + Phaser.Math.Between(-30, 30), tip.y + 6);   // chorro de chispas
+		if (F.n >= FORCE_GEM_MAX[r!.final ? 1 : 0]) return;
+		F.t += dt;
+		if (F.t < FORCE_GEM_S) return;
+		F.t = 0;
+		const mine = this.tokens.slice(0, SLOTS).filter((t): t is Token => !!t && t.color + 1 < GEM_TYPES.length);
+		const type = mine.length ? Math.min(...mine.map(t => t.color)) : this.pickGemType(Math.max(r!.row, 2));
+		if (this.freeSlot() < 0 && this.embedTwin(type) < 0) return;   // sin lugar ni pareja: espera
+		F.n++;
+		const x = tip.x + Phaser.Math.Between(-40, 40), y = Math.min(tip.y + 20, UI_Y - 40);
+		const glow = this.add.circle(x, y, 30, lvColor(type), 0.55).setDepth(47).setBlendMode(Phaser.BlendModes.ADD);
+		const img = this.add.image(x, y, gemKey(type)).setDepth(48).setScale(0.85);
+		this.chunkFx.explode(8, x, y); this.sparkFx.explode(12, x, y);
+		this.bossFx.hit(r!.img, 1);
+		const e = { img, glow, type, t: 0, pull: 0, ox: 0 };
+		this.tweens.add({ targets: [img, glow], y: y - 70, duration: 180, ease: "Quad.easeOut", onComplete: () => {
+			if (this.scene.isActive()) this.popEmbed(e); else { img.destroy(); glow.destroy(); }
+		} });
+	}
+
+	/** La gema incrustada (o una arrancada forzando) salta al tablero; sin lugar, se une con su pareja o espera. */
+	private popEmbed(e = this.embed!) {
 		const slot = this.freeSlot();
 		if (slot < 0) {
 			const twin = this.embedTwin(e.type);
-			if (twin < 0) { e.pull = 0; e.t = EMBED_AUTO_S - 1; return; }
-			this.embedFuse(e, twin);
-			return;
+			if (twin >= 0) { this.embedFuse(e, twin); return; }
+			if (e === this.embed) { e.pull = 0; e.t = EMBED_AUTO_S - 1; return; }
+			e.img.destroy(); e.glow.destroy(); return;   // la arrancada se perdió el lugar: se deshace
 		}
-		this.embed = null;
+		if (e === this.embed) this.embed = null;
 		this.tokens[slot] = { color: e.type, charge: 1 };
 		this.hiddenSlots.add(slot);
 		this.updateSlots();
@@ -6064,7 +6098,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** Tablero lleno: la gema incrustada vuela a su pareja y se funden (cuenta como fusión del juego, no del jugador). */
 	private embedFuse(e: { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Arc; type: number }, twin: number) {
-		this.embed = null;
+		if (e === this.embed) this.embed = null;
 		const sr = this.slotRect(twin);
 		sfx.play("gem");
 		this.chunkFx.explode(10, e.img.x, e.img.y);
