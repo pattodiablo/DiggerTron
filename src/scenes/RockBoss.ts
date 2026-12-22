@@ -415,7 +415,7 @@ export class RockBossFx {
 			sheet("chispaChocolate", 13, 220), sheet("copaHelado", 13, 260),
 			sheet("frutillaOjo", 14, 220), sheet("reinaMerengue", 14, 270),
 			sheet("cerezaBomba", 15, 220), sheet("cuervoCaramelo", 15, 220),
-			sheet("donaArcoiris", 16, 270),
+			sheet("donaArcoiris", 16, 270), sheet("gotaGlaseado", 16, 200),
 		];   // sin filtrar: el arte de otros mundos llega después (LazyArt.ts); pick() solo elige los que ya están
 		// guardianes: uno por puesto de la vuelta (0–11) y el Corazón del planeta (12, mundo 13)
 		this.finals = [

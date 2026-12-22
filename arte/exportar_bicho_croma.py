@@ -4,6 +4,7 @@ Quita el verde croma de un bicho de Pat (pixel art) y lo deja a su resolución d
 Uso (desde la raíz): python3 arte/exportar_bicho_croma.py arte/escarabajoBrasa.png static/assets/bichos/escarabajoBrasa.png [DOWN] [ANCHO]
 DOWN: tamaño aproximado de cada "píxel" del dibujo en la imagen (por defecto 8).
 STRICT=1 (variable de entorno): quita también el vapor o humo verdoso semitransparente.
+FILL="x,y;…" (variable de entorno): el fondo se rellena desde las esquinas (y esos puntos, p. ej. huecos cerrados) hasta el contorno; para verdes del dibujo iguales al fondo.
 BG=r,g,b (variable de entorno): fondo verde claro u otro tono, recorta por distancia a ese color.
 KEEP_GREEN=1 (variable de entorno): no apaga los verdes del dibujo (hojas, tallos), solo el borde.
 ANCHO: si se da, reduce al final a ese ancho (el escarabajo brasa va a 66 px, como bug.png). Requiere Pillow y numpy.
@@ -18,9 +19,18 @@ a = np.asarray(Image.open(src).convert("RGB")).astype(np.float32)
 r, g, b = a[..., 0], a[..., 1], a[..., 2]
 green = g - np.maximum(r, b)
 alpha = np.clip((110 - green) / 60, 0, 1)
-KEEP = os.environ.get("KEEP_GREEN") == "1"   # arte con verdes propios (hojas): solo se limpia el borde
+KEEP = os.environ.get("KEEP_GREEN") == "1" or os.environ.get("FILL") is not None   # verdes propios (hojas, franjas): solo se limpia el borde
 if os.environ.get("STRICT") == "1": alpha = np.clip((45 - green) / 30, 0, 1)   # vapor/humo semitransparente: fuera
-if KEEP: alpha = np.clip((150 - green) / 50, 0, 1)
+if KEEP and os.environ.get("FILL") is None: alpha = np.clip((150 - green) / 50, 0, 1)
+FILL = os.environ.get("FILL")   # "x,y;x,y": fondo = relleno desde las esquinas (y estos puntos) hasta el contorno oscuro
+if FILL is not None:
+    from PIL import ImageDraw
+    im0 = Image.open(src).convert("RGB")
+    Wd, Hd = im0.size
+    seeds = [(1, 1), (Wd - 2, 1), (1, Hd - 2), (Wd - 2, Hd - 2)] + [tuple(int(v) for v in p.split(",")) for p in FILL.split(";") if p]
+    for p in seeds: ImageDraw.floodfill(im0, p, (255, 0, 255), thresh=70)
+    f = np.asarray(im0)
+    alpha = np.where((f[..., 0] == 255) & (f[..., 1] == 0) & (f[..., 2] == 255), 0.0, 1.0)
 BG = os.environ.get("BG")   # "r,g,b": fondo verde de otro tono; se recorta por distancia a ese color
 if BG:
     bg = np.array([float(v) for v in BG.split(",")])

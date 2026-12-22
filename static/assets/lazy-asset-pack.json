@@ -386,6 +386,11 @@
                 "key": "rk_donaArcoiris"
             },
             {
+                "url": "assets/jefes/gotaGlaseado.png",
+                "type": "image",
+                "key": "rk_gotaGlaseado"
+            },
+            {
                 "url": "assets/jefes/tortaArcoiris.png",
                 "type": "image",
                 "key": "rk_tortaArcoiris"
