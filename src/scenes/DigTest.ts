@@ -295,6 +295,12 @@ const HARD_PLATE_S = 8;             // s moliendo para arrancar una placa sin fu
 const HARD_MAX = 3;                 // placas como máximo
 const HARD_STEP = 0.7;              // niveles de motor que faltan por cada placa
 const HARD_TOP = [7, 11, 14, 17, 19];   // nivel de motor esperado al final de cada mundo del planeta
+const HARD_MAX_LATER = 2;           // …desde el mundo 2 (a quien casi no fusiona, 3 placas por roca lo frenaban demasiado)
+// Aguante de los jefes rojos desde el mundo 2 (no el guardián): sin esto, quien fusiona mucho los rompía en 3 s al final de
+// cada planeta. Crece con la raíz de lo que su motor supera a BOSS_REF del nivel esperado: fusionar más sigue siendo más rápido.
+const BOSS_REF = 0.7;
+const BOSS_TOUGH_MAX = 2.2;
+const BOSS_BASE: Record<number, number> = { 2: 0.6 };   // por paisaje (themeIdx): los de Cuevas de Cristal se protegen y tardaban el doble que el resto
 const HARD_GIFT_S = 2;              // apoyado sin ninguna pareja en el tablero: la roca suelta una gema gemela cada tantos s
 const HARD_REACH = 420;             // px: una fusión alcanza a la roca blindada aunque todavía no esté apoyado
 
@@ -815,6 +821,7 @@ interface Rock {
 	touched: boolean; dps: number; dpsText: Phaser.GameObjects.Container;   // avisos con íconos dibujados (♨▼ / ▼▼)
 	red: boolean; green: boolean; scale: number; warned?: boolean; dropAt: number;
 	final?: boolean; crackScale?: number;   // jefe final (guardián del mundo)
+	tough?: number;   // jefe rojo: × vida por bossTough (no cambia las monedas que suelta)
 	plates?: number; plateImgs?: Phaser.GameObjects.Image[];   // roca blindada: placas al nacer (hp y maxHp se miden en placas) y las que quedan
 	introCoins?: number;                    // roca del arranque (mundo 1): monedas fijas, más que una roca normal
 }
@@ -2019,11 +2026,21 @@ export default class DigTest extends Phaser.Scene {
 		return row >= ROCK_FROM && HARD_BEFORE.includes(st.nextBoss - row);
 	}
 
+	/** Nivel de motor esperado a esta altura del mundo. */
+	private motorNeed(row: number) {
+		const i = Math.min(HARD_TOP.length - 1, worldLevel(this.world));
+		return Phaser.Math.Linear(i > 0 ? HARD_TOP[i - 1] : 0.6, HARD_TOP[i], Math.min(1, row / 900));
+	}
+
+	/** × vida de un jefe rojo según el motor del jugador (ver BOSS_REF). */
+	private bossTough(row: number) {
+		if (this.world === 1) return 1;
+		return (BOSS_BASE[this.themeIdx()] ?? 1) * Phaser.Math.Clamp(Math.sqrt(corePower(this.motorLv - this.motorNeed(row) * BOSS_REF)), 1, BOSS_TOUGH_MAX);
+	}
+
 	/** Placas con las que nace: según cuánto le falta al motor para este tramo (0 = la broca ya puede: la revienta). */
 	private platesFor(row: number) {
-		const i = Math.min(HARD_TOP.length - 1, worldLevel(this.world));
-		const from = i > 0 ? HARD_TOP[i - 1] : 0.6, need = Phaser.Math.Linear(from, HARD_TOP[i], Math.min(1, row / 900));
-		const n = Phaser.Math.Clamp(Math.ceil((need - this.motorLv) / HARD_STEP), 0, HARD_MAX);
+		const n = Phaser.Math.Clamp(Math.ceil((this.motorNeed(row) - this.motorLv) / HARD_STEP), 0, this.world === 1 ? HARD_MAX : HARD_MAX_LATER);
 		if (this.world === 1 && row === HARD_W1[0]) return 2;   // la primera siempre enseña
 		return Math.max(n, row % 2);                            // con motor de sobra, más o menos la mitad igual trae una placa
 	}
@@ -4835,9 +4852,10 @@ export default class DigTest extends Phaser.Scene {
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const intro = this.world === 1 ? INTRO_ROCKS.find(r => r.row === row && !red) : undefined;
 		const firstBoss = red && this.world === 1 && row === FIRST_BOSS_W1;
-		const hp = rockHp(row) * (red ? RED_HP_MUL : 1) * this.worldHp() * (intro ? Math.max(0.05, intro.hpMul) : 1) * (firstBoss ? FIRST_BOSS_HP_W1 : 1);
+		const tough = red ? this.bossTough(row) : 1;
+		const hp = rockHp(row) * (red ? RED_HP_MUL * tough : 1) * this.worldHp() * (intro ? Math.max(0.05, intro.hpMul) : 1) * (firstBoss ? FIRST_BOSS_HP_W1 : 1);
 		const dpsText = this.rockWarnIcons(x, -300, 22);
-		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, introCoins: intro?.coins };
+		const rock: Rock = { img, crack, bar, row, x, hp, maxHp: hp, hitT: 0, touched: false, dps: 0, dpsText, red, green: false, scale, dropAt: 1 - BOSS_DROP_STEP, introCoins: intro?.coins, tough };
 		if (hard) this.armorRock(rock);
 		if (intro && intro.hpMul === 0) this.introGlint(img);
 		img.setInteractive({ useHandCursor: true }).on("pointerdown", (p: Phaser.Input.Pointer) => this.tapRock(rock, p.worldX, p.y));
@@ -6809,7 +6827,7 @@ export default class DigTest extends Phaser.Scene {
 			if (Math.random() < p) this.dropRepairGem(cx, cy, true);
 		}
 		// monedas: salen volando y van al contador del HUD
-		const n = r.introCoins ?? Math.max(1, Math.round((3 + Math.floor(r.maxHp / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1) * coinMul(this.world)));
+		const n = r.introCoins ?? Math.max(1, Math.round((3 + Math.floor(r.maxHp / (r.tough ?? 1) / (r.red ? RED_HP_MUL : 1) / 2)) * (r.red ? RED_COIN_MUL : 1) * coinMul(this.world)));
 		// guardián: lluvia caótica (finalCoinBurst); el resto, en montones si son muchas
 		const pieces = r.final ? [] : coinPieces(n);
 		if (r.final) this.finalCoinBurst(cx, cy, n);
