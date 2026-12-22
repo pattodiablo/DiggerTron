@@ -713,7 +713,7 @@ const EYE_CLOSED = 0.75, EYE_OPEN = 1.5;
 const BOMB_FUSE_S = 7;                          // cereza bomba: si nadie fusiona antes, revienta contra el casco
 const BOMB_SELF = 0.22, BOMB_HULL = 0.02;       // fusionando con la mecha prendida le explota a ella (vida) / al casco
 const PUNCH_EVERY: [number, number] = [9, 13]; // frutilla robot: carga un puñetazo
-const PUNCH_WINDUP = 1.5, PUNCH_HULL = 0.025;
+const PUNCH_WINDUP = 1.5, PUNCH_HULL = 0.015;
 const PUNCH_DODGE = 0.35;                       // palanca a esto o menos cuando pega: el puño falla
 const CLAMP_EVERY: [number, number] = [10, 14]; // nave tenaza: agarra la broca (le hace CLAMP_ARMOR) hasta forzar
 const CLAMP_MAX_S = 5, CLAMP_ARMOR = 0.6, CLAMP_FREE = 1.1;   // suelta, un poco más: en promedio, lo mismo
@@ -724,7 +724,7 @@ const WORM_BITE = 0.02;                         // gusano de gomitas: cada fusi�
 const TIER_AT = [0.66, 0.33];
 // Gema incrustada (Pat, 22 dic): contra un guardián, sin pares en el tablero, le aparece una gema brillando en el cuerpo
 // (siempre pareja de una que ya tenés). Forzando la palanca salta al tablero; si nadie fuerza, cae sola al rato.
-// Con el tablero lleno no aparece: primero hay que hacer lugar (la trituradora ya lo señala).
+// Con el tablero lleno no hay dónde ponerla: al salir se une directo con su pareja (embedFuse).
 const EMBED_WAIT_S = 3, EMBED_PULL_S = 0.5, EMBED_AUTO_S = 9, EMBED_HINTS = 3;                   // torta arcoíris: se cae un piso y suelta 2 gemas
 // ---------- Mundo 3 "Cuevas de Cristal": reina de cristal (guardián, arte de Pat) ----------
 // La protege un escudo de facetas de cristal: mientras quede alguna, todo (salvo el láser) le hace QUEEN_SHIELD_ARMOR
@@ -3324,6 +3324,25 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
+	/** La gema del casillero `b` sube de nivel con otra igual que llega con carga `charge`. */
+	private fuseAt(b: number, charge: number) {
+		const t = this.tokens[b]!, next = t.color + 1;
+		this.tokens[b] = { color: next, charge: Math.min(1, charge + t.charge) };   // las cargas se suman (máx. 100 %)
+		this.arriving[b] = 0;   // la carga en camino ya quedó sumada: la gema nueva se ve con toda su energía
+		const discovering = !this.unlocked[next];
+		this.mergedNow = true;
+		this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
+		if (!this.introDemo) tut.mark("merge");   // las fusiones de ejemplo del inicio no cuentan como aprendido
+		if (this.mergeGate) this.time.delayedCall(250, () => this.launchAfterFirstMerge(b));
+		if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
+		else sfx.play("merge", gemStep(next));
+		this.mergeFx(b, next);
+		this.motorGrow(b, next);
+		this.mergeBoost(next, b);
+		this.maybeDropMod(b, next);
+		this.autoCoreWait = discovering ? 2000 : AUTO_CORE_DELAY;   // deja terminar el festejo de gema nueva
+	}
+
 	/** Suelta la gema de `a` en `b`. Devuelve true si algo cambió. */
 	private drop(a: number, b: number): boolean {
 		if (a === CORE || b === CORE) return false;         // el núcleo solo cambia solo
@@ -3348,21 +3367,8 @@ export default class DigTest extends Phaser.Scene {
 				if (this.laserOn) this.time.delayedCall(400, () => this.tapHand(rb.cx, rb.cy));   // tocarla la lleva al láser
 				return false;
 			}
-			this.tokens[b] = { color: next, charge: Math.min(1, ta.charge + tb.charge) };   // las cargas se suman (máx. 100 %)
-			this.tokens[a] = null;
-			this.arriving[a] = 0; this.arriving[b] = 0;   // la carga en camino ya quedó sumada: la gema nueva se ve con toda su energía
-			const discovering = !this.unlocked[next];
-			this.mergedNow = true;
-			this.pairKey = ""; this.pairSince = this.time.now;   // recién fusionó: la ayuda del par vuelve a esperar
-			if (!this.introDemo) tut.mark("merge");   // las fusiones de ejemplo del inicio no cuentan como aprendido
-			if (this.mergeGate) this.time.delayedCall(250, () => this.launchAfterFirstMerge(b));
-			if (next === FINAL_GEM) this.finalFusionFx(b);   // gema final: fusión especial (y aparece el láser)
-			else sfx.play("merge", gemStep(next));
-			this.mergeFx(b, next);
-			this.motorGrow(b, next);
-			this.mergeBoost(next, b);
-			this.maybeDropMod(b, next);
-			this.autoCoreWait = discovering ? 2000 : AUTO_CORE_DELAY;   // deja terminar el festejo de gema nueva
+			this.tokens[a] = null; this.arriving[a] = 0;
+			this.fuseAt(b, ta.charge);
 			return true;
 		}
 
@@ -5942,8 +5948,9 @@ export default class DigTest extends Phaser.Scene {
 			this.noPairT = 0; return;
 		}
 		if (!e) {
-			const mine = this.tokens.slice(0, SLOTS).filter((t): t is Token => !!t && t.color + 1 < GEM_TYPES.length);
-			if (this.hasPair() || !mine.length || this.freeSlot() < 0 || this.drag || this.autoMerge) { this.noPairT = 0; return; }
+			const full = this.freeSlot() < 0;   // sin lugar: solo sirve la pareja de una gema que se pueda fusionar ya
+			const mine = this.tokens.slice(0, SLOTS).filter((t, i): t is Token => !!t && t.color + 1 < GEM_TYPES.length && (!full || this.embedTwin(t.color, i) === i));
+			if (this.hasPair() || !mine.length || this.drag || this.autoMerge) { this.noPairT = 0; return; }
 			this.noPairT += dt;
 			if (this.noPairT < EMBED_WAIT_S) return;
 			this.noPairT = 0;
@@ -5976,7 +5983,12 @@ export default class DigTest extends Phaser.Scene {
 	private popEmbed() {
 		const e = this.embed!;
 		const slot = this.freeSlot();
-		if (slot < 0) { e.pull = 0; e.t = EMBED_AUTO_S - 1; return; }
+		if (slot < 0) {
+			const twin = this.embedTwin(e.type);
+			if (twin < 0) { e.pull = 0; e.t = EMBED_AUTO_S - 1; return; }
+			this.embedFuse(e, twin);
+			return;
+		}
 		this.embed = null;
 		this.tokens[slot] = { color: e.type, charge: 1 };
 		this.hiddenSlots.add(slot);
@@ -5990,6 +6002,35 @@ export default class DigTest extends Phaser.Scene {
 			this.hiddenSlots.delete(slot);
 			this.starFx.explode(10, sr.cx, sr.cy);
 			this.tweens.add({ targets: this.slotFill[slot], scale: GS * 1.2, duration: 120, yoyo: true });
+			this.updateSlots();
+		} });
+	}
+
+	/** Casillero con una gema `type` lista para fusionar (desde `from`), o -1. */
+	private embedTwin(type: number, from = 0) {
+		return this.tokens.findIndex((t, i) => i >= from && i < SLOTS && t?.color === type && this.canDrag(i) && !this.slotBlocked(i) && this.drag?.from !== i);
+	}
+
+	/** Tablero lleno: la gema incrustada vuela a su pareja y se funden (cuenta como fusión del juego, no del jugador). */
+	private embedFuse(e: { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Arc; type: number }, twin: number) {
+		this.embed = null;
+		const sr = this.slotRect(twin);
+		sfx.play("gem");
+		this.chunkFx.explode(10, e.img.x, e.img.y);
+		e.glow.destroy();
+		e.img.setDepth(84);
+		this.tweens.add({ targets: e.img, x: sr.cx, y: sr.cy, scale: GS, angle: 360, duration: 520, ease: "Cubic.easeInOut", onComplete: () => {
+			e.img.destroy();
+			if (this.exiting || this.towing) return;
+			const to = this.tokens[twin]?.color === e.type && this.canDrag(twin) && !this.slotBlocked(twin) && this.drag?.from !== twin ? twin : this.embedTwin(e.type);
+			if (to >= 0) {
+				this.autoMerging = true;
+				this.fuseAt(to, 1);
+				this.autoMerging = false; this.mergedNow = false;
+			} else {   // la pareja se fue mientras volaba: queda en un casillero libre, si hay
+				const slot = this.freeSlot();
+				if (slot >= 0) this.tokens[slot] = { color: e.type, charge: 1 };
+			}
 			this.updateSlots();
 		} });
 	}
