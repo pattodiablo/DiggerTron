@@ -375,6 +375,10 @@ const LOCK_DEMO_HINTS = 4;        // la tarjeta del candado solo sale si ignoró
 // regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
 const FREE_LOCK_MIN = 240000;
 const FREE_LOCK_MAX = 360000;
+// ÚLTIMO CANDADO: abrirlo llama al guardián, así que muestra su calavera (la misma del minimapa) en vez del candado
+const BOSS_LOCK_DELAY = 1300;     // espera a que termine de abrirse el penúltimo antes de transformarse (ms)
+const BOSS_LOCK_POP = 550;        // lo que tarda la calavera en crecer sobre la placa (ms)
+const BOSS_LOCK_SCALE = 2.6;
 const TUT_IDLE = 3000;            // tutorial: sin tocar nada durante este tiempo, la manito vuelve a aparecer
 const TUT_FIRST = 900;            // …y la primera vez de cada paso aparece casi enseguida
 const TUT_MERGE_AFTER_TOUCH = 1400; // fusión sin aprender: tras tocar algo, la manito vuelve a los 1,4 s
@@ -1104,6 +1108,10 @@ export default class DigTest extends Phaser.Scene {
 	private lockCanPrev: boolean[] = [];                       // para el destello cuando un candado pasa a ser comprable
 	private freeLockMs = 0;                                    // tiempo excavando desde el último candado regalado
 	private freeLockGoal = 0;
+	private bossLock = -1;                                     // casillero del último candado, ya con la calavera del guardián (-1 = aún no)
+	private bossLockAt = 0;                                    // cuándo se transformó (para la animación)
+	private bossLockWait = false;                              // transformación programada
+	private skullFlying = false;                               // la calavera va del candado al minimapa: la del minimapa espera a que llegue
 	private lockBreaking = -1;                                 // casillero que se está rompiendo solo (regalo)
 
 	// HUD / debug
@@ -1206,7 +1214,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
 		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];
-		this.lockCanPrev = Array(SLOTS).fill(false); this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
+		this.lockCanPrev = Array(SLOTS).fill(false); this.bossLock = -1; this.bossLockAt = 0; this.bossLockWait = false; this.skullFlying = false; this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = []; this.slotSil = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
@@ -2396,6 +2404,14 @@ export default class DigTest extends Phaser.Scene {
 	private updateLocks(time: number) {
 		const g = this.lockGlowG;
 		g?.clear();
+		if (this.bossLock < 0 && !this.bossLockWait && this.lastLock() >= 0) {
+			this.bossLockWait = true;
+			this.time.delayedCall(BOSS_LOCK_DELAY, () => {
+				this.bossLockWait = false;
+				const i = this.lastLock();
+				if (i >= 0 && i !== this.lockBreaking) this.makeBossLock(i, true);
+			});
+		}
 		for (let i = 0; i < SLOTS; i++) {
 			if (this.slotOpen[i]) { if (this.lockPlates[i]?.visible && !this.tweens.isTweening(this.lockPlates[i])) this.lockPlates[i].setVisible(false); continue; }
 			if (i === this.lockBreaking) continue;
@@ -2405,8 +2421,23 @@ export default class DigTest extends Phaser.Scene {
 			this.lockCoins[i].setAlpha(can ? 1 : 0.6);
 			this.lockImgs[i].setScale(can ? 1.08 + 0.12 * Math.sin(time / 140 + i) : 1).setAlpha(can ? 1 : 0.75);
 			this.lockImgs[i].setAngle(can ? 6 * Math.sin(time / 90 + i) * Math.max(0, Math.sin(time / 700 + i)) : 0);
+			const boss = i === this.bossLock;
+			if (boss) {
+				// calavera: late siempre (más si ya se puede pagar) y se sacude cada tanto, como si quisiera salir
+				const pop = Phaser.Math.Easing.Back.Out(Phaser.Math.Clamp((time - this.bossLockAt) / BOSS_LOCK_POP, 0, 1));
+				this.lockImgs[i].setScale(BOSS_LOCK_SCALE * pop * (1 + (can ? 0.1 : 0.05) * Math.sin(time / (can ? 140 : 260)))).setAlpha(1);
+				this.lockImgs[i].setAngle(9 * Math.sin(time / 45) * Math.max(0, Math.sin(time / 420) - 0.7) / 0.3);
+			}
 			if (!g) continue;
 			const r = this.slotRect(i);
+			if (boss) {
+				const k = 0.5 + 0.5 * Math.sin(time / 260);
+				g.fillStyle(0xff3b2f, 0.1 + 0.14 * k); g.fillCircle(r.cx, r.cy - 10, 30 + 4 * k);
+				if (!can) {
+					g.lineStyle(7, 0xff3b2f, 0.12 + 0.2 * k); g.strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 10);
+					g.lineStyle(3, 0xff5a4a, 0.55 + 0.45 * k); g.strokeRoundedRect(r.x, r.y, r.w, r.h, 8);
+				}
+			}
 			if (can) {
 				// marco dorado que late + brillo que recorre la placa
 				const k = 0.5 + 0.5 * Math.sin(time / 200 + i);
@@ -2433,6 +2464,54 @@ export default class DigTest extends Phaser.Scene {
 			}
 			this.lockCanPrev[i] = can;
 		}
+	}
+
+	/** El único casillero que sigue cerrado, o -1 si quedan varios (o ninguno). */
+	private lastLock() {
+		const i = this.slotOpen.indexOf(false);
+		return i >= 0 && this.slotOpen.indexOf(false, i + 1) < 0 ? i : -1;
+	}
+
+	/** El último candado se convierte en la calavera del guardián (placa roja): abrirlo es lo que lo llama. */
+	private makeBossLock(i: number, fx: boolean) {
+		this.bossLock = i;
+		this.bossLockAt = fx ? this.time.now : -BOSS_LOCK_POP;
+		const r = this.slotRect(i), plate = this.lockPlates[i];
+		plate.clear();
+		this.drawLockPlate(plate, -r.w / 2, -r.h / 2, r.w, r.h, true);
+		this.lockImgs[i].setTexture("skullIcon");
+		if (!fx) return;
+		this.lockImgs[i].setScale(0);
+		const flash = this.add.rectangle(r.cx, r.cy, r.w, r.h, 0xff3b2f, 0.85).setDepth(35);
+		this.tweens.add({ targets: flash, alpha: 0, duration: 400, onComplete: () => flash.destroy() });
+		for (const [delay, scale] of [[0, 2.2], [140, 3]]) {
+			const ring = this.add.circle(r.cx, r.cy, 30).setStrokeStyle(5, 0xff3b2f, 1).setDepth(36);
+			this.tweens.add({ targets: ring, scale, alpha: 0, delay, duration: 550, onComplete: () => ring.destroy() });
+		}
+		this.burstFx.setParticleTint(0x8e969f); this.burstFx.explode(10, r.cx, r.cy);
+		this.starFx.setParticleTint(0xff5a4a); this.starFx.explode(14, r.cx, r.cy);
+		this.shakeCam(180, 0.005);
+		sfx.play("bossSummon");
+	}
+
+	/** Al abrir el último candado, la calavera salta y vuela al minimapa: ahí es donde espera el guardián. */
+	private flyBossSkull(skull: Phaser.GameObjects.Image) {
+		skull.setDepth(66).setAlpha(1).setAngle(0);
+		this.tweens.add({ targets: skull, y: skull.y - 50, scale: BOSS_LOCK_SCALE * 1.9, duration: 320, ease: "Back.easeOut", onComplete: () => {
+			const x0 = skull.x, y0 = skull.y, s0 = skull.scale;
+			this.tweens.addCounter({ from: 0, to: 1, delay: 180, duration: 520, ease: "Cubic.easeIn",
+				onUpdate: tw => {   // la meta se mueve con el taladro: se sigue cada cuadro
+					const k = tw.getValue() ?? 0;
+					skull.setPosition(Phaser.Math.Linear(x0, this.miniSkull.x, k), Phaser.Math.Linear(y0, this.miniSkull.y, k)).setScale(Phaser.Math.Linear(s0, 1.3, k));
+				},
+				onComplete: () => {
+					skull.setVisible(false);
+					this.skullFlying = false;
+					const ring = this.add.circle(skull.x, skull.y, 16).setStrokeStyle(4, 0xff3b2f, 1).setDepth(66);
+					this.tweens.add({ targets: ring, scale: 3, alpha: 0, duration: 450, onComplete: () => ring.destroy() });
+					this.starFx.setParticleTint(0xff5a4a); this.starFx.explode(10, skull.x, skull.y);
+				} });
+		} });
 	}
 
 	/** Cuenta el tiempo excavando; al llegar a la meta, el candado más barato se rompe solo (regalo). */
@@ -2509,7 +2588,8 @@ export default class DigTest extends Phaser.Scene {
 				this.tweens.add({ targets: shard, angle: Phaser.Math.Between(-300, 300), duration: 650 });
 			}
 			this.tweens.killTweensOf(lock);
-			this.tweens.add({ targets: lock, y: lock.y - 60, alpha: 0, angle: 360, scale: 1.7, duration: 650, ease: "Cubic.easeOut", onComplete: () => lock.setVisible(false) });
+			if (i === this.bossLock) { this.skullFlying = true; this.flyBossSkull(lock); }
+			else this.tweens.add({ targets: lock, y: lock.y - 60, alpha: 0, angle: 360, scale: 1.7, duration: 650, ease: "Cubic.easeOut", onComplete: () => lock.setVisible(false) });
 			const flashR = this.add.rectangle(r.cx, r.cy, r.w, r.h, 0xffffff, 0.8).setDepth(35);
 			this.tweens.add({ targets: flashR, alpha: 0, duration: 300, onComplete: () => flashR.destroy() });
 			for (const [d, s] of [[0, 2.4], [120, 3.2]]) {
@@ -2538,6 +2618,7 @@ export default class DigTest extends Phaser.Scene {
 		}
 		this.coins -= price;
 		this.slotOpen[i] = true;
+		if (i === this.bossLock) this.skullFlying = true;
 		tut.mark("lock");
 		poki.measure("lock", `w${this.world}-${i}`, "buy");
 		sfx.play("pay");
@@ -2561,7 +2642,8 @@ export default class DigTest extends Phaser.Scene {
 						duration: 420, ease: "Quad.easeIn", onComplete: () => plate.setVisible(false) }) });
 			}
 			this.tweens.killTweensOf(lock);
-			this.tweens.add({
+			if (i === this.bossLock) this.flyBossSkull(lock);
+			else this.tweens.add({
 				targets: lock, y: lock.y - 40, alpha: 0, angle: 30, scale: 1.5, duration: 450, ease: "Cubic.easeOut",
 				onComplete: () => lock.setVisible(false)
 			});
@@ -2688,12 +2770,12 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
-	/** Placa de metal en relieve sobre un casillero con candado (maqueta: cerrados en gris, abiertos hundidos). */
-	private drawLockPlate(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number) {
+	/** Placa de metal en relieve sobre un casillero con candado (maqueta: cerrados en gris, abiertos hundidos). boss: roja, la del último candado. */
+	private drawLockPlate(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, boss = false) {
 		g.fillStyle(UI_EDGE_DARK, 1); g.fillRoundedRect(x, y, w, h, 7);
-		g.fillStyle(0x5a616a, 1); g.fillRoundedRect(x + 2, y + 2, w - 4, h - 4, 6);       // filo de luz
-		g.fillStyle(0x23272d, 1); g.fillRoundedRect(x + 4, y + 5, w - 6, h - 7, 5);       // sombra abajo/der.
-		g.fillStyle(0x3b4149, 1); g.fillRoundedRect(x + 4, y + 4, w - 8, h - 9, 5);       // cara de la placa
+		g.fillStyle(boss ? 0x8a3a34 : 0x5a616a, 1); g.fillRoundedRect(x + 2, y + 2, w - 4, h - 4, 6);       // filo de luz
+		g.fillStyle(boss ? 0x24090a : 0x23272d, 1); g.fillRoundedRect(x + 4, y + 5, w - 6, h - 7, 5);       // sombra abajo/der.
+		g.fillStyle(boss ? 0x431517 : 0x3b4149, 1); g.fillRoundedRect(x + 4, y + 4, w - 8, h - 9, 5);       // cara de la placa
 		g.fillStyle(0xffffff, 0.05); g.fillRect(x + 8, y + 6, w - 16, 3);
 		for (const [rx, ry] of [[x + 8, y + 8], [x + w - 9, y + 8], [x + 8, y + h - 10], [x + w - 9, y + h - 10]]) {
 			g.fillStyle(0x15181c, 1); g.fillRect(rx, ry + 1, 3, 2);
@@ -2811,6 +2893,7 @@ export default class DigTest extends Phaser.Scene {
 			this.coreShade = this.add.rectangle(rc.cx, rc.cy, rc.w - 8, rc.h - 8, 0x05070a, 0.5).setDepth(32.55).setAlpha(0);
 		}
 		this.buildCoreGlass();
+		if (this.lastLock() >= 0) this.makeBossLock(this.lastLock(), false);   // partida retomada con un solo candado
 		this.lockGlowG = this.add.graphics().setDepth(32.5);
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
 		this.sparkles = this.add.particles(0, 0, "px", {
@@ -7870,6 +7953,7 @@ export default class DigTest extends Phaser.Scene {
 				this.miniLabels.forEach(l => { if (l.visible && l.y > by - 108) l.setVisible(false); });   // que no se encimen
 			}
 		}
+		if (this.skullFlying) this.miniSkull.setVisible(false);
 		this.drawMiniLaser(rg, toY, ix, iw, iy, ih, time);
 		// el taladro: flecha blanca
 		if (tipY >= iy && tipY <= iy + ih) {
