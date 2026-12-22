@@ -33,12 +33,13 @@ export interface DigSnapshot {
 	rock: { row: number; hpFrac: number } | null;   // roca que se estaba moliendo
 	tapsDone: number;
 	laser: number;                      // carga del mega láser 0..1 (-1 = aún no apareció en este mundo)
+	motor?: number;                     // prototipo dual: nivel del motor (tamaño de la broca)
 	bit?: number;                       // vida de la broca 0..1 (falta en guardados viejos = nueva)
 }
 
 export interface CarrySnapshot {
 	world: number; coins: number; unlocked: boolean[];
-	board: SavedToken[]; core: SavedToken | null; newEra?: boolean;
+	board: SavedToken[]; core: SavedToken | null; newEra?: boolean; motor?: number;
 }
 
 export type Snapshot =
@@ -84,6 +85,7 @@ function sanitizeDig(d: any, L: Limits): DigSnapshot | null {
 		tapsDone: isNum(d.tapsDone) ? Math.max(0, Math.floor(d.tapsDone)) : 0,
 		laser: isNum(d.laser) && d.laser >= 0 ? Math.min(1, d.laser) : -1,
 		bit: isNum(d.bit) ? clamp(d.bit, 0, 1) : 1,
+		motor: isNum(d.motor) ? clamp(d.motor, 0, L.gemTypes) : 0,
 	};
 }
 
@@ -92,7 +94,7 @@ function sanitizeCarry(c: any, L: Limits): CarrySnapshot | null {
 	const board = (Array.isArray(c.board) ? c.board : []).map((t: unknown) => token(t, L)).filter((t: SavedToken | null): t is SavedToken => !!t);
 	return {
 		world: Math.floor(c.world), coins: isNum(c.coins) ? Math.max(0, c.coins) : 0,
-		unlocked: bools(c.unlocked, L.gemTypes), board, core: token(c.core, L), newEra: c.newEra === true,
+		unlocked: bools(c.unlocked, L.gemTypes), board, core: token(c.core, L), newEra: c.newEra === true, motor: isNum(c.motor) ? clamp(c.motor, 0, L.gemTypes) : 0,
 	};
 }
 

@@ -28,19 +28,22 @@ const localBackend: StoreBackend = {
 	},
 };
 
+// Rama dual (prototipo): sus datos van aparte para no pisar la partida de main, que vive en el mismo dominio.
+const PREFIX = "dual:";
+
 let backend: StoreBackend = localBackend;
 
 export function setStoreBackend(b: StoreBackend) { backend = b; }
 
 export const store = {
-	get: (key: string) => backend.get(key),
-	set: (key: string, value: string) => backend.set(key, value),
-	remove: (key: string) => backend.remove(key),
+	get: (key: string) => backend.get(PREFIX + key),
+	set: (key: string, value: string) => backend.set(PREFIX + key, value),
+	remove: (key: string) => backend.remove(PREFIX + key),
 	/** Lee JSON; null si no hay nada o está corrupto. */
 	getJson<T = unknown>(key: string): T | null {
-		const raw = backend.get(key);
+		const raw = backend.get(PREFIX + key);
 		if (!raw) return null;
 		try { return JSON.parse(raw) as T; } catch { return null; }
 	},
-	setJson: (key: string, value: unknown) => backend.set(key, JSON.stringify(value)),
+	setJson: (key: string, value: unknown) => backend.set(PREFIX + key, JSON.stringify(value)),
 };

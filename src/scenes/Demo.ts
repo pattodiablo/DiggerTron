@@ -277,7 +277,7 @@ export default class Demo extends Phaser.Scene {
 
 	/** Título corto (solo el cuadro del match), el mismo cartel del inicio del juego. */
 	private title(x: number, y: number) {
-		const t = this.add.text(x, y, tl("¡UNE PARA ACELERAR!"), {
+		const t = this.add.text(x, y, tl("¡UNE PARA CRECER!"), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(50), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10,
 		}).setOrigin(0.5);
 		const s1 = Math.min(1, (GAME_W - 40) / t.width);
@@ -285,10 +285,9 @@ export default class Demo extends Phaser.Scene {
 		this.tweens.add({ targets: t, scale: s1, alpha: 1, duration: 320, ease: "Back.easeOut" });
 	}
 
-	/** Dos fusiones seguidas; con cada una el taladro baja más rápido y se enciende otra barrita de velocidad. */
+	/** Dos fusiones seguidas; con cada una la broca crece y a la segunda rompe la roca. */
 	private demoMerge() {
 		const [g1, g2, g3 = g2] = this.d.gems;
-		const colors = [0x9dff6b, 0xffd23f, 0xff7a3a];   // barritas de velocidad
 		const LX = 135, LW = 190;                       // carril de tierra del taladro
 		const bg = this.dirt(LX, LW);
 		const dr = this.drill(LX, 85, 0.95);
@@ -301,15 +300,21 @@ export default class Demo extends Phaser.Scene {
 		const c = this.slot(-85, 62, g2);
 		this.slot(-205, 62);
 
-		// barritas de velocidad, de abajo hacia arriba
-		const bars = [0, 1, 2].map(i => {
-			const w = this.put(this.add.rectangle(250, 100 - i * 62, 26, 50, 0x0d1117).setStrokeStyle(3, 0x4a5361));
-			const f = this.put(this.add.rectangle(w.x, w.y, 20, 44, colors[i]).setAlpha(i === 0 ? 1 : 0));
-			return f;
-		});
+		// broca chica al empezar y roca dura debajo
+		const bit = ((dr as any).parts as Phaser.GameObjects.Image[])[0];
+		const b0 = { s: bit.scaleX, x: bit.x, y: bit.y };
+		const grow = { k: 0.7 };
+		const body = ((dr as any).parts as Phaser.GameObjects.Image[]).slice(1), bodyY = body.map(p => p.y);
+		const apply = () => {
+			bit.setScale(b0.s * grow.k).setPosition(b0.x * grow.k, b0.y * grow.k);
+			body.forEach((p, i) => p.setY(bodyY[i] + 78 * b0.s * (1 - grow.k) * (grow.k > 1 ? 0.5 : 0.85)));   // el cuerpo se apoya en la broca
+		};
+		apply();
+		const rk = this.put(this.add.image(LX, 88, "rock1").setOrigin(0.5, 0));
+		rk.setScale(150 / Math.max(rk.width, 1));
 
 		// tierra que sube: la velocidad cambia con cada fusión
-		const run = { v: 0.1 };
+		const run = { v: 0 };
 		const lines: Phaser.GameObjects.Rectangle[] = (bg as any).lines;
 		let last = this.time.now;
 		this.timers.push(this.time.addEvent({ delay: 16, loop: true, callback: () => {
@@ -322,25 +327,22 @@ export default class Demo extends Phaser.Scene {
 		const h = this.hand(a.x, a.y);
 		const level = (at: { x: number; y: number }, i: number, v: number) => {
 			const go = () => {
-				run.v = v;
 				const glow = (dr as any).glow as Phaser.GameObjects.Ellipse;
 				this.tw({ targets: glow, alpha: { from: 0.6, to: 0 }, duration: 450 });
-				bars[i].setAlpha(1);
-				this.tw({ targets: bars[i], scaleX: { from: 2, to: 1 }, scaleY: { from: 1.4, to: 1 }, duration: 320, ease: "Back.easeOut" });
-				sfx.play("lever", 0.9);
-				const n = i === 1 ? 8 : 22;
-				for (let k = 0; k < n; k++) {
-					const l = this.put(this.add.rectangle(LX + Phaser.Math.Between(-80, 80), SH / 2 - 25, 4, 44, 0xffffff, 0.65).setAlpha(0));
-					this.tw({ targets: l, y: -SH / 2 + 25, alpha: { from: 0.7, to: 0.3 }, duration: i === 1 ? 480 : 300, delay: k * (i === 1 ? 190 : 110), onComplete: () => l.destroy() });
-				}
+				this.tw({ targets: grow, k: i === 1 ? 1 : 1.35, duration: 420, ease: "Back.easeOut", onUpdate: apply });
+				sfx.play("modSpawn");
+				this.burst(LX, 85, 0xffe08a, 8, 6);
+				if (i === 2) this.at(450, () => {
+					rk.setVisible(false); this.burst(LX, 110, 0x9a8a7a, 16, 12); sfx.play("rockBreak"); run.v = v;
+				});
 			};
 			if (!this.textures.exists("icoBolt")) { go(); return; }
 			const bolt = this.put(this.add.image(at.x, at.y, "icoBolt").setTint(0xffd23f).setScale(0.4));
 			this.tw({ targets: bolt, scale: 0.9, duration: 150 });
 			this.tw({ targets: bolt, x: LX, y: dr.y - 90, duration: 380, delay: 150, ease: "Cubic.easeIn", onComplete: () => { bolt.destroy(); go(); } });
 		};
-		this.demoJoin(h, 500, a, b, g1, g2, () => level(b, 1, 0.55));
-		this.demoJoin(h, 3000, b, c, g2, g3, () => level(c, 2, 1.5));
+		this.demoJoin(h, 500, a, b, g1, g2, () => level(b, 1, 0));
+		this.demoJoin(h, 3000, b, c, g2, g3, () => level(c, 2, 0.6));
 	}
 
 	/** La manito une la gema de `a` con la de `b` (tocándola o arrastrándola, según el modo) en el instante `t`. */
