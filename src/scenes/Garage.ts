@@ -3,7 +3,7 @@
 // Aparece entre mundos (antes de empezar el siguiente). Diseño según el boceto de Pat (dic 2026): planetas arriba,
 // a los lados del taladro dos paneles con el marco morado de Pat (22 dic): a la izquierda la vitrina, que flota, y a la derecha el
 // selector de colores; abajo 4 tarjetas de mejoras, brocas, "Mundo N" + anuncio (+200) y ajustes.
-// Reparar: tocando el taladro (placa con llave, % y precio al costado): cada toque repara un tramo del casco por monedas, hasta 100 %.
+// Reparar: tocando el taladro (botón grande con llave, % y precio, frente a él): cada toque repara un tramo del casco por monedas, hasta 100 %.
 // También se llega aquí remolcado si el casco llega a 0 (data.tow = la partida en curso): al salir se sigue en el mismo lugar.
 // Primera visita: mini tutorial con manito + cartel corto (traducido): 1) tocar el taladro para repararlo (si está dañado
 // y alcanza), 2) comprar una mejora (la más barata que alcance). No bloquea nada: "Excavar" sigue andando; si se va sin
@@ -38,7 +38,7 @@ const RIG_S = 1.6, RIG_Y = 162;      // taladro de muestra: escala y arriba (80�
 const HOLE_Y = 478;                  // y en pantalla del piso del hangar (fila HOLE_ROW del arte base_fondo)
 const HOLE_ROW = 1400, BASE_ROWS = 1494;
 const PLANET_Y = 50, COIN_Y = 134;
-const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
+const REPAIR = { x: W / 2, y: 262, r: 48 };          // botón de la llave: grande, frente al cuerpo del taladro (Pat, 22 dic)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
 const PANEL_W = 218, PANEL_Y = 98;    // paneles de los costados (arte "panelFrame"): ancho y borde de arriba
 const PAINT_H = 402, VITRINA_H = 366;
@@ -247,6 +247,7 @@ export default class Garage extends Phaser.Scene {
 	/** El taladro ya aterrizó: recoge lo que dejó el cofre y suelta las monedas de ausencia. */
 	private afterLanding() {
 		const cx = W / 2, cy = RIG_Y + 150;
+		this.refreshRepair();
 		let wait = 0;
 		this.parked.forEach((p, i) => {
 			const o = p.obj as any;
@@ -601,41 +602,40 @@ export default class Garage extends Phaser.Scene {
 	// ------------------------------------------------------------------ reparar el casco
 
 	/**
-	 * Se repara tocando el propio taladro (Pat: el botón tapaba la punta). Con el casco dañado aparece al costado
-	 * una placa chica con una llave, el % del casco y el precio de un tramo (HULL_REPAIR_STEP); la primera vez,
-	 * la manito toca el taladro. Cada toque: chispas de soldadura donde se tocó, "-precio" flotando y el daño se limpia.
+	 * Se repara tocando el propio taladro. Con el casco dañado, al aterrizar aparece frente a su cuerpo (sin tapar la punta)
+	 * un botón grande con una llave, el % del casco y el precio de un tramo (HULL_REPAIR_STEP); la primera vez,
+	 * la manito toca el botón. Cada toque: chispas de soldadura donde se tocó, "-precio" flotando y el daño se limpia.
 	 */
 	private buildRepair() {
 		// zona tocable: el cuerpo del taladro de muestra (sin la punta, que tapa el borde del agujero)
 		const zone = this.add.zone(W / 2, RIG_Y + 8 + 128, 150, 256).setDepth(14).setInteractive({ useHandCursor: true });
 		zone.on("pointerdown", (p: Phaser.Input.Pointer) => this.repairOnce(p.worldX, p.y));
-		// placa al costado derecho, entre el taladro y el panel de colores
 		const { x, y, r } = REPAIR;
 		const bg = this.add.graphics();
-		bg.fillStyle(0x000000, 0.45); bg.fillCircle(2, 4, r + 4);
-		bg.fillStyle(0x0b0e14, 0.92); bg.fillCircle(0, 0, r + 4);
+		bg.fillStyle(0x000000, 0.45); bg.fillCircle(3, 6, r + 6);
+		bg.fillStyle(0x0b0e14, 0.92); bg.fillCircle(0, 0, r + 6);
 		bg.fillStyle(0x2a3442, 1); bg.fillCircle(0, 0, r - 4);
 		this.repairRing = this.add.graphics();
-		this.repairWrench = this.add.graphics().setScale(0.55);
+		this.repairWrench = this.add.graphics().setScale(1.15);
 		this.drawWrench(this.repairWrench);
-		this.repairPct = this.add.text(0, r + 14, "", txt(18, "#ffffff", "#0b0e14")).setOrigin(0.5);
+		this.repairPct = this.add.text(0, r + 20, "", txt(26, "#ffffff", "#0b0e14")).setOrigin(0.5);
 		this.repairPill = this.add.graphics();
-		this.repairCoin = this.add.image(0, r + 42, "coinHud").setScale(0.32);
-		this.repairPrice = this.add.text(0, r + 43, "", txt(18, "#f2c94c", "#3a2a05")).setOrigin(0, 0.5);
+		this.repairCoin = this.add.image(0, r + 54, "coinHud").setScale(0.46);
+		this.repairPrice = this.add.text(0, r + 55, "", txt(26, "#f2c94c", "#3a2a05")).setOrigin(0, 0.5);
 		this.repairBtn = this.add.container(x, y, [bg, this.repairRing, this.repairWrench, this.repairPct, this.repairPill, this.repairCoin, this.repairPrice])
-			.setDepth(15).setSize(r * 2 + 8, r * 2 + 70)
+			.setDepth(15).setSize(r * 2 + 12, r * 2 + 12).setVisible(false)
 			.setInteractive({ useHandCursor: true });
-		this.repairBtn.on("pointerdown", () => this.repairOnce());
+		this.repairBtn.on("pointerdown", (p: Phaser.Input.Pointer) => this.repairOnce(p.worldX, p.y));
 		this.tweens.add({ targets: this.repairWrench, angle: { from: -12, to: 12 }, duration: 600, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.tweens.add({ targets: this.repairBtn, y: y - 6, duration: 900, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 		this.refreshRepair();
-		// primera vez con el casco dañado: la manito toca el taladro (mini tutorial, cuando el taladro ya aterrizó)
+		// primera vez con el casco dañado: la manito toca el botón (mini tutorial, cuando el taladro ya aterrizó)
 	}
 
-	/** Manito que toca el taladro un par de veces (pista de "tócalo para repararlo"). */
+	/** Manito que toca el botón de reparar un par de veces. */
 	private repairHand() {
 		if (tut.done("repair") || save.hull() >= 0.999 || !this.textures.exists("tapHand")) return;
-		const hx = W / 2 + 20, hy = RIG_Y + 150;
+		const hx = REPAIR.x + 26, hy = REPAIR.y - 2;
 		const ring = this.add.circle(hx - 14, hy - 22, 26).setStrokeStyle(5, 0xffffff, 0.9).setDepth(40).setAlpha(0);
 		const hand = this.add.image(hx, hy + 30, "tapHand").setOrigin(0.25, 0.05).setDepth(41).setAlpha(0);
 		this.repairHint = [hand, ring];
@@ -666,29 +666,33 @@ export default class Garage extends Phaser.Scene {
 		g.fillStyle(0x2a3442, 1); g.fillCircle(-16, 16, 2);
 	}
 
-	/** Placa de la llave: aro con la vida del casco, % y precio. Con el casco entero no se ve. */
+	/** Botón de la llave: aro con la vida del casco, % y precio. Con el casco entero, o antes de que caiga el taladro, no se ve. */
 	private refreshRepair() {
 		if (!this.repairBtn) return;
 		const hp = save.hull(), full = hp >= 0.999, price = save.repairPrice(this.world), coins = save.get().coins;
 		const { r } = REPAIR;
 		if (full && this.repairBtn.visible) {
 			this.tweens.add({ targets: this.repairBtn, scale: 0, alpha: 0, duration: 220, ease: "Back.easeIn", onComplete: () => this.repairBtn.setVisible(false) });
-		} else if (!full) this.repairBtn.setVisible(true).setAlpha(1).setScale(1);
+		} else if (!full && this.landed) {
+			const first = !this.repairBtn.visible;
+			this.repairBtn.setVisible(true).setAlpha(1).setScale(1);
+			if (first) this.tweens.add({ targets: this.repairBtn, scale: { from: 0, to: 1 }, duration: 260, ease: "Back.easeOut" });
+		}
 		const g = this.repairRing;
 		g.clear();
-		g.lineStyle(5, 0x161b22, 1); g.strokeCircle(0, 0, r);
+		g.lineStyle(9, 0x161b22, 1); g.strokeCircle(0, 0, r);
 		const col = hp > 0.5 ? 0x7cf07c : hp > 0.25 ? 0xffb347 : 0xff3b30;
 		if (hp > 0.001) {
-			g.lineStyle(5, col, 1); g.beginPath();
+			g.lineStyle(9, col, 1); g.beginPath();
 			g.arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, hp)); g.strokePath();
 		}
 		this.repairPct.setText(`${Math.round(hp * 100)}%`);
 		this.repairPrice.setText(fmtPrice(price)).setColor(coins >= price ? "#f2c94c" : "#8a6f3a");
-		const iw = this.repairCoin.displayWidth + 4, tw = iw + this.repairPrice.width, x0 = -tw / 2, py = r + 42;
+		const iw = this.repairCoin.displayWidth + 4, tw = iw + this.repairPrice.width, x0 = -tw / 2, py = r + 54;
 		this.repairCoin.setX(x0 + this.repairCoin.displayWidth / 2);
 		this.repairPrice.setX(x0 + iw);
 		this.repairPill.clear();
-		this.repairPill.fillStyle(0x0b0e14, 0.85); this.repairPill.fillRoundedRect(x0 - 10, py - 14, tw + 20, 28, 14);
+		this.repairPill.fillStyle(0x0b0e14, 0.85); this.repairPill.fillRoundedRect(x0 - 14, py - 19, tw + 28, 38, 19);
 	}
 
 	/** Un toque (en el taladro o en la placa): +HULL_REPAIR_STEP de casco por monedas, con chispas de soldadura. */
