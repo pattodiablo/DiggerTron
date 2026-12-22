@@ -115,6 +115,11 @@
                 "url": "assets/slot/slot_tubo.png",
                 "type": "image",
                 "key": "slotTube"
+            },
+            {
+                "url": "assets/taller/marco.png",
+                "type": "image",
+                "key": "panelFrame"
             }
         ]
     },

@@ -1,7 +1,8 @@
 // Garage — TALLER entre partidas: se gastan monedas en mejoras del taladro y en piezas estéticas.
 // Se ve dentro del hangar de lanzamiento (el mismo de la superficie). Arriba, las eras como planetas.
 // Aparece entre mundos (antes de empezar el siguiente). Diseño según el boceto de Pat (dic 2026): planetas arriba,
-// pinturas en dos columnas a los lados del taladro, 4 tarjetas de mejoras, brocas abajo, "Mundo N" + anuncio (+200) y ajustes.
+// a los lados del taladro dos paneles con el marco morado de Pat (22 dic): a la izquierda la vitrina, que flota, y a la derecha el
+// selector de colores; abajo 4 tarjetas de mejoras, brocas, "Mundo N" + anuncio (+200) y ajustes.
 // Reparar: tocando el taladro (placa con llave, % y precio al costado): cada toque repara un tramo del casco por monedas, hasta 100 %.
 // También se llega aquí remolcado si el casco llega a 0 (data.tow = la partida en curso): al salir se sigue en el mismo lugar.
 // Primera visita: mini tutorial con manito + cartel corto (traducido): 1) tocar el taladro para repararlo (si está dañado
@@ -25,19 +26,22 @@ import { EXTRA, GAME_H, GAME_W, SIDE, FULL_W, centerView } from "./Screen";
 import { buildRockSides } from "./RockSides";
 import { ArmorShine } from "./ArmorShine";
 import { daily } from "./Daily";
-import { VitrinaView, vitrina, vitrinaIcon } from "./Vitrina";
+import { VitrinaView, vitrina, vitrinaPile } from "./Vitrina";
+import { paintGemTexture } from "./PaintGem";
 import { drawPlanet } from "./PlanetArt";
 import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
 
 const W = GAME_W, H = GAME_H;
 const DY = EXTRA;   // alto extra de esta pantalla (Screen.ts): el hangar queda arriba, lo de abajo baja
 const GOLD = 0xf2c94c, CARD = 0x1a2230, EDGE = 0xa9bccf, COPPER = 0xa8692e, PIP = 0xf08a3c;
-const RIG_S = 1.6, RIG_Y = 162;      // taladro de muestra: escala y arriba (80×202 → 128×323, entre las dos columnas de pinturas)
+const RIG_S = 1.6, RIG_Y = 162;      // taladro de muestra: escala y arriba (80×202 → 128×323, entre los dos paneles)
 const HOLE_Y = 478;                  // y en pantalla del piso del hangar (fila HOLE_ROW del arte base_fondo)
 const HOLE_ROW = 1400, BASE_ROWS = 1494;
 const PLANET_Y = 50, COIN_Y = 134;
 const REPAIR = { x: W / 2 + 112, y: 250, r: 26 };   // placa de la llave: al costado del taladro (se repara tocando el taladro)
 const HULL_TOW_PATCH = 0.2;          // remolcado sin reparar: sale con un parche gratis hasta 20 %
+const PANEL_W = 218, PANEL_Y = 98;    // paneles de los costados (arte "panelFrame"): ancho y borde de arriba
+const PAINT_H = 402, VITRINA_H = 366;
 const PLAY_WAIT = 5000;              // el botón de seguir se habilita a los 5 s de entrar al taller
 const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const fmt = fmtCoins;
@@ -46,7 +50,9 @@ const txt = (size: number, color = "#ffffff", stroke = "#0a0e14") => ({
 });
 
 interface UpgCard { id: UpgId; box: Phaser.GameObjects.Container; pips: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; eff: Phaser.GameObjects.Text; }
-interface SkinBtn { kind: "bit" | "paint"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Image; lock: Phaser.GameObjects.Graphics; w: number; h: number; }
+interface SkinBtn { kind: "bit"; id: string; box: Phaser.GameObjects.Container; ring: Phaser.GameObjects.Graphics; price: Phaser.GameObjects.Text; coin: Phaser.GameObjects.Image; check: Phaser.GameObjects.Image; lock: Phaser.GameObjects.Graphics; w: number; h: number; }
+/** Casilla del selector de colores. chest: cofrecito de las exclusivas (se ganan en el cofre diario). */
+interface PaintCell { kind: "paint"; id: string; box: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Graphics; gem: Phaser.GameObjects.Image; lock: Phaser.GameObjects.Graphics; free: Phaser.GameObjects.Graphics; check: Phaser.GameObjects.Image; chest: Phaser.GameObjects.Image[]; w: number; h: number; }
 
 export default class Garage extends Phaser.Scene {
 
@@ -72,6 +78,7 @@ export default class Garage extends Phaser.Scene {
 	private coinShown = 0;
 	private cards: UpgCard[] = [];
 	private skins: SkinBtn[] = [];
+	private paints: PaintCell[] = [];
 	private rig: Phaser.GameObjects.Image[] = [];
 	private rigBox!: Phaser.GameObjects.Container;
 	private armorShine!: ArmorShine;
@@ -103,7 +110,7 @@ export default class Garage extends Phaser.Scene {
 		this.world = this.carry ? this.carry.world : this.tow ? this.tow.world : this.resume ? this.resume.world : 1;
 		setCurrentWorld(this.world);   // el arte del mundo que viene se baja primero (LazyArt.ts)
 		this.hullShown = save.hull();
-		this.cards = []; this.skins = []; this.rig = []; this.repairHint = []; this.upgHint = []; this.tutBanner = undefined; this.tutStep = ""; this.landed = false; this.adUsed = false; this.adBusy = false;
+		this.cards = []; this.skins = []; this.paints = []; this.rig = []; this.repairHint = []; this.upgHint = []; this.tutBanner = undefined; this.tutStep = ""; this.landed = false; this.adUsed = false; this.adBusy = false;
 		poki.gameplayStop();
 		// Poki: llegó al taller y por qué (mundo superado, remolcado, salió desde ajustes, al abrir el juego)
 		poki.measure("garage", this.carry ? "world" : this.tow ? (this.quit ? "quit" : "tow") : this.welcome ? "welcome" : "other", "visit");
@@ -144,7 +151,8 @@ export default class Garage extends Phaser.Scene {
 		this.buildPreview();
 		this.buildRepair();
 		this.buildUpgrades();
-		this.buildSkins();
+		this.buildPaints();
+		this.buildBits();
 		this.buildPlay();
 		this.vitrinaView = new VitrinaView(this);
 		this.buildVitrinaButton();
@@ -209,13 +217,13 @@ export default class Garage extends Phaser.Scene {
 			coinTarget: () => ({ x: this.coinIcon.x, y: this.coinIcon.y }),
 			addCoins: (n, x, y) => { save.flush(save.get().coins + n); sfx.play("pay"); this.flyCoins(x, y); this.refresh(); },
 			paintPill: id => {
-				const b = this.skins.find(k => k.kind === "paint" && k.id === id);
+				const b = this.paints.find(k => k.id === id);
 				if (!b) return null;
 				b.box.setDepth(86); this.raised.push(b.box);
 				return { x: b.box.x, y: b.box.y };
 			},
 			onPaint: id => {
-				const b = this.skins.find(k => k.kind === "paint" && k.id === id);
+				const b = this.paints.find(k => k.id === id);
 				this.buildRig(); this.refresh();
 				if (b) this.tweens.add({ targets: b.box, scale: 1.15, duration: 120, yoyo: true, repeat: 1 });
 			},
@@ -416,13 +424,22 @@ export default class Garage extends Phaser.Scene {
 
 	// ------------------------------------------------------------------ vitrina de gemas finales (Vitrina.ts)
 
-	/** Mueble a la derecha de las brocas: la vitrina en chiquito, con el total de gemas debajo. La abre cuantas veces se quiera. */
+	/** Panel de la izquierda (Pat, 22 dic): la vitrina flota al lado del taladro con las gemas ganadas amontonadas y el
+	 *  total debajo. La abre cuantas veces se quiera. */
 	private buildVitrinaButton() {
-		const x = 660, y = 852 + Math.round(DY * 2 / 3) + 61;   // centro de las dos filas de brocas
-		const label = this.add.text(0, 72, `×${fmt(vitrina.total())}`, txt(28, "#ffe066")).setOrigin(0.5);
-		const box = this.add.container(x, y, [...vitrinaIcon(this, 96, 112), label]).setSize(110, 190).setDepth(10).setInteractive({ useHandCursor: true });
+		const x = 4 + PANEL_W / 2, y = PANEL_Y + VITRINA_H / 2 + 6;
+		const frame = this.add.image(0, 0, "panelFrame").setDisplaySize(PANEL_W, VITRINA_H);
+		const pile = vitrinaPile(this, PANEL_W * 0.7, VITRINA_H * 0.74).map(o => o.setY(o.y + VITRINA_H * 0.37));
+		const label = this.add.text(0, VITRINA_H / 2 + 4, `×${fmt(vitrina.total())}`, txt(28, "#ffe066")).setOrigin(0.5);
+		const pill = this.add.graphics(), pw = label.width + 36;
+		pill.fillStyle(0x0b0e14, 0.92); pill.fillRoundedRect(-pw / 2, label.y - 19, pw, 38, 19);
+		pill.lineStyle(3, 0xc64af0, 0.9); pill.strokeRoundedRect(-pw / 2, label.y - 19, pw, 38, 19);
+		const box = this.add.container(x, y, [frame, ...pile, pill, label]).setSize(PANEL_W, VITRINA_H).setDepth(1).setInteractive({ useHandCursor: true });
 		box.on("pointerdown", () => { sfx.play("click"); poki.measure("vitrina", "open", "interact"); this.vitrinaView.browse(); });
-		if (vitrina.total() > 0) this.tweens.add({ targets: box, scale: 1.05, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+		// flota: sube y baja despacio (sin girar, ver vitrinaPile), y la luz morada de abajo se achica al subir
+		const glow = this.add.ellipse(x, PANEL_Y + VITRINA_H + 38, 150, 16, 0xb03af0, 0.35).setDepth(0).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: box, y: y - 12, duration: 1700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+		this.tweens.add({ targets: glow, scaleX: 0.7, alpha: 0.5, duration: 1700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 	}
 
 	// ------------------------------------------------------------------ taladro de muestra
@@ -592,7 +609,7 @@ export default class Garage extends Phaser.Scene {
 		// zona tocable: el cuerpo del taladro de muestra (sin la punta, que tapa el borde del agujero)
 		const zone = this.add.zone(W / 2, RIG_Y + 8 + 128, 150, 256).setDepth(14).setInteractive({ useHandCursor: true });
 		zone.on("pointerdown", (p: Phaser.Input.Pointer) => this.repairOnce(p.worldX, p.y));
-		// placa al costado derecho, entre el taladro y la columna de pinturas
+		// placa al costado derecho, entre el taladro y el panel de colores
 		const { x, y, r } = REPAIR;
 		const bg = this.add.graphics();
 		bg.fillStyle(0x000000, 0.45); bg.fillCircle(2, 4, r + 4);
@@ -750,61 +767,71 @@ export default class Garage extends Phaser.Scene {
 
 	// ------------------------------------------------------------------ estética
 
-	private buildSkins() {
-		// PINTURAS: dos columnas a los lados del taladro. Cada una es una píldora con el precio y una "tapa" del color
-		// hacia el taladro (izquierda: precio | color · derecha: color | precio).
-		// 8 filas (12 a la venta + 4 exclusivas del cofre diario, que van al final)
-		const PW = 176, PH = 42, GAP = 44, Y0 = 180, CAP = 58;
-		PAINTS.forEach((it, k) => {
-			const right = k % 2 === 1, line = Math.floor(k / 2);
-			const x = right ? W - 30 - PW / 2 : 30 + PW / 2, y = Y0 + line * GAP;
-			const bg = this.add.graphics();
-			bg.fillStyle(0x000000, 0.4); bg.fillRoundedRect(-PW / 2 + 3, -PH / 2 + 4, PW, PH, PH / 2);
-			bg.fillStyle(CARD, 0.96); bg.fillRoundedRect(-PW / 2, -PH / 2, PW, PH, PH / 2);
-			const cx = right ? -PW / 2 + CAP / 2 : PW / 2 - CAP / 2;   // centro de la tapa de color
-			bg.fillStyle(it.swatch, 1); bg.fillRoundedRect(cx - CAP / 2, -PH / 2, CAP, PH, PH / 2);
-			if (it.exclusive) this.exclusiveCap(bg, it.id, cx, CAP, PH);
-			bg.fillStyle(0xffffff, 0.22); bg.fillRoundedRect(cx - CAP / 2 + 8, -PH / 2 + 5, CAP - 16, 10, 5);
-			bg.lineStyle(3, 0xdfe6ee, 0.9); bg.strokeRoundedRect(cx - CAP / 2, -PH / 2, CAP, PH, PH / 2);
-			// pincel en la tapa
-			bg.fillStyle(0xffffff, 0.95);
-			bg.fillRect(cx - 3, -14, 6, 9); bg.fillRect(cx - 9, -6, 18, 5); bg.fillRect(cx - 9, -1, 18, 11);
-			bg.fillStyle(it.swatch, 1); bg.fillRect(cx - 4, 3, 2, 7); bg.fillRect(cx + 2, 3, 2, 7);
-			const tx = right ? -PW / 2 + CAP + 12 : -PW / 2 + 16;   // zona del precio
-			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
-			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
-			const check = this.add.image(tx + 46, 0, "checkIcon").setScale(1.35);
-			// Pat (21–22 dic): colores gratis, se abre uno por visita al taller y el jugador elige cuál.
-			// Cerrados: velo oscuro + candado. Si hay un desbloqueo disponible, todos los que faltan: candado dorado abierto que late.
-			const lock = this.add.graphics();
-			const ring = this.add.graphics();
-			const parts: Phaser.GameObjects.GameObject[] = [bg, coin, price, check, lock, ring];
-			if (!it.exclusive) {
-				const lx = tx + 40;
-				lock.fillStyle(0x0b0e14, 0.6); lock.fillRoundedRect(-PW / 2, -PH / 2, PW, PH, PH / 2);
-				lock.lineStyle(4, 0xcfd9e6, 0.9); lock.beginPath(); lock.arc(lx, -5, 8, Math.PI, 0); lock.strokePath();
-				lock.fillStyle(0xcfd9e6, 0.95); lock.fillRoundedRect(lx - 12, -5, 24, 18, 4);
-				lock.fillStyle(0x0b0e14, 1); lock.fillRect(lx - 1.5, 0, 3, 7);
-				const free = this.add.graphics().setPosition(lx, 2);
-				free.lineStyle(4, GOLD, 1); free.beginPath(); free.arc(7, -10, 8, Math.PI, 0); free.strokePath();
-				free.fillStyle(GOLD, 1); free.fillRoundedRect(-12, -7, 24, 18, 4);
-				free.fillStyle(0x6a4a08, 1); free.fillRect(-1.5, -2, 3, 7);
-				parts.push(free);
-				(lock as any).free = free;
-			}
-			if (it.exclusive) {
-				// exclusiva: en vez de precio, un cofrecito (solo sale del cofre diario)
-				const cb = this.add.image(tx + 30, 9, "chestBody").setOrigin(0.5, 1).setScale(1.5);
-				const cl = this.add.image(tx + 30, -18, "chestLid").setOrigin(0.5, 0).setScale(1.5);
-				parts.push(cb, cl);
-				(lock as any).chest = [cb, cl];
-			}
-			const box = this.add.container(x, y, parts).setSize(PW, PH).setInteractive({ useHandCursor: true });
-			const btn: SkinBtn = { kind: "paint", id: it.id, box, ring, price, coin, check, lock, w: PW, h: PH };
-			box.on("pointerdown", () => this.pickSkin(btn));
-			this.skins.push(btn);
-		});
+	/**
+	 * PINTURAS: panel de la derecha (boceto de Pat, 22 dic). Una gema por color: 4 filas de 3 y, debajo, las 4 exclusivas
+	 * del cofre diario en casillas anchas doradas. Gratis: se abre una por visita al taller y el jugador elige cuál (21–22 dic).
+	 * Cerrada: gema apagada + candado gris. Se puede abrir: candado dorado abierto que late. Puesta: borde verde + ✔.
+	 */
+	private buildPaints() {
+		const CX = W - 4 - PANEL_W / 2, IW = 164, G = 6, CH = 47;
+		this.add.image(CX, PANEL_Y, "panelFrame").setOrigin(0.5, 0).setDisplaySize(PANEL_W, PAINT_H).setDepth(-0.6);
+		const top = PANEL_Y + PAINT_H / 2 - (CH * 6 + G * 5) / 2;
+		const back = this.add.graphics().setDepth(-0.5);   // tapa el relieve del marco detrás de las casillas
+		back.fillStyle(0x0b0716, 0.88); back.fillRoundedRect(CX - IW / 2 - 2, top - 2, IW + 4, CH * 6 + G * 5 + 4, 12);
+		const place = (list: typeof PAINTS, cols: number, y0: number) => {
+			const cw = (IW - G * (cols - 1)) / cols;
+			list.forEach((it, k) => this.addPaint(it, CX - IW / 2 + cw / 2 + (k % cols) * (cw + G), y0 + CH / 2 + Math.floor(k / cols) * (CH + G), cw, CH));
+		};
+		place(PAINTS.filter(p => !p.exclusive), 3, top);
+		place(PAINTS.filter(p => p.exclusive), 2, top + 4 * (CH + G));
+	}
 
+	private addPaint(it: typeof PAINTS[number], x: number, y: number, w: number, h: number) {
+		const bg = this.add.graphics();
+		const gem = this.add.image(it.exclusive ? -14 : 0, 0, paintGemTexture(this, it.id));
+		const lock = this.add.graphics();
+		lock.fillStyle(0x0b0e14, 0.9); lock.fillRoundedRect(-14, -7, 28, 22, 6); lock.lineStyle(9, 0x0b0e14, 0.9);
+		lock.beginPath(); lock.arc(0, -6, 7, Math.PI, 0); lock.strokePath();
+		lock.lineStyle(4, 0xcfd9e6, 1); lock.beginPath(); lock.arc(0, -6, 7, Math.PI, 0); lock.strokePath();
+		lock.fillStyle(0xcfd9e6, 1); lock.fillRoundedRect(-11, -5, 22, 17, 4);
+		lock.fillStyle(0x0b0e14, 1); lock.fillRect(-1.5, 0, 3, 7);
+		const free = this.add.graphics().setPosition(w / 2 - 14, h / 2 - 11);
+		free.lineStyle(8, 0x0b0e14, 0.9); free.beginPath(); free.arc(5, -7, 6, Math.PI, 0); free.strokePath();
+		free.fillStyle(0x0b0e14, 0.9); free.fillRoundedRect(-12, -7, 24, 18, 5);
+		free.lineStyle(3.5, GOLD, 1); free.beginPath(); free.arc(5, -7, 6, Math.PI, 0); free.strokePath();
+		free.fillStyle(GOLD, 1); free.fillRoundedRect(-9.5, -5, 19, 14, 3);
+		free.fillStyle(0x6a4a08, 1); free.fillRect(-1.5, -1, 3, 6);
+		this.tweens.add({ targets: free, scale: 1.22, duration: 420, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+		const check = this.add.image(w / 2 - 13, h / 2 - 11, "checkIcon");
+		// exclusiva sin ganar: un cofrecito al lado (solo sale del cofre diario)
+		const chest = it.exclusive ? [
+			this.add.image(w / 2 - 20, 12, "chestBody").setOrigin(0.5, 1).setScale(1.1),
+			this.add.image(w / 2 - 20, -8, "chestLid").setOrigin(0.5, 0).setScale(1.1),
+		] : [];
+		const box = this.add.container(x, y, [bg, gem, lock, free, check, ...chest]).setSize(w + 6, h + 6).setInteractive({ useHandCursor: true });
+		const cell: PaintCell = { kind: "paint", id: it.id, box, bg, gem, lock, free, check, chest, w, h };
+		box.on("pointerdown", () => this.pickSkin(cell));
+		this.paints.push(cell);
+	}
+
+	private refreshPaint(b: PaintCell) {
+		const it = PAINTS.find(p => p.id === b.id)!, ex = !!it.exclusive;
+		const owned = save.owns("paint", b.id), on = save.equipped("paint") === b.id, ready = !owned && save.unlocked("paint", b.id);
+		b.gem.setAlpha(owned ? 1 : ready ? 0.8 : ex ? 0.5 : 0.28);
+		b.lock.setVisible(!owned && !ready && !ex);
+		b.free.setVisible(ready);
+		b.check.setVisible(on);
+		b.chest.forEach(o => o.setVisible(!owned));
+		const { bg, w, h } = b, edge = on ? 0x9dff5a : ready || ex ? GOLD : owned ? it.swatch : 0x6a6484;
+		bg.clear();
+		bg.fillStyle(0x17102a, 1); bg.fillRoundedRect(-w / 2, -h / 2, w, h, 9);
+		if (owned || ready || ex) { bg.fillStyle(on ? 0x4fae2a : it.swatch, on ? 0.4 : 0.2); bg.fillRoundedRect(-w / 2, -h / 2, w, h, 9); }
+		if (on) { bg.lineStyle(7, edge, 0.3); bg.strokeRoundedRect(-w / 2, -h / 2, w, h, 9); }
+		bg.lineStyle(on ? 3 : 2, edge, on || ready ? 1 : 0.75); bg.strokeRoundedRect(-w / 2, -h / 2, w, h, 9);
+	}
+
+	/** BROCAS, abajo del todo. */
+	private buildBits() {
 		// BROCAS: rejilla de 2 filas × 4 abajo (como el boceto), con la broca de verdad y el precio encima
 		const S = 112, SH = 112, G = 11, x0 = 120, BY = 852 + Math.round(DY * 2 / 3), GY = 10;
 		const tag = this.add.graphics().setPosition(73, BY + (SH + GY) / 2);   // etiqueta de la fila (broca), a la izquierda
@@ -838,36 +865,16 @@ export default class Garage extends Phaser.Scene {
 		});
 	}
 
-	/** Tapa de color de una pintura exclusiva: con su dibujo (arcoíris, rayas, luna, estrellas). */
-	private exclusiveCap(g: Phaser.GameObjects.Graphics, id: string, cx: number, CAP: number, PH: number) {
-		const L = cx - CAP / 2 + 6, w = CAP - 12, T = -PH / 2 + 4, h = PH - 8;
-		if (id === "arcoiris") {
-			const C = [0xff4a4a, 0xff9a2a, 0xffe03a, 0x4ad84a, 0x3a9aff, 0x9a5aff];
-			C.forEach((c, i) => { g.fillStyle(c, 1); g.fillRect(L + i * w / 6, T, w / 6 + 0.5, h); });
-		} else if (id === "tigre") {
-			g.fillStyle(0x1a0c04, 1);
-			for (let k = 0; k < 3; k++) g.fillTriangle(L + 4 + k * 16, T, L + 12 + k * 16, T, L + 2 + k * 16, T + h);
-		} else if (id === "galaxia") {
-			g.fillStyle(0xffffff, 1);
-			for (const [x, y] of [[0.2, 0.25], [0.7, 0.2], [0.45, 0.6], [0.85, 0.75], [0.12, 0.8]]) g.fillCircle(L + x * w, T + y * h, 1.8);
-		} else if (id === "medianoche") {
-			g.fillStyle(0xf2e6a0, 1); g.fillCircle(L + w * 0.75, T + h * 0.32, 6);
-			g.fillStyle(0x2a3a8e, 1); g.fillCircle(L + w * 0.75 + 3, T + h * 0.32 - 2, 5);
-		}
-	}
-
-	private pickSkin(b: SkinBtn) {
+	private pickSkin(b: SkinBtn | PaintCell) {
 		if (save.equipped(b.kind) === b.id) return;
-		const ex = b.kind === "paint" && PAINTS.find(p => p.id === b.id)?.exclusive;
-		if (ex && !save.owns("paint", b.id)) {
+		if (b.kind === "paint" && PAINTS.find(p => p.id === b.id)?.exclusive && !save.owns("paint", b.id)) {
 			// exclusiva sin ganar: el cofrecito salta (se gana con la racha del cofre diario)
-			const ch = (b.lock as any).chest as Phaser.GameObjects.Image[];
-			this.tweens.add({ targets: ch, y: "-=8", duration: 110, yoyo: true, repeat: 1 });
+			this.tweens.add({ targets: b.chest, y: "-=8", duration: 110, yoyo: true, repeat: 1 });
 			return this.deny(b.box, null);
 		}
-		const had = save.owns(b.kind, b.id);
-		if (!had && !save.unlocked(b.kind, b.id)) return this.deny(b.box, b.price);
-		if (!save.buyOrEquip(b.kind, b.id)) return this.deny(b.box, b.price);
+		const had = save.owns(b.kind, b.id), price = b.kind === "bit" ? b.price : null;
+		if (!had && !save.unlocked(b.kind, b.id)) return this.deny(b.box, price);
+		if (!save.buyOrEquip(b.kind, b.id)) return this.deny(b.box, price);
 		sfx.play(had ? "click" : "discover");
 		if (!had) { if (b.kind === "bit") this.bumpCoins(); this.sparkle.setParticleTint(GOLD); this.sparkle.explode(16, b.box.x, b.box.y); }
 		this.buildRig();
@@ -1070,33 +1077,18 @@ export default class Garage extends Phaser.Scene {
 				.setColor(max ? "#7cf07c" : coins >= p ? "#f2c94c" : "#8a6f3a");
 			c.box.setAlpha(max ? 0.85 : 1);
 		}
+		this.paints.forEach(b => this.refreshPaint(b));
 		for (const b of this.skins) {
-			const owned = save.owns(b.kind, b.id), on = save.equipped(b.kind) === b.id;
-			const item = (b.kind === "bit" ? BITS : PAINTS).find(x => x.id === b.id)!;
-			const locked = !owned && !save.unlocked(b.kind, b.id);
+			const owned = save.owns("bit", b.id), on = save.equipped("bit") === b.id;
+			const item = BITS.find(x => x.id === b.id)!;
+			const locked = !owned && !save.unlocked("bit", b.id);
 			b.lock.setVisible(locked);
-			const ex = b.kind === "paint" && !!(item as { exclusive?: boolean }).exclusive;
-			const freePaint = b.kind === "paint" && !ex;   // colores gratis: sin precio
-			b.coin.setVisible(!owned && !locked && !ex && !freePaint); b.price.setVisible(!owned && !locked && !ex && !freePaint);
-			const free = (b.lock as any).free as Phaser.GameObjects.Graphics | undefined;
-			if (free) {
-				const ready = !owned && !locked;
-				free.setVisible(ready);
-				if (ready && !(free as any).pulse) {
-					(free as any).pulse = this.tweens.add({ targets: free, scale: { from: 1, to: 1.25 }, duration: 420, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-				} else if (!ready && (free as any).pulse) { (free as any).pulse.remove(); (free as any).pulse = null; free.setScale(1); }
-			}
-			if (ex) ((b.lock as any).chest as Phaser.GameObjects.Image[])?.forEach(o => o.setVisible(!owned));
+			b.coin.setVisible(!owned && !locked); b.price.setVisible(!owned && !locked);
 			b.price.setText(fmtPrice(item.price)).setColor(coins >= item.price ? "#ffffff" : "#8a7a5a");
-			// pintura ya comprada pero no puesta: su nombre en gris, en lugar del precio
-			if (b.kind === "paint" && owned && !on) b.price.setVisible(true).setText(tl(item.name)).setColor("#9aa7b8").setX(b.coin.x - 12);
-			else if (b.kind === "paint") b.price.setX(b.coin.x + 16);
 			b.check.setVisible(on);
-			const r = b.kind === "paint" ? b.h / 2 : 22;
 			b.ring.clear();
-			const ready = b.kind === "paint" && !ex && !owned && !locked;
-			b.ring.lineStyle(on || ready ? 5 : 3, on || ready ? GOLD : EDGE, on ? 1 : ready ? 0.85 : 0.75);
-			b.ring.strokeRoundedRect(-b.w / 2, -b.h / 2, b.w, b.h, r);
+			b.ring.lineStyle(on ? 5 : 3, on ? GOLD : EDGE, on ? 1 : 0.75);
+			b.ring.strokeRoundedRect(-b.w / 2, -b.h / 2, b.w, b.h, 22);
 		}
 	}
 

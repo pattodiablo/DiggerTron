@@ -80,6 +80,33 @@ export function vitrinaIcon(scene: Phaser.Scene, w: number, h: number): Phaser.G
 	return out;
 }
 
+/**
+ * Montón de gemas ganadas (acceso a la vitrina en el taller): una de cada mundo que ya tiene y después las repetidas,
+ * apiladas desde el piso de un hueco de w × h con el piso en y = 0, centrado en x = 0. Sin gemas: tres siluetas.
+ */
+export function vitrinaPile(scene: Phaser.Scene, w: number, h: number): Phaser.GameObjects.Image[] {
+	const left = vitrina.counts(), COLS = 4, cell = w / COLS, rowH = cell * 0.84;
+	const max = Math.floor((h - cell) / rowH + 1) * COLS - 2;
+	const slots: number[] = [];
+	for (let more = true; more && slots.length < max;) {
+		more = false;
+		left.forEach((n, i) => { if (n > 0 && slots.length < max) { left[i]--; slots.push(i); more = true; } });
+	}
+	const empty = !slots.length;
+	if (empty) slots.push(0, 1, 2);
+	const out: Phaser.GameObjects.Image[] = [];
+	for (let row = 0, k = 0; k < slots.length; row++) {
+		const cols = row % 2 ? COLS - 1 : COLS, n = Math.min(cols, slots.length - k);
+		for (let c = 0; c < n; c++, k++) {
+			const img = scene.add.image((c - (n - 1) / 2) * cell, -cell / 2 - row * rowH, finalGemTexture(scene, slots[k]))
+				.setScale(cell * 1.08 / 66);   // sin girar: rotadas salen recortadas en algunos equipos (lotes multitextura de Phaser 4)
+			if (empty) img.setTint(0x9a5cf0).setTintMode(Phaser.TintModes.FILL).setAlpha(0.6);
+			out.push(img);
+		}
+	}
+	return out;
+}
+
 interface Niche { x: number; y: number; img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Graphics; tag: Phaser.GameObjects.Text; }
 
 /** La vitrina en pantalla. browse() la abre para mirar; celebrate() hace el conteo al superar un mundo. */
