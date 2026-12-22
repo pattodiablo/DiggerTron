@@ -321,6 +321,72 @@
             }
         ]
     },
+    "theme13": {
+        "files": [
+            {
+                "url": "assets/jefes/chispaChocolate.png",
+                "type": "image",
+                "key": "rk_chispaChocolate"
+            },
+            {
+                "url": "assets/jefes/copaHelado.png",
+                "type": "image",
+                "key": "rk_copaHelado"
+            },
+            {
+                "url": "assets/jefes/charcoChocolate.png",
+                "type": "image",
+                "key": "rk_charcoChocolate"
+            }
+        ]
+    },
+    "theme14": {
+        "files": [
+            {
+                "url": "assets/jefes/frutillaOjo.png",
+                "type": "image",
+                "key": "rk_frutillaOjo"
+            },
+            {
+                "url": "assets/jefes/reinaMerengue.png",
+                "type": "image",
+                "key": "rk_reinaMerengue"
+            },
+            {
+                "url": "assets/jefes/frutillaRobot.png",
+                "type": "image",
+                "key": "rk_frutillaRobot"
+            }
+        ]
+    },
+    "theme15": {
+        "files": [
+            {
+                "url": "assets/jefes/cerezaBomba.png",
+                "type": "image",
+                "key": "rk_cerezaBomba"
+            },
+            {
+                "url": "assets/jefes/cuervoCaramelo.png",
+                "type": "image",
+                "key": "rk_cuervoCaramelo"
+            },
+            {
+                "url": "assets/jefes/reyCacao.png",
+                "type": "image",
+                "key": "rk_reyCacao"
+            }
+        ]
+    },
+    "theme16": {
+        "files": [
+            {
+                "url": "assets/jefes/donaArcoiris.png",
+                "type": "image",
+                "key": "rk_donaArcoiris"
+            }
+        ]
+    },
     "extra": {
         "files": [
             {

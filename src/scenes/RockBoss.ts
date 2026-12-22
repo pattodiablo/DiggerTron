@@ -411,6 +411,11 @@ export class RockBossFx {
 			sheet("conejoAlgodon", 9, 220), sheet("gatoOvillo", 9, 250),
 			sheet("globoChicle", 10, 210), sheet("barraChocolate", 10, 250),
 			sheet("gusanoGelatina", 11, 260), sheet("heladoCono", 11, 220),
+			// planeta Cake (arte de Pat, 22 dic): 13 Pastel de Chocolate, 14 Torta de Frutilla, 15 Selva Negra, 16 Torta Arcoíris
+			sheet("chispaChocolate", 13, 220), sheet("copaHelado", 13, 260),
+			sheet("frutillaOjo", 14, 220), sheet("reinaMerengue", 14, 270),
+			sheet("cerezaBomba", 15, 220), sheet("cuervoCaramelo", 15, 220),
+			sheet("donaArcoiris", 16, 270),
 		];   // sin filtrar: el arte de otros mundos llega después (LazyArt.ts); pick() solo elige los que ya están
 		// guardianes: uno por puesto de la vuelta (0–11) y el Corazón del planeta (12, mundo 13)
 		this.finals = [
@@ -430,14 +435,19 @@ export class RockBossFx {
 			sheet("monstruoOjo", 9, 420),
 			sheet("gusanoGomitas", 10, 300),
 			sheet("galletaGuardian", 11, 440, { tag: "hail" }),   // lanza migas (granizo) al casco
+			sheet("charcoChocolate", 13, 470),
+			sheet("frutillaRobot", 14, 440),
+			sheet("reyCacao", 15, 400),
 			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
 	private finals: RockBossKind[];
 
 	/** Guardián con arte para este mundo, o -1 (sigue el guardián de siempre). Dragón: mundos "Tierra Firme" (1, 18, 35…). */
-	finalKind(themeIdx: number) {
-		return this.finals.findIndex(k => k.available && k.theme === themeIdx);
+	finalKind(themeIdx: number, ownTheme = themeIdx) {
+		// pasteles (13–16): su guardián propio si ya está; si no, el del caramelo que prestan
+		const own = this.finals.findIndex(k => k.available && k.theme === ownTheme);
+		return own >= 0 ? own : this.finals.findIndex(k => k.available && k.theme === themeIdx);
 	}
 	finalScale(kind: number) { return this.finals[kind]?.scale ?? 1; }
 	dressFinal(img: Phaser.GameObjects.Image, rowPx: number, kind: number) { return this.finals[kind].dress(img, rowPx); }
@@ -445,10 +455,13 @@ export class RockBossFx {
 	get available() { return this.kinds.some(k => k.available); }
 
 	/** Tipo de jefe para el n-ésimo jefe (se turnan; el tipo de cada mundo empieza uno más adelante). */
-	pick(n: number, themeIdx = -1) {
+	pick(n: number, themeIdx = -1, ownTheme = themeIdx) {
 		// los 2 enemigos rocosos del mundo se turnan; el mundo 13 (jefe final) trae de todos; sin mundo propio, el turno general
 		// (solo tipos con el arte ya cargado: si el de este mundo no llegó todavía, sale el bicho de roca de siempre)
-		const own = this.kinds.map((k, i) => k.theme !== undefined && k.theme === themeIdx && k.available ? i : -1).filter(i => i >= 0);
+		const of = (t: number) => this.kinds.map((k, i) => k.theme !== undefined && k.theme === t && k.available ? i : -1).filter(i => i >= 0);
+		// pasteles (13–16): sus enemigos propios; si tiene menos de 2, completa con los del caramelo que presta
+		let own = of(ownTheme);
+		if (ownTheme !== themeIdx && own.length < 2) own = own.concat(of(themeIdx)).slice(0, 2);
 		const all = themeIdx === 12;
 		const pool = own.length ? own : this.kinds.map((k, i) => (all || k.theme === undefined) && k.available ? i : -1).filter(i => i >= 0);
 		return pool.length ? pool[((n % pool.length) + pool.length) % pool.length] : -1;

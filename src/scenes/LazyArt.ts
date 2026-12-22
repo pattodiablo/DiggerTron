@@ -18,8 +18,12 @@ import { FINAL_SLOT, worldSlot, ERA_WORLDS } from "./Eras";
 
 /** Paisaje de enemigos de un mundo (igual que DigTest.themeIdx): 0–11 por mundo, 12 Corazón; los pasteles usan los caramelos. */
 export const themeOf = (world: number) => { const t = worldSlot(world); return t > FINAL_SLOT ? t - 5 : t; };
+/** Paisaje propio del mundo (0–16; 13–16 pasteles): su arte va en "themeN" aunque todavía preste enemigos de caramelo. */
+const slotOf = (world: number) => worldSlot(world);
 const HEART_THEME = 12;
-const ALL_THEMES = Array.from({ length: HEART_THEME + 1 }, (_, i) => i);
+const ALL_THEMES = Array.from({ length: 17 }, (_, i) => i);
+/** Secciones de un mundo: la de su paisaje y, en los pasteles, también la de los caramelos que presta. */
+const themesOf = (world: number) => { const s = slotOf(world), t = themeOf(world); return s === t ? [t] : [s, t]; };
 
 const loaded = new Set<string>();      // secciones ya cargadas
 const pending = new Set<string>();     // secciones pedidas (en cola o bajando)
@@ -29,16 +33,16 @@ const section = (theme: number | "extra") => theme === "extra" ? "extra" : "them
 /** Secciones que tienen que estar antes de jugar este mundo. */
 export function sectionsFor(world: number): string[] {
 	const t = themeOf(world);
-	return (t === HEART_THEME ? ALL_THEMES : [t]).map(section);
+	return (t === HEART_THEME ? ALL_THEMES : themesOf(world)).map(section);
 }
 
 /** Orden de descarga en segundo plano: los mundos que siguen al actual, en el orden en que se juegan. */
 function backgroundOrder(world: number): string[] {
 	const out: string[] = [];
 	const add = (s: string) => { if (!out.includes(s)) out.push(s); };
-	add(section(themeOf(world + 1)));
+	themesOf(world + 1).forEach(t => add(section(t)));
 	add("extra");
-	for (let k = 2; k <= ERA_WORLDS; k++) add(section(themeOf(world + k)));
+	for (let k = 2; k <= ERA_WORLDS; k++) themesOf(world + k).forEach(t => add(section(t)));
 	for (const t of ALL_THEMES) add(section(t));
 	return out;
 }

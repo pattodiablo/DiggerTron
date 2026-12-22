@@ -4928,7 +4928,7 @@ export default class DigTest extends Phaser.Scene {
 		const boss = red && this.bossFx.available;     // jefe rojo con arte de bicho de roca o de araña de roca
 		// los tipos de jefe se turnan (bicho, araña, tardígrado…) según el número aproximado de jefe en el mundo;
 		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
-		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1, this.themeIdx()) : -1;
+		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1, this.themeIdx(), worldSlot(this.world)) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : hard ? 1.9 : 1.45;
 		const img = this.add.image(x, -300, pickRock(rng)).setOrigin(0.5, 0).setScale(scale).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
@@ -5100,7 +5100,7 @@ export default class DigTest extends Phaser.Scene {
 		const x = W / 2;
 		const src = this.textures.get(FINAL_BOSS_TEX).getSourceImage() as { width: number };
 		// guardián con arte propio según el mundo (dragón en "Tierra Firme"); si no, el de siempre
-		const fk = this.bossFx.finalKind(this.themeIdx());
+		const fk = this.bossFx.finalKind(this.themeIdx(), worldSlot(this.world));
 		const scale = fk >= 0 ? this.bossFx.finalScale(fk) : FINAL_BOSS_W / src.width;
 		const img = this.add.image(x, -900, FINAL_BOSS_TEX).setOrigin(0.5, 0).setScale(scale).setDepth(3).setTint(0xff6a55);
 		const rows = fk >= 0 ? this.bossFx.dressFinal(img, T, fk) : Math.ceil(img.displayHeight / T);
