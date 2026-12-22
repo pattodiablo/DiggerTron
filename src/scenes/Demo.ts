@@ -311,8 +311,8 @@ export default class Demo extends Phaser.Scene {
 			body.forEach((p, i) => p.setY(bodyY[i] + 78 * b0.s * (1 - grow.k) * (grow.k > 1 ? 0.5 : 0.85)));   // el cuerpo se apoya en la broca
 		};
 		apply();
-		const rk = this.put(this.add.image(LX, 88, "rock1").setOrigin(0.5, 0));
-		rk.setScale(150 / Math.max(rk.width, 1));
+		const rk = this.put(this.add.image(LX, 88, plainRock(0)).setOrigin(0.5, 0));
+		rk.setScale(Math.min(150 / Math.max(rk.width, 1), (SH / 2 - 92) / Math.max(rk.height, 1)));   // entera dentro del recuadro
 
 		// tierra que sube: la velocidad cambia con cada fusión
 		const run = { v: 0 };
