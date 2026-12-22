@@ -67,6 +67,8 @@ interface BossKind {
 	theme?: number;
 	/** dónde choca la broca, en fracción del alto del arte (por defecto la primera fila ancha); lo de arriba queda detrás del taladro */
 	topAt?: number;
+	/** sin el tinte cálido/verdoso de las fases: los colores del arte tal cual (solo parpadea al molerlo) */
+	trueColors?: boolean;
 	/** mecánica especial para DigTest */
 	tag?: string;
 	/** otras texturas que tienen que estar cargadas (p. ej. las fases del Corazón) */
@@ -244,7 +246,8 @@ class RockBossKind {
 		// color: fase roja algo cálida, fase verde verdosa; parpadea mientras lo muelen
 		const grinding = time - r.hitT < 110;
 		const blink = grinding && Math.floor(time / 90) % 2 === 1;
-		img.setTint(r.green ? (blink ? 0x8fe39c : 0xc8ffcc) : (blink ? 0xff9a88 : grinding ? 0xffc8bc : 0xffe6de));
+		if (this.kind.trueColors) img.setTint(blink ? (r.green ? 0xc8ffcc : 0xffc8bc) : 0xffffff);
+		else img.setTint(r.green ? (blink ? 0x8fe39c : 0xc8ffcc) : (blink ? 0xff9a88 : grinding ? 0xffc8bc : 0xffe6de));
 		// grietas: laten y brillan más cuanta menos vida
 		const lost = 1 - Math.max(0, r.hp / r.maxHp);
 		const pulse = 0.5 + 0.5 * Math.sin(time / (260 - 120 * lost) + p.phase);
@@ -442,7 +445,7 @@ export class RockBossFx {
 			sheet("frutillaRobot", 14, 440),
 			sheet("reyCacao", 15, 400),
 			sheet("tortaArcoiris", 16, 420),
-			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, topAt: 0.4, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
+			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, topAt: 0.46, trueColors: true, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
 	private finals: RockBossKind[];
