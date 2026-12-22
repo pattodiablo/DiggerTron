@@ -84,6 +84,7 @@ import { daily } from "./Daily";
 import { store } from "./Store";
 import { WarpField } from "./Warp";
 import { GemSlot, SLOT_H } from "./GemSlot";
+import { BitPower } from "./BitPower";
 // vehículo: capas exportadas de Aseprite (arte/vehiculo → static/assets/vehiculo), 80×202 px lógicos, ×3 en pantalla
 const DP = 3, VEH_W = 80, VEH_H = 202, BIT_FRAMES = 8;
 const VEH_TIP_X = 40.5;            // columna de la punta de la broca (ancla)
@@ -285,12 +286,10 @@ const PEDAL_KEY_RATE = 1.3;         // teclado: recorrido/s con ↑/espacio o �
 const PEDAL_HULL_FROM = 4;          // m/s: chocar más lento no daña el casco
 const PEDAL_HULL_HIT = 0.0045;      // casco por cada m/s de más
 const MOTOR_DPS = 0.8;              // fuerza al moler (antes la escalaba la palanca)
-const MOTOR_AUTO = 0.5;             // las fusiones automáticas hacen crecer la mitad
-const MOTOR_CHAIN = 0.2;            // cada eslabón de la cadena suma esto al crecimiento
+const MOTOR_AUTO = 0.5;             // las fusiones automáticas dan la mitad de fuerza
+const MOTOR_CHAIN = 0.2;            // cada eslabón de la cadena suma esto a la fuerza
 /** Partidas guardadas antes de que existiera el motor: arranca al nivel de la mejor gema que tienen (sin contar Diamantes). */
 const motorFrom = (tokens: ({ color: number } | null)[]) => tokens.reduce((m, t) => t && t.color < FINAL_GEM ? Math.max(m, t.color) : m, 0);
-/** Tamaño de la broca según el nivel del motor (escala parecida al nivel de gema): crece mucho al principio. */
-const bitScale = (lv: number) => 0.72 + 0.66 * (1 - Math.exp(-lv / 5));
 // Roca blindada: placas de acero. Cada fusión arranca una; moliendo también caen, pero muy despacio.
 const HARD_W1 = [52, 100];          // m, mundo 1; después, HARD_BEFORE m antes de cada jefe
 const HARD_BEFORE = [80, 40];
@@ -925,8 +924,8 @@ export default class DigTest extends Phaser.Scene {
 	private forceHintAt = 0; private forceHints = 0;
 	private pedalV = 0;                 // palanca suavizada (0..1): lo que de verdad empuja
 	private motorLv = 0;                // motor: sube con cada fusión (escala parecida al nivel de gema)
-	private motorShown = 0;             // …el que se ve en la broca (llega con las chispas)
-	private motorPop = 0;               // rebote de la broca al crecer
+	private motorShown = 0;             // …el que se ve en las espirales de la broca (llega con las chispas)
+	private bitPower!: BitPower;        // espirales encendidas y golpe de energía de cada fusión
 	private autoMerging = false;        // la fusión que se está aplicando la hizo el juego
 	private brakeKey?: Phaser.Input.Keyboard.Key;
 	private hardSince = 0; private hardGiftT = 0; private hardHandAt = 0;
@@ -1276,7 +1275,7 @@ export default class DigTest extends Phaser.Scene {
 		this.heat = 0; this.overheatMs = 0;
 		this.leverFrom = -1; this.leverMoved = false; this.forceHeld = 0;
 		this.forceK = 0; this.forceHintAt = 0; this.forceHints = 0;
-		this.pedalV = 0; this.motorLv = this.motorShown = carry && !carry.newEra ? carry.motor ?? motorFrom([...carry.board, carry.core]) : 0; this.motorPop = 0; this.autoMerging = false; this.hardSince = 0; this.hardGiftT = 0; this.hardHandAt = 0;
+		this.pedalV = 0; this.motorLv = this.motorShown = carry && !carry.newEra ? carry.motor ?? motorFrom([...carry.board, carry.core]) : 0; this.autoMerging = false; this.hardSince = 0; this.hardGiftT = 0; this.hardHandAt = 0;
 		this.bitHp = this.bitShown = 1; this.bitSmokeT = 0; this.bitSparkT = 0; this.bitHinted = false;
 		this.hullHp = this.hullShown = save.hull(); this.hullSmokeT = 0; this.hullSparkT = 0; this.hullWarned = false; this.towing = false;
 		this.settingsOpen = false; this.time.paused = false;   // por si se reinició con los ajustes abiertos
@@ -1377,6 +1376,7 @@ export default class DigTest extends Phaser.Scene {
 		this.rigLower = layer("cuerpoinferior_0");
 		this.rigUpper = layer("cuerpoSuperior_0");
 		this.rigCabin = layer("cabina_0");
+		this.bitPower = new BitPower(this, vehKey, DP);
 		this.rigParts = [this.rigBit, this.rigLower, this.rigUpper, this.rigCabin];
 		this.rigBase.y = vy;
 		this.rigBase.vents = vy + VEH_LAMP.y * DP;
@@ -1390,7 +1390,7 @@ export default class DigTest extends Phaser.Scene {
 		// turbo de fusión: halo amarillo detrás del taladro mientras dura
 		this.boostAura = this.add.ellipse(0, vy + VEH_H * DP * 0.55, VEH_W * DP * 1.25, VEH_H * DP * 1.05, 0xffd23f, 1)
 			.setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
-		this.drill = this.add.container(W / 2, 0, [this.boostAura, ...this.rigParts, this.coreGlow, this.coreGem]).setDepth(10);
+		this.drill = this.add.container(W / 2, 0, [this.boostAura, this.rigBit, ...this.bitPower.parts, this.rigLower, this.rigUpper, this.rigCabin, this.coreGlow, this.coreGem]).setDepth(10);
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
 		this.hullSkin.set(this.hullHp);
@@ -2031,7 +2031,7 @@ export default class DigTest extends Phaser.Scene {
 		return this.mergeLv;
 	}
 
-	/** Fusión = motor: la broca crece y se hace más fuerte. Chispas del color de la gema viajan de la fusión a la broca. */
+	/** Fusión = motor: la broca se hace más fuerte (no más grande) y se le encienden las espirales. Chispas del color de la gema viajan de la fusión a la broca. */
 	private motorGrow(slot: number, type: number) {
 		const chain = !this.autoMerging && this.chainN > 0 && this.chainLeft > 0 ? this.chainN : 0;
 		const gap = Math.min(type, FINAL_GEM - 1) + 0.6 - this.motorLv;   // cada fusión acerca el motor al nivel de la gema creada
@@ -2040,7 +2040,7 @@ export default class DigTest extends Phaser.Scene {
 		this.motorLv = Math.min(FINAL_GEM, prev + gain);
 		const lv = this.motorLv;
 		if (this.overheatMs <= 0) this.heat = Math.max(0, this.heat - MERGE_COOL);
-		const r = this.slotRect(slot), col = lvColor(type), n = this.autoMerging ? 5 : 9 + 2 * chain;
+		const r = this.slotRect(slot), col = GEM_TYPES[type].color, n = this.autoMerging ? 5 : 9 + 2 * chain;
 		for (let k = 0; k < n; k++) {
 			const s0 = k === 0 ? 1.4 : Phaser.Math.FloatBetween(0.7, 1.1);
 			const x0 = r.cx + Phaser.Math.Between(-18, 18), y0 = r.cy + Phaser.Math.Between(-14, 14);
@@ -2049,26 +2049,24 @@ export default class DigTest extends Phaser.Scene {
 			const p = { t: 0 };
 			this.tweens.add({ targets: p, t: 1, delay: k * 28, duration: 360, ease: "Sine.easeIn",
 				onUpdate: () => {
-					const u = 1 - p.t, ty = TIP_Y - 70 * this.bitSize();
+					const u = 1 - p.t, ty = TIP_Y - 70;
 					dot.setPosition(u * u * x0 + 2 * u * p.t * cx + p.t * p.t * tx, u * u * y0 + 2 * u * p.t * cy + p.t * p.t * ty);
 				},
 				onComplete: () => dot.destroy() });
 		}
-		if (!this.autoMerging) this.autoPush(r.cx, r.cy, col, chain);
+		const auto = this.autoMerging;
+		if (!auto) this.autoPush(r.cx, r.cy, col, chain);
 		this.time.delayedCall(400, () => {
 			this.motorShown = Math.max(this.motorShown, lv);
-			this.motorPop = Math.min(1, this.motorPop + (this.autoMerging ? 0.6 : 1));
+			this.bitPower.hit(col, auto ? 0.65 : 1);
 			sfx.play("modSpawn");
-			const cy = TIP_Y - 110 * this.bitSize();
-			const glow = this.add.ellipse(W / 2, cy, 190 * this.bitSize(), 260 * this.bitSize(), col, 0.55).setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
+			const cy = TIP_Y - 110;
+			const glow = this.add.ellipse(W / 2, cy, 190, 260, col, 0.22).setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
 			this.tweens.add({ targets: glow, scale: 1.35, alpha: 0, duration: 420, ease: "Cubic.easeOut", onComplete: () => glow.destroy() });
 			this.starFx.setParticleTint(col); this.starFx.explode(10, W / 2, cy);
 			this.kickCabin(25);
 		});
 	}
-
-	/** Escala de la broca que se ve ahora (sin el rebote). */
-	private bitSize() { return bitScale(this.motorShown); }
 
 	/** Velocidad del pedal ahora mismo, en m/s. */
 	private pedalMps(hardness: number) {
@@ -5477,17 +5475,9 @@ export default class DigTest extends Phaser.Scene {
 		this.cabOff = Phaser.Math.Clamp(this.cabOff, -6 * DP, 4 * DP);
 		const idle = active ? 0 : Math.sin(time * 0.003) * 0.5 * DP;   // en reposo "respira"
 
-		// la broca crece con el motor (la punta no se mueve); el cuerpo sube o baja para quedar apoyado en ella
-		this.motorPop *= Math.pow(0.004, dt);
-		const bs = this.bitSize() * (1 + 0.22 * this.motorPop * Math.abs(Math.cos(this.motorPop * 9)));
-		const vy = TIP_Y - VEH_H * DP, lift = 78 * DP * (1 - this.bitSize()) * (this.bitSize() > 1 ? 0.25 : 0.85);
-		this.rigBase.y = vy + snap(lift);
-		this.rigBase.vents = this.rigBase.y + VEH_LAMP.y * DP; this.rigBase.glow = this.rigBase.y + VEH_PORTHOLE.y * DP;
-		this.beams.forEach(b => b.setY(this.rigBase.vents));
 		const y0 = this.rigBase.y;
-		this.rigBit.setScale(DP * bs);
-		this.rigBit.x = -VEH_TIP_X * DP * bs;
-		this.rigBit.y = vy + VEH_H * DP * (1 - bs) + snap(pump + this.recoil);
+		this.rigBit.y = y0 + snap(pump + this.recoil);
+		this.bitPower.update(dt, Math.floor(this.bitPhase) % BIT_FRAMES, this.rigBit.y, this.motorShown, this.overheatMs > 0 ? 1 : this.needPowerK);
 		this.rigLower.y = y0 + snap(pump * 0.45 + this.recoil * 0.6);
 		this.rigUpper.y = y0 + snap(upper);
 		this.rigCabin.y = y0 + snap(this.cabOff + idle - Math.min(0, this.recoil) * 0.15);
@@ -9066,7 +9056,7 @@ export default class DigTest extends Phaser.Scene {
 	private showSpeedBanner() {
 		if (this.speedBanner || (!this.introDemo && !this.mergeGate)) return;
 		const x = MATCH_X + MATCH_W / 2, y = UI_Y - 110;
-		const t = this.add.text(x, y, tl("¡UNE PARA CRECER!"), {
+		const t = this.add.text(x, y, tl("¡UNE PARA MÁS FUERZA!"), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(46), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10, align: "center",
 		}).setOrigin(0.5).setDepth(90);
 		t.setShadow(0, 5, "#000000", 0, true, true);

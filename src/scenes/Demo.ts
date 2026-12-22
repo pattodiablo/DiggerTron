@@ -5,6 +5,7 @@
 // ni números: todo se entiende mirando. DigTest decide cuándo mostrar cada una (updateDemos) y Tutorial.ts
 // guarda las que ya vio ("demo_<id>").
 
+import { BitPower } from "./BitPower";
 import { plainRock } from "./WorldRocks";
 import Phaser from "phaser";
 import { GAME_W, GAME_H, SIDE, FULL_W, centerView } from "./Screen";
@@ -278,7 +279,7 @@ export default class Demo extends Phaser.Scene {
 
 	/** Título corto (solo el cuadro del match), el mismo cartel del inicio del juego. */
 	private title(x: number, y: number) {
-		const t = this.add.text(x, y, tl("¡UNE PARA CRECER!"), {
+		const t = this.add.text(x, y, tl("¡UNE PARA MÁS FUERZA!"), {
 			fontFamily: FONT, fontStyle: "bold", fontSize: fs(50), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10,
 		}).setOrigin(0.5);
 		const s1 = Math.min(1, (GAME_W - 40) / t.width);
@@ -286,7 +287,7 @@ export default class Demo extends Phaser.Scene {
 		this.tweens.add({ targets: t, scale: s1, alpha: 1, duration: 320, ease: "Back.easeOut" });
 	}
 
-	/** Dos fusiones seguidas; con cada una la broca crece y a la segunda rompe la roca. */
+	/** Dos fusiones seguidas; con cada una se encienden más espirales de la broca y a la segunda rompe la roca. */
 	private demoMerge() {
 		const [g1, g2, g3 = g2] = this.d.gems;
 		const LX = 135, LW = 190;                       // carril de tierra del taladro
@@ -301,16 +302,9 @@ export default class Demo extends Phaser.Scene {
 		const c = this.slot(-85, 62, g2);
 		this.slot(-205, 62);
 
-		// broca chica al empezar y roca dura debajo
-		const bit = ((dr as any).parts as Phaser.GameObjects.Image[])[0];
-		const b0 = { s: bit.scaleX, x: bit.x, y: bit.y };
-		const grow = { k: 0.7 };
-		const body = ((dr as any).parts as Phaser.GameObjects.Image[]).slice(1), bodyY = body.map(p => p.y);
-		const apply = () => {
-			bit.setScale(b0.s * grow.k).setPosition(b0.x * grow.k, b0.y * grow.k);
-			body.forEach((p, i) => p.setY(bodyY[i] + 78 * b0.s * (1 - grow.k) * (grow.k > 1 ? 0.5 : 0.85)));   // el cuerpo se apoya en la broca
-		};
-		apply();
+		// broca apagada al empezar y roca dura debajo
+		const bit = (dr as any).bit as Phaser.GameObjects.Image, pow = new BitPower(this, this.d.veh, 0.95), force = { lv: 0 };
+		pow.parts.forEach((p, i) => dr.addAt(p, dr.getIndex(bit) + 1 + i));
 		const rk = this.put(this.add.image(LX, 88, plainRock(0)).setOrigin(0.5, 0));
 		rk.setScale(Math.min(150 / Math.max(rk.width, 1), (SH / 2 - 92) / Math.max(rk.height, 1)));   // entera dentro del recuadro
 
@@ -323,6 +317,7 @@ export default class Demo extends Phaser.Scene {
 			for (const l of lines) { l.y -= run.v * dt; if (l.y < -SH / 2 + 4) l.y += SH - 8; }
 			const amp = run.v > 1 ? 3 : run.v > 0.4 ? 1.5 : 0;
 			dr.x = LX + (Math.random() * 2 - 1) * amp;
+			pow.update(dt / 1000, 0, bit.y, force.lv);
 		} }));
 
 		const h = this.hand(a.x, a.y);
@@ -330,7 +325,8 @@ export default class Demo extends Phaser.Scene {
 			const go = () => {
 				const glow = (dr as any).glow as Phaser.GameObjects.Ellipse;
 				this.tw({ targets: glow, alpha: { from: 0.6, to: 0 }, duration: 450 });
-				this.tw({ targets: grow, k: i === 1 ? 1 : 1.35, duration: 420, ease: "Back.easeOut", onUpdate: apply });
+				pow.hit(i === 1 ? 0xd4842a : 0x98e640);
+				this.tw({ targets: force, lv: i === 1 ? 4.5 : 17.5, duration: 420 });
 				sfx.play("modSpawn");
 				this.burst(LX, 85, 0xffe08a, 8, 6);
 				if (i === 2) this.at(450, () => {

@@ -32,7 +32,7 @@ const DICT: Record<string, string[]> = {
 	"Sí": ["Yes", "Sim", "Oui", "Ja", "Sì", "Evet", "Tak", "Ja", "Да"],
 	"Efectos": ["Sounds", "Efeitos", "Effets", "Effekte", "Effetti", "Efektler", "Efekty", "Effecten", "Звуки"],
 	"Salir": ["Quit", "Sair", "Quitter", "Beenden", "Esci", "Çık", "Wyjdź", "Stoppen", "Выйти"],
-	"¡UNE PARA CRECER!": ["MATCH TO GROW!", "JUNTE PARA CRESCER!", "FUSIONNE POUR GRANDIR !", "VERBINDE UND WACHSE!", "UNISCI PER CRESCERE!", "BÜYÜMEK İÇİN BİRLEŞTİR!", "ŁĄCZ, BY ROSNĄĆ!", "COMBINEER OM TE GROEIEN!", "СОЕДИНЯЙ И РАСТИ!"],
+	"¡UNE PARA MÁS FUERZA!": ["MATCH FOR POWER!", "JUNTE PARA MAIS FORÇA!", "FUSIONNE POUR PLUS DE FORCE !", "VERBINDE FÜR MEHR KRAFT!", "UNISCI PER PIÙ POTENZA!", "GÜÇ İÇİN BİRLEŞTİR!", "ŁĄCZ, BY ZYSKAĆ MOC!", "COMBINEER VOOR KRACHT!", "СОЕДИНЯЙ ДЛЯ СИЛЫ!"],
 	"¡UNE PARA ACELERAR!": ["MATCH FOR SPEED!", "JUNTE PARA ACELERAR!", "FUSIONNE POUR ACCÉLÉRER !", "VERBINDE FÜR TEMPO!", "UNISCI PER ACCELERARE!", "HIZ İÇİN BİRLEŞTİR!", "ŁĄCZ, BY PRZYSPIESZYĆ!", "COMBINEER VOOR SNELHEID!", "СОЕДИНЯЙ ДЛЯ СКОРОСТИ!"],
 	"¡TOCA PARA REPARAR!": ["TAP TO REPAIR!", "TOQUE PARA CONSERTAR!", "TOUCHE POUR RÉPARER !", "TIPPEN ZUM REPARIEREN!", "TOCCA PER RIPARARE!", "TAMİR İÇİN DOKUN!", "DOTKNIJ, BY NAPRAWIĆ!", "TIK OM TE REPAREREN!", "НАЖМИ, ЧТОБЫ ПОЧИНИТЬ!"],
 	"¡MEJORA TU TALADRO!": ["UPGRADE YOUR DRILL!", "MELHORE SUA BROCA!", "AMÉLIORE TA FOREUSE !", "VERBESSERE DEINEN BOHRER!", "POTENZIA LA TRIVELLA!", "MATKABINI GELİŞTİR!", "ULEPSZ WIERTŁO!", "VERBETER JE BOOR!", "УЛУЧШИ БУР!"],
