@@ -65,6 +65,8 @@ interface BossKind {
 	noGlow?: boolean;
 	/** jefe propio de un paisaje (índice en WORLDS: 0 Tierra Firme, 1 Valle de Ceniza…); sin theme, entra en el turno general */
 	theme?: number;
+	/** dónde choca la broca, en fracción del alto del arte (por defecto la primera fila ancha); lo de arriba queda detrás del taladro */
+	topAt?: number;
 	/** mecánica especial para DigTest */
 	tag?: string;
 	/** otras texturas que tienen que estar cargadas (p. ej. las fases del Corazón) */
@@ -146,6 +148,7 @@ class RockBossKind {
 		this.w = w; this.h = h;
 		this.contentW = maxX - minX + 1;
 		if (this.headTop < 0) this.headTop = 0;
+		if (K.topAt !== undefined) this.headTop = Math.round(h * K.topAt);
 
 		// trozos para el estallido (solo celdas con algo pintado)
 		this.pieces = [];
@@ -439,7 +442,7 @@ export class RockBossFx {
 			sheet("frutillaRobot", 14, 440),
 			sheet("reyCacao", 15, 400),
 			sheet("tortaArcoiris", 16, 420),
-			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
+			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, topAt: 0.4, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
 	private finals: RockBossKind[];
