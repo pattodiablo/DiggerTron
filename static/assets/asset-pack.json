@@ -27,9 +27,13 @@
                 "key": "checkIcon"
             },
             {
-                "url": "assets/laser_icon.png",
-                "type": "image",
-                "key": "laserIcon"
+                "url": "assets/upgrade_icons.png",
+                "type": "spritesheet",
+                "key": "upgradeIcons",
+                "frameConfig": {
+                    "frameWidth": 60,
+                    "frameHeight": 92
+                }
             },
             {
                 "url": "assets/laser_icon_panel.png",
