@@ -5558,6 +5558,8 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.rocks.includes(h.r) || h.r.hp <= 0) { this.heart = null; return; }
 		const f = h.r.hp / h.r.maxHp;
 		const phase = f > HEART_PHASE_AT[0] ? 1 : f > HEART_PHASE_AT[1] ? 2 : 3;
+		// solo el láser lo termina: quien llega sin haber creado un Diamante en este mundo lo recibe en la última fase
+		if (phase === 3 && !this.laserOn && !this.laserComing && !this.exiting) this.showLaser(true);
 		if (phase === h.phase) return;
 		h.phase = phase;
 		const r = h.r, x = r.x, y = Math.min(r.img.y + 80, UI_Y - 40);
