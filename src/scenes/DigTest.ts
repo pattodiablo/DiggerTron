@@ -6699,7 +6699,9 @@ export default class DigTest extends Phaser.Scene {
 						this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
 							const snap = this.snapshot();
 							save.flush(this.coins);
-							this.scene.start("Garage", { tow: snap && snap.stage === "dig" ? snap.dig : null });
+							// si el guardián cayó mientras lo remolcaban (un toque o una fusión de último momento), el mundo está
+							// ganado: pasa al siguiente (antes llegaba al taller sin partida y volvía a empezar en el mundo 1)
+							this.scene.start("Garage", snap?.stage === "dig" ? { tow: snap.dig } : this.nextWorldCarry());
 						});
 					}
 				});

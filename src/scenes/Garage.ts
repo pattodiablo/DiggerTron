@@ -949,7 +949,7 @@ export default class Garage extends Phaser.Scene {
 			sfx.play("lever");
 			poki.measure("garage", "dig", "interact");   // Poki: volvió a excavar desde el taller
 			// remolcado: si no se reparó nada sale con un parche gratis (nunca queda trabado sin monedas)
-			if (this.tow && !this.quit && save.hull() < HULL_TOW_PATCH) { save.setHull(HULL_TOW_PATCH); save.flush(); }
+			if ((this.carry ? save.hull() <= 0 : this.tow && !this.quit && save.hull() < HULL_TOW_PATCH)) { save.setHull(HULL_TOW_PATCH); save.flush(); }
 			save.paintRunStarted();   // en la próxima visita se abre otro color gratis
 			const next = this.carry ? { ...this.carry, coins: save.get().coins } : this.tow ? { resume: this.tow } : this.resume ? { resume: this.resume } : undefined;
 			// Poki: corte comercial al volver a excavar (Poki decide si sale anuncio); el juego espera.
