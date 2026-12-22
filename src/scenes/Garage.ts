@@ -787,8 +787,8 @@ export default class Garage extends Phaser.Scene {
 			const coin = this.add.image(tx + 12, 0, "coinHud").setScale(0.36);
 			const price = this.add.text(tx + 28, 1, fmtPrice(it.price), txt(21, "#ffffff")).setOrigin(0, 0.5);
 			const check = this.add.image(tx + 46, 0, "checkIcon").setScale(1.35);
-			// Pat (21 dic): colores gratis, se abren de a uno (uno por visita al taller, en orden).
-			// Cerrado: velo oscuro + candado. El que toca abrir: candado dorado abierto que late.
+			// Pat (21–22 dic): colores gratis, se abre uno por visita al taller y el jugador elige cuál.
+			// Cerrados: velo oscuro + candado. Si hay un desbloqueo disponible, todos los que faltan: candado dorado abierto que late.
 			const lock = this.add.graphics();
 			const ring = this.add.graphics();
 			const parts: Phaser.GameObjects.GameObject[] = [bg, coin, price, check, lock, ring];

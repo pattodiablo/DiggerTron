@@ -209,16 +209,14 @@ export const save = {
 		data.coins -= p; data.lv[id]++; write();
 		return true;
 	},
-	/** Siguiente color gratis en la fila (el primero que no tienes, sin contar las exclusivas del cofre). */
-	nextFreePaint: () => PAINTS.find(p => !p.exclusive && !data.ownedPaints.includes(p.id))?.id ?? null,
-	/** ¿Se puede abrir ya el siguiente color? (uno por visita al taller) */
+	/** ¿Se puede abrir ya un color? (uno por visita al taller) */
 	paintReady: () => !data.paintWait,
 	/** Al volver a excavar: en la próxima visita al taller se puede abrir otro color. */
 	paintRunStarted() { if (data.paintWait) { data.paintWait = false; write(); } },
 	/** Brocas en orden: cada una se puede comprar solo si ya tienes la anterior.
-	 *  Pinturas (Pat, 21 dic): gratis, en orden y de a una por visita al taller. */
+	 *  Pinturas (Pat, 21–22 dic): gratis, una por visita al taller, la que el jugador elija (no las exclusivas del cofre). */
 	unlocked(kind: "bit" | "paint", id: string) {
-		if (kind === "paint") return data.ownedPaints.includes(id) || (!data.paintWait && save.nextFreePaint() === id);
+		if (kind === "paint") return data.ownedPaints.includes(id) || (!data.paintWait && PAINTS.some(p => p.id === id && !p.exclusive));
 		const i = BITS.findIndex(b => b.id === id);
 		return i <= 0 || data.ownedBits.includes(BITS[i - 1].id);
 	},
