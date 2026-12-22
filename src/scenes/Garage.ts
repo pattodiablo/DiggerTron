@@ -16,7 +16,7 @@ import { sfx } from "./Sfx";
 import { BITS, PAINTS, UPGRADES, UpgId, effectLabel, save, vehicleKey, adReward, fmtPrice, fmtCoins } from "./Upgrades";
 import { HullSkin } from "./HullDamage";
 import { progress } from "./Progress";
-import { ERAS, PLANETS, locate } from "./Eras";
+import { PLANETS, locate } from "./Eras";
 import { FONT, fs } from "./Fonts";
 import { poki } from "./Poki";
 import { tut } from "./Tutorial";
@@ -25,8 +25,8 @@ import { EXTRA, GAME_H, GAME_W, SIDE, FULL_W, centerView } from "./Screen";
 import { buildRockSides } from "./RockSides";
 import { ArmorShine } from "./ArmorShine";
 import { daily } from "./Daily";
-import { VitrinaView, vitrina } from "./Vitrina";
-import { finalGemTexture, gemSlotOf } from "./FinalGem";
+import { VitrinaView, vitrina, vitrinaIcon } from "./Vitrina";
+import { drawPlanet } from "./PlanetArt";
 import { Parked, buildChestTextures, drawSwatch, runDailyChest } from "./DailyChest";
 
 const W = GAME_W, H = GAME_H;
@@ -146,7 +146,7 @@ export default class Garage extends Phaser.Scene {
 		this.buildUpgrades();
 		this.buildSkins();
 		this.buildPlay();
-		this.vitrinaView = new VitrinaView(this, (g, look, r) => this.drawPlanet(g, look, r));
+		this.vitrinaView = new VitrinaView(this);
 		this.buildVitrinaButton();
 		this.refresh();
 		this.cameras.main.fadeIn(300, 0, 0, 0);
@@ -416,18 +416,13 @@ export default class Garage extends Phaser.Scene {
 
 	// ------------------------------------------------------------------ vitrina de gemas finales (Vitrina.ts)
 
-	/** Botón a la derecha de las monedas: la gema final y cuántas se juntaron. Abre la vitrina. */
+	/** Mueble a la derecha de las brocas: la vitrina en chiquito, con el total de gemas debajo. La abre cuantas veces se quiera. */
 	private buildVitrinaButton() {
-		const BW = 150, BH = 42, x = W - 30 - BW / 2, y = COIN_Y - 4;
-		const total = vitrina.total();
-		const g = this.add.graphics();
-		g.fillStyle(0x000000, 0.45); g.fillRoundedRect(-BW / 2 + 2, -BH / 2 + 4, BW, BH, 14);
-		g.fillStyle(CARD, 1); g.fillRoundedRect(-BW / 2, -BH / 2, BW, BH, 14);
-		g.lineStyle(3, GOLD, 0.9); g.strokeRoundedRect(-BW / 2, -BH / 2, BW, BH, 14);
-		const gem = this.add.image(-BW / 2 + 32, 0, finalGemTexture(this, gemSlotOf(Math.max(1, this.world - 1)))).setScale(0.62);
-		const label = this.add.text(18, 0, `×${fmt(total)}`, txt(28)).setOrigin(0.5);
-		const box = this.add.container(x, y, [g, gem, label]).setSize(BW, BH + 10).setDepth(20).setInteractive({ useHandCursor: true });
+		const x = 660, y = 852 + Math.round(DY * 2 / 3) + 61;   // centro de las dos filas de brocas
+		const label = this.add.text(0, 72, `×${fmt(vitrina.total())}`, txt(28, "#ffe066")).setOrigin(0.5);
+		const box = this.add.container(x, y, [...vitrinaIcon(this, 96, 112), label]).setSize(110, 190).setDepth(10).setInteractive({ useHandCursor: true });
 		box.on("pointerdown", () => { sfx.play("click"); poki.measure("vitrina", "open", "interact"); this.vitrinaView.browse(); });
+		if (vitrina.total() > 0) this.tweens.add({ targets: box, scale: 1.05, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 	}
 
 	// ------------------------------------------------------------------ taladro de muestra
@@ -490,7 +485,7 @@ export default class Garage extends Phaser.Scene {
 				this.tweens.add({ targets: halo, scale: 1.18, alpha: 0.5, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
 			}
 			const g = this.add.graphics().setPosition(x, y).setDepth(20);
-			this.drawPlanet(g, info.look, r);
+			drawPlanet(g, info.look, r);
 			if (state === "locked") {
 				g.fillStyle(0x0b0e14, 0.62); g.fillCircle(0, 0, r + 1);
 				// candado
@@ -521,51 +516,6 @@ export default class Garage extends Phaser.Scene {
 				}
 			}
 		});
-	}
-
-	/** Un planeta pixelado para cada era (radio r, centrado en 0,0). */
-	private drawPlanet(g: Phaser.GameObjects.Graphics, era: number, r: number) {
-		const [dk, md, lt] = ERAS[era].planet, glow = ERAS[era].glow;
-		const u = r / 19;   // los detalles están pensados para r = 19
-		if (era === 2) {   // Oro: anillo por detrás
-			g.lineStyle(4 * u, 0x8a5a10, 1); g.strokeEllipse(0, 2 * u, r * 2.9, r * 0.9);
-		}
-		g.fillStyle(0x000000, 0.4); g.fillCircle(2 * u, 3 * u, r);
-		g.fillStyle(dk, 1); g.fillCircle(0, 0, r);
-		g.fillStyle(md, 1); g.fillCircle(-2 * u, -2 * u, r - 3 * u);
-		if (era === 0) {          // continentes verdes sobre mar azul
-			g.fillStyle(0x3a7ad0, 1); g.fillCircle(-2 * u, -2 * u, r - 3 * u);
-			g.fillStyle(md, 1); g.fillCircle(-7 * u, -4 * u, 6 * u); g.fillCircle(5 * u, 5 * u, 5 * u); g.fillCircle(6 * u, -8 * u, 3 * u);
-		} else if (era === 1) {   // Acero: cráteres y remaches
-			g.fillStyle(dk, 1); g.fillCircle(-5 * u, 4 * u, 4 * u); g.fillCircle(6 * u, -3 * u, 3 * u); g.fillCircle(2 * u, 9 * u, 2 * u);
-		} else if (era === 3) {   // Obsidiana: grietas que brillan
-			g.lineStyle(2 * u, glow, 0.9); g.lineBetween(-9 * u, -2 * u, -1 * u, 3 * u); g.lineBetween(-1 * u, 3 * u, 4 * u, -6 * u); g.lineBetween(-1 * u, 3 * u, 3 * u, 10 * u);
-		} else if (era === 4) {   // Estelar: destellos
-			g.fillStyle(0xffffff, 1);
-			for (const [sx, sy, sz] of [[-6, -5, 2], [5, 4, 1.5], [3, -9, 1.2], [-3, 8, 1.2]]) {
-				g.fillRect((sx - sz * 2) * u, (sy - sz / 2) * u, sz * 4 * u, sz * u); g.fillRect((sx - sz / 2) * u, (sy - sz * 2) * u, sz * u, sz * 4 * u);
-			}
-		} else if (era === 5) {   // Marshmallow: bultos esponjosos
-			g.fillStyle(lt, 1);
-			for (const [bx, by, br] of [[-7, -6, 5], [3, -8, 4], [7, 2, 5], [-4, 5, 4]]) g.fillCircle(bx * u, by * u, br * u);
-			g.fillStyle(0xff8cc0, 1); g.fillCircle(1 * u, -1 * u, 2 * u);
-		} else if (era === 6) {   // Cake: crema que chorrea, chispitas y cereza arriba
-			g.fillStyle(lt, 1);
-			g.slice(0, 0, r, Math.PI, 0, false); g.fillPath();
-			for (const [dx, dl] of [[-12, 6], [-4, 9], [5, 5], [12, 7]]) { g.fillRect((dx - 2) * u, -1, 4 * u, dl * u); g.fillCircle(dx * u, dl * u - 1, 2 * u); }
-			const SPR = [0xff5a8a, 0x5ad0ff, 0xffd84a, 0x7ce07c];
-			[[-8, -8], [0, -12], [8, -6], [-2, -4]].forEach(([sx, sy], k) => { g.fillStyle(SPR[k], 1); g.fillRect(sx * u, sy * u, 3 * u, 1.6 * u); });
-			g.fillStyle(glow, 1); g.fillCircle(0, -r - 2 * u, 5 * u);
-			g.fillStyle(0xffffff, 0.9); g.fillCircle(-2 * u, -r - 4 * u, 1.6 * u);
-			g.lineStyle(2 * u, 0x3c7a2c, 1); g.lineBetween(1 * u, -r - 6 * u, 5 * u, -r - 11 * u);
-		}
-		// luz arriba a la izquierda
-		g.fillStyle(0xffffff, 0.28); g.fillCircle(-r * 0.4, -r * 0.42, r * 0.32);
-		if (era === 2) {   // Oro: el anillo por delante
-			g.lineStyle(4 * u, glow, 1); g.beginPath();
-			for (let k = 0; k <= 16; k++) { const a = Math.PI * k / 16; const ex = Math.cos(a) * r * 1.45, ey = 2 * u + Math.sin(a) * r * 0.45; k ? g.lineTo(ex, ey) : g.moveTo(ex, ey); }
-			g.strokePath();
-		}
 	}
 
 	/** Al entrar, el taladro llega cayendo desde arriba (viene del viaje anterior): sombra que crece, golpe, polvo y temblor. */

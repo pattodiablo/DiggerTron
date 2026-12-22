@@ -12,6 +12,7 @@ import { finalGemColor, finalGemTexture, gemSlotOf } from "./FinalGem";
 import { FONT, fs } from "./Fonts";
 import { FULL_W, GAME_H, GAME_W, SIDE } from "./Screen";
 import { sfx } from "./Sfx";
+import { drawPlanet } from "./PlanetArt";
 import { store } from "./Store";
 import { fmtCoins } from "./Upgrades";
 
@@ -60,6 +61,25 @@ const txt = (size: number, color = "#ffffff") => ({
 	fontFamily: FONT, fontStyle: "bold", fontSize: fs(size), color, stroke: "#0a0e14", strokeThickness: Math.round(size / 6)
 });
 
+/** La vitrina en chiquito (mueble de madera con seis gemas), centrada en 0,0: ícono de los botones que la abren. */
+export function vitrinaIcon(scene: Phaser.Scene, w: number, h: number): Phaser.GameObjects.GameObject[] {
+	const g = scene.add.graphics(), n = vitrina.counts(), r = w * 0.12, m = w * 0.09;
+	g.fillStyle(0x000000, 0.45); g.fillRoundedRect(-w / 2 + 2, -h / 2 + 4, w, h, r);
+	g.fillStyle(WOOD, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h, r);
+	g.lineStyle(Math.max(2, w * 0.04), GOLD, 1); g.strokeRoundedRect(-w / 2, -h / 2, w, h, r);
+	g.fillStyle(WOOD_D, 1); g.fillRect(-w / 2 + m, -h / 2 + m, w - 2 * m, h - 2 * m);
+	const out: Phaser.GameObjects.GameObject[] = [g];
+	const rowH = (h - 2 * m) / 2, cell = (w - 2 * m) / 3;
+	for (let k = 0; k < 6; k++) {
+		const row = Math.floor(k / 3), y0 = -h / 2 + m + rowH * row;
+		if (k % 3 === 0) { g.fillStyle(WOOD_L, 1); g.fillRect(-w / 2 + m, y0 + rowH - h * 0.05, w - 2 * m, h * 0.05); }
+		const img = scene.add.image(-w / 2 + m + cell * (k % 3 + 0.5), y0 + rowH * 0.46, finalGemTexture(scene, k)).setScale(cell * 0.92 / 66);
+		if (!n[k]) img.setTint(0x000000).setTintMode(Phaser.TintModes.FILL).setAlpha(0.45);
+		out.push(img);
+	}
+	return out;
+}
+
 interface Niche { x: number; y: number; img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Graphics; tag: Phaser.GameObjects.Text; }
 
 /** La vitrina en pantalla. browse() la abre para mirar; celebrate() hace el conteo al superar un mundo. */
@@ -70,11 +90,12 @@ export class VitrinaView {
 	private totalGem!: Phaser.GameObjects.Image;
 	private shown: number[] = [];
 
-	constructor(private scene: Phaser.Scene, private drawPlanet: (g: Phaser.GameObjects.Graphics, look: number, r: number) => void) {}
+	constructor(private scene: Phaser.Scene, private depth = 100) {}
 
-	browse() {
+	/** Con los tweens de la escena en pausa (dentro de la partida) se abre y se cierra sin animación. */
+	browse(onClose?: () => void) {
 		if (this.box) return;
-		this.open(vitrina.counts(), -1, () => { sfx.play("click"); this.close(); });
+		this.open(vitrina.counts(), -1, () => { sfx.play("click"); this.close(); onClose?.(); });
 	}
 
 	/**
@@ -176,7 +197,7 @@ export class VitrinaView {
 			g.fillStyle(WOOD_L, 1); g.fillRect(bx, ry + bh - 16, bw, 12);        // repisa
 			g.fillStyle(0xffffff, 0.18); g.fillRect(bx, ry + bh - 16, bw, 3);
 			const planet = sc.add.graphics().setPosition(bx + 50, ry + bh / 2 - 6);
-			this.drawPlanet(planet, p.look, 27);
+			drawPlanet(planet, p.look, 27);
 			items.push(planet);
 			const x0 = bx + 98, cell = (bw - 108) / p.worlds.length;
 			const first = slot;
@@ -203,15 +224,20 @@ export class VitrinaView {
 			c.lineStyle(7, 0xffffff, 1); c.lineBetween(-10, -10, 10, 10); c.lineBetween(10, -10, -10, 10);
 			items.push(c);
 		}
-		this.box = sc.add.container(0, 0, items).setDepth(100).setAlpha(0);
+		this.box = sc.add.container(0, 0, items).setDepth(this.depth);
 		this.refresh();
+		if (this.still()) return;
+		this.box.setAlpha(0);
 		sc.tweens.add({ targets: this.box, alpha: 1, duration: 200 });
 	}
+
+	private still() { return (this.scene.tweens as unknown as { paused: boolean }).paused; }
 
 	private close() {
 		const b = this.box;
 		if (!b) return;
 		this.box = null;
+		if (this.still()) { b.destroy(); return; }
 		this.scene.tweens.add({ targets: b, alpha: 0, duration: 200, onComplete: () => b.destroy() });
 	}
 }
