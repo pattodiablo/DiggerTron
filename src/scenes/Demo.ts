@@ -9,6 +9,8 @@ import { plainRock } from "./WorldRocks";
 import Phaser from "phaser";
 import { GAME_W, GAME_H, SIDE, FULL_W, centerView } from "./Screen";
 import { sfx } from "./Sfx";
+import { t as tl } from "./I18n";
+import { FONT, fs } from "./Fonts";
 
 export const DEMO_IDS = ["power", "merge", "rock", "heat", "lock", "repair", "bug"] as const;
 export type DemoId = typeof DEMO_IDS[number];
@@ -16,7 +18,8 @@ export type DemoId = typeof DEMO_IDS[number];
 export interface DemoData {
 	id: DemoId;
 	veh: string;       // textura del vehículo (broca y pintura equipadas)
-	gems: string[];    // texturas de gema: [nivel 1, nivel 2]
+	gems: string[];    // texturas de gema: [nivel 1, nivel 2, nivel 3]
+	tapMerge?: boolean;   // "merge": modo fácil (la manito toca la gema y salta sola) en vez de arrastrar
 	onClose?: (skipAll: boolean) => void;   // skipAll: tocó "saltar" (no mostrar más tarjetas)
 }
 
@@ -26,7 +29,7 @@ const K = 1.2, FW = SW * K, FH = SH * K;   // se dibuja agrandada: tamaño real 
 const VEH_W = 80, VEH_H = 202, TIP_X = 40.5;
 
 /** Duración de cada loop (ms). */
-const LOOP: Record<DemoId, number> = { power: 4200, merge: 4600, rock: 4400, heat: 5600, lock: 4000, repair: 4200, bug: 3200 };
+const LOOP: Record<DemoId, number> = { power: 4200, merge: 7000, rock: 4400, heat: 5600, lock: 4000, repair: 4200, bug: 3200 };
 
 export default class Demo extends Phaser.Scene {
 	private d!: DemoData;
@@ -76,6 +79,8 @@ export default class Demo extends Phaser.Scene {
 		this.btn.on("pointerup", () => this.close());
 		this.tweens.add({ targets: this.btn, alpha: 1, duration: 300, delay: BTN_READY_MS - 200 });
 
+		if (this.d.id === "merge") this.title(cx, cy - FH / 2 - 66);
+
 		// "saltar" (arriba a la derecha del televisor): flechas ▶▶| dibujadas; cierra y no muestra más tarjetas
 		const sk = this.add.graphics();
 		sk.fillStyle(0x000000, 0.35).fillRoundedRect(-44, -26, 92, 58, 14);
@@ -88,6 +93,8 @@ export default class Demo extends Phaser.Scene {
 		const skip = this.add.container(cx + FW / 2 - 40, cy - FH / 2 - 62, [sk]).setSize(100, 70).setInteractive({ useHandCursor: true });
 		skip.on("pointerup", () => this.close(true));
 		skip.setAlpha(0);
+		// el cuadro del match sale solo a quien no lo entiende: un único botón
+		if (this.d.id === "merge") { skip.setVisible(false); skip.disableInteractive(); }
 		this.tweens.add({ targets: skip, alpha: 1, duration: 300, delay: BTN_READY_MS - 200 });
 
 		// entrada
@@ -269,55 +276,108 @@ export default class Demo extends Phaser.Scene {
 		void tun;
 	}
 
-	/** Gema sobre otra igual → gema mejor + turbo (rayo al taladro). */
+	/** Título corto (solo el cuadro del match), el mismo cartel del inicio del juego. */
+	private title(x: number, y: number) {
+		const t = this.add.text(x, y, tl("¡UNE PARA ACELERAR!"), {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(50), color: "#ffe066", stroke: "#0a0e14", strokeThickness: 10,
+		}).setOrigin(0.5);
+		const s1 = Math.min(1, (GAME_W - 40) / t.width);
+		t.setScale(s1 * 1.6).setAlpha(0);
+		this.tweens.add({ targets: t, scale: s1, alpha: 1, duration: 320, ease: "Back.easeOut" });
+	}
+
+	/** Dos fusiones seguidas; con cada una el taladro baja más rápido y se enciende otra barrita de velocidad. */
 	private demoMerge() {
-		this.put(this.add.rectangle(0, 0, SW, SH, 0x232a35));
-		const [g1, g2] = this.d.gems;
-		const a = this.slot(-190, 90, g1), b = this.slot(-70, 90, g1);
-		this.slot(50, 90);
-		const bg = this.dirt(185, 150);
-		const dr = this.drill(185, 40, 0.75);
+		const [g1, g2, g3 = g2] = this.d.gems;
+		const colors = [0x9dff6b, 0xffd23f, 0xff7a3a];   // barritas de velocidad
+		const LX = 135, LW = 190;                       // carril de tierra del taladro
+		const bg = this.dirt(LX, LW);
+		const dr = this.drill(LX, 85, 0.95);
+		// el tablero tapa lo que las vetas se salgan del carril
+		const left = LX - LW / 2, right = LX + LW / 2;
+		this.put(this.add.rectangle((-SW / 2 + left) / 2, 0, left + SW / 2, SH, 0x232a35));
+		this.put(this.add.rectangle((SW / 2 + right) / 2, 0, SW / 2 - right, SH, 0x232a35));
+
+		const a = this.slot(-205, -58, g1), b = this.slot(-85, -58, g1);
+		const c = this.slot(-85, 62, g2);
+		this.slot(-205, 62);
+
+		// barritas de velocidad, de abajo hacia arriba
+		const bars = [0, 1, 2].map(i => {
+			const w = this.put(this.add.rectangle(250, 100 - i * 62, 26, 50, 0x0d1117).setStrokeStyle(3, 0x4a5361));
+			const f = this.put(this.add.rectangle(w.x, w.y, 20, 44, colors[i]).setAlpha(i === 0 ? 1 : 0));
+			return f;
+		});
+
+		// tierra que sube: la velocidad cambia con cada fusión
+		const run = { v: 0.1 };
+		const lines: Phaser.GameObjects.Rectangle[] = (bg as any).lines;
+		let last = this.time.now;
+		this.timers.push(this.time.addEvent({ delay: 16, loop: true, callback: () => {
+			const dt = Math.min(50, this.time.now - last); last = this.time.now;
+			for (const l of lines) { l.y -= run.v * dt; if (l.y < -SH / 2 + 4) l.y += SH - 8; }
+			const amp = run.v > 1 ? 3 : run.v > 0.4 ? 1.5 : 0;
+			dr.x = LX + (Math.random() * 2 - 1) * amp;
+		} }));
+
 		const h = this.hand(a.x, a.y);
-		// par que titila
-		const blink = this.tw({ targets: [a.glow, b.glow], alpha: { from: 0, to: 0.45 }, duration: 260, yoyo: true, repeat: 2 });
-		void blink; void bg;
-		const ghost = this.put(this.add.image(a.x, a.y, g1).setScale(a.img!.scaleX * 1.2).setAlpha(0));
-		this.at(900, () => { h.setPosition(a.x, a.y + 22).setAlpha(1); this.tw({ targets: h, y: a.y + 4, scale: 1, duration: 150 }); });
-		this.at(1100, () => {
-			a.img!.setAlpha(0.25); ghost.setAlpha(0.95);
-			b.glow.setAlpha(0.5);
-			this.tw({ targets: [h], x: b.x, y: b.y + 4, duration: 700, ease: "Sine.easeInOut" });
-			this.tw({ targets: [ghost], x: b.x, y: b.y, duration: 700, ease: "Sine.easeInOut" });
-		});
-		this.at(1850, () => {
-			ghost.destroy(); a.img!.setVisible(false); b.glow.setAlpha(0);
-			b.img!.setTexture(g2).setScale(64 / Math.max(this.textures.getFrame(g2).width, 1) * 0.4);
-			this.tw({ targets: b.img, scale: 64 / Math.max(this.textures.getFrame(g2).width, 1), duration: 260, ease: "Back.easeOut" });
-			const flash = this.put(this.add.circle(b.x, b.y, 40, 0xffffff, 0.9).setBlendMode(Phaser.BlendModes.ADD));
-			this.tw({ targets: flash, scale: 2, alpha: 0, duration: 320, onComplete: () => flash.destroy() });
-			this.burst(b.x, b.y, 0x7ff6ff, 12);
-			this.star(b.x + 30, b.y - 34);
-			sfx.play("merge", 1);
-			this.tw({ targets: h, alpha: 0, duration: 200 });
-		});
-		// turbo: rayo desde la fusión al taladro
-		this.at(2300, () => {
-			if (!this.textures.exists("icoBolt")) return;
-			const bolt = this.put(this.add.image(b.x, b.y, "icoBolt").setTint(0xffd23f).setScale(0.35));
-			this.tw({ targets: bolt, scale: 0.7, duration: 150 });
-			this.tw({ targets: bolt, x: dr.x, y: dr.y - 80, duration: 450, delay: 120, ease: "Cubic.easeIn", onComplete: () => {
-				this.tw({ targets: bolt, scale: 1.1, alpha: 0, duration: 300, onComplete: () => bolt.destroy() });
+		const level = (at: { x: number; y: number }, i: number, v: number) => {
+			const go = () => {
+				run.v = v;
 				const glow = (dr as any).glow as Phaser.GameObjects.Ellipse;
-				this.tw({ targets: glow, alpha: { from: 0.55, to: 0.22 }, duration: 300 });
-				this.tw({ targets: glow, scale: { from: 1, to: 1.06 }, duration: 90, yoyo: true, repeat: 8 });
-				this.scrollDirt(bg, 1400, 1.6);
-				this.shake(dr, 1400, 3);
-				// líneas de velocidad
-				for (let k = 0; k < 10; k++) {
-					const l = this.put(this.add.rectangle(dr.x + Phaser.Math.Between(-70, 70), SH / 2, 3, 40, 0xffffff, 0.7));
-					this.tw({ targets: l, y: -SH / 2 - 40, duration: 380, delay: k * 120, onComplete: () => l.destroy() });
+				this.tw({ targets: glow, alpha: { from: 0.6, to: 0 }, duration: 450 });
+				bars[i].setAlpha(1);
+				this.tw({ targets: bars[i], scaleX: { from: 2, to: 1 }, scaleY: { from: 1.4, to: 1 }, duration: 320, ease: "Back.easeOut" });
+				sfx.play("lever", 0.9);
+				const n = i === 1 ? 8 : 22;
+				for (let k = 0; k < n; k++) {
+					const l = this.put(this.add.rectangle(LX + Phaser.Math.Between(-80, 80), SH / 2 - 25, 4, 44, 0xffffff, 0.65).setAlpha(0));
+					this.tw({ targets: l, y: -SH / 2 + 25, alpha: { from: 0.7, to: 0.3 }, duration: i === 1 ? 480 : 300, delay: k * (i === 1 ? 190 : 110), onComplete: () => l.destroy() });
 				}
-			} });
+			};
+			if (!this.textures.exists("icoBolt")) { go(); return; }
+			const bolt = this.put(this.add.image(at.x, at.y, "icoBolt").setTint(0xffd23f).setScale(0.4));
+			this.tw({ targets: bolt, scale: 0.9, duration: 150 });
+			this.tw({ targets: bolt, x: LX, y: dr.y - 90, duration: 380, delay: 150, ease: "Cubic.easeIn", onComplete: () => { bolt.destroy(); go(); } });
+		};
+		this.demoJoin(h, 500, a, b, g1, g2, () => level(b, 1, 0.55));
+		this.demoJoin(h, 3000, b, c, g2, g3, () => level(c, 2, 1.5));
+	}
+
+	/** La manito une la gema de `a` con la de `b` (tocándola o arrastrándola, según el modo) en el instante `t`. */
+	private demoJoin(h: Phaser.GameObjects.Image, t: number, a: ReturnType<Demo["slot"]>, b: ReturnType<Demo["slot"]>, from: string, to: string, done: () => void) {
+		const sc = (k: string) => 64 / Math.max(this.textures.getFrame(k).width, 1);
+		this.at(t, () => {
+			this.tw({ targets: [a.glow, b.glow], alpha: { from: 0, to: 0.45 }, duration: 200, yoyo: true, repeat: 1 });
+			h.setPosition(a.x, a.y + 50).setScale(1.15).setAlpha(0);
+			this.stage.bringToTop(h);
+			this.tw({ targets: h, y: a.y + 4, alpha: 1, duration: 260, ease: "Cubic.easeOut" });
+			this.tw({ targets: h, scale: 1, duration: 110, delay: 300 });
+		});
+		this.at(t + 460, () => {
+			a.img!.setVisible(false);
+			const gem = this.put(this.add.image(a.x, a.y, from).setScale(sc(from) * 1.2));
+			this.stage.bringToTop(h);
+			const ring = this.put(this.add.circle(a.x, a.y, 26).setStrokeStyle(5, 0xfff2a8, 1));
+			this.tw({ targets: ring, scale: 2, alpha: 0, duration: 350, onComplete: () => ring.destroy() });
+			const tap = !!this.d.tapMerge, ms = tap ? 420 : 650, hop = { t: 0 };
+			if (tap) this.tw({ targets: h, scale: 1.15, alpha: 0, duration: 260, delay: 60 });
+			this.tw({ targets: hop, t: 1, duration: ms, ease: "Sine.easeInOut",
+				onUpdate: () => {
+					gem.setPosition(a.x + (b.x - a.x) * hop.t, a.y + (b.y - a.y) * hop.t - (tap ? Math.sin(hop.t * Math.PI) * 45 : 0));
+					if (!tap) h.setPosition(gem.x, gem.y + 4);
+				},
+				onComplete: () => {
+					gem.destroy();
+					if (!tap) this.tw({ targets: h, scale: 1.15, alpha: 0, duration: 220 });
+					b.img!.setTexture(to).setScale(sc(to) * 0.4);
+					this.tw({ targets: b.img, scale: sc(to) * 1.15, duration: 280, ease: "Back.easeOut" });
+					const flash = this.put(this.add.circle(b.x, b.y, 40, 0xffffff, 0.9).setBlendMode(Phaser.BlendModes.ADD));
+					this.tw({ targets: flash, scale: 2, alpha: 0, duration: 320, onComplete: () => flash.destroy() });
+					this.burst(b.x, b.y, 0xffd23f, 12);
+					sfx.play("merge", 1);
+					this.at(250, done);
+				} });
 		});
 	}
 

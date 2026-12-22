@@ -338,6 +338,15 @@ const DEMO_REPAIR_HP = 0.4;       // broca: recién cuando está bastante gastad
 // cuánto tiene que durar la situación sin que el jugador la resuelva solo antes de explicarla
 const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 75000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
 const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
+// cuadro "une para acelerar" (Pat, 21 dic): solo en el mundo 1 y solo si el juego nota que el jugador no entiende el match.
+// Señales: en la 1.ª fusión obligatoria, varios intentos sin lograrla o un rato largo; después, tener gemas iguales
+// a la vista y no unirlas, o soltar gemas varias veces sin formar ninguna fusión.
+const MHELP_GATE_MS = 12000;        // 1.ª fusión: este tiempo sin lograrla…
+const MHELP_GATE_TAPS = 6;          // …o esta cantidad de toques sin lograrla
+const MHELP_IDLE_MS = 22000;        // después: tiempo (sumado) con un par a la vista sin unir nada
+const MHELP_BAD_DROPS = 4;          // …o gemas soltadas sin fusionar, habiendo un par
+const MHELP_LEARNED = 5;            // con estas fusiones propias en la partida ya lo entendió: no sale más
+const MHELP_GAP_MS = 60000;         // entre la 1.ª y la 2.ª vez (sale 2 veces como máximo)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
 const WEAK_GAP_MS: [number, number] = [1800, 3200];   // entre grietas
@@ -932,6 +941,11 @@ export default class DigTest extends Phaser.Scene {
 	private speedBanner?: Phaser.GameObjects.Text;
 	private autoPairSince = 0;         // desde cuándo hay algún par fusionable sin interrupción (0 = no hay)
 	private autoPairSeen = 0;          // última vez que hubo un par
+	private mhelpIdle = 0;             // ms con un par a la vista sin fusiones propias (cuadro "une para acelerar")
+	private mhelpGate = 0;             // ms en la 1.ª fusión obligatoria
+	private mhelpTaps = 0;             // toques en la 1.ª fusión obligatoria
+	private mhelpDrops = 0;            // gemas soltadas sin fusionar habiendo un par
+	private mhelpWait = 0;             // ms que faltan para poder mostrarlo otra vez
 	private lastOwnMergeAt = 0;        // última fusión hecha por el jugador
 	private lastAutoMergeAt = 0;
 	private ownMerges = 0;             // fusiones propias en esta partida
@@ -1132,7 +1146,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.mhelpIdle = 0; this.mhelpGate = 0; this.mhelpTaps = 0; this.mhelpDrops = 0; this.mhelpWait = 0; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -1283,7 +1297,7 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
-		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
+		this.input.on("pointerdown", () => { if (this.mergeGate) this.mhelpTaps++; this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
 		// espacio o flecha arriba mantenidos: forzar la palanca (como arrastrarla a fondo)
 		this.forceKeys = [this.input.keyboard!.addKey("SPACE"), this.input.keyboard!.addKey("UP")];
 		this.input.keyboard!.on("keydown-DOWN", () => { if (this.leverLive) this.userCap = Math.max(0, Math.min(this.userCap, this.throttle) - 0.1); });
@@ -1608,6 +1622,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateTutorial();
 		this.updateIntroDemo(time);
 		this.updateAutoMerge(time);
+		this.updateMergeHelp(time, delta);
 		this.updateEasyOffer(time);
 		this.updateDemos(time);
 		this.rocks = this.rocks.filter(r => {
@@ -2878,8 +2893,9 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCoreGlass(p.worldX, p.y)) { this.tinkCoreGlass(); this.bounceOffCore(from, img); this.mergedNow = false; return; }   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
-		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; this.chainMerge(to); }
+		if (this.mergedNow) { this.countOwnMerge(); this.chainMerge(to); }
 		else if (this.mergeGate && Math.hypot(p.worldX - x0, p.y - y0) >= TAP_MOVE) this.gateFails++;   // intentó arrastrar y no la logró
+		if (!this.mergedNow && !tapped && this.tutMergePair(-1)) this.mhelpDrops++;
 		if (!this.mergedNow && !tut.done("merge")) {
 			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
 			this.tutPrefer = landed ? to : from;
@@ -2894,6 +2910,14 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { img.destroy(); this.updateSlots(); }
 		});
 		this.updateSlots();
+	}
+
+	/** Una fusión hecha por el jugador (arrastrando o tocando). */
+	private countOwnMerge() {
+		this.lastOwnMergeAt = this.time.now;
+		this.ownMerges++;
+		this.autoSinceOwn = 0;
+		this.mhelpIdle = 0; this.mhelpDrops = 0;
 	}
 
 	/** Modo fácil: la gema igual (fusionable) más cercana a `from`, o -1. */
@@ -2926,7 +2950,7 @@ export default class DigTest extends Phaser.Scene {
 				img.destroy();
 				this.hiddenSlots.delete(from);
 				if (this.canMergeInto(from, to) && this.drop(from, to)) {
-					this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0;
+					this.countOwnMerge();
 					this.easyTapHinted = true;
 					this.chainMerge(to);
 				}
@@ -7775,15 +7799,60 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
+	/** Cada frame (mundo 1): ¿el jugador no está entendiendo el match? → cuadro que lo explica (fusión = velocidad). */
+	private updateMergeHelp(time: number, delta: number) {
+		if (this.world !== 1 || this.ownMerges >= MHELP_LEARNED || tut.done("demo_merge2" as TutStep)) return;
+		if (this.introDemo || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.settingsOpen || this.gemSlot) return;
+		const dt = Math.min(delta, 100);
+		this.mhelpWait = Math.max(0, this.mhelpWait - dt);
+		if (this.mergeGate) this.mhelpGate += dt;
+		else if (this.tutMergePair(-1)) this.mhelpIdle += dt;
+		if (this.mhelpWait > 0 || this.drag || this.autoMerge || this.hiddenSlots.size) return;
+		if (time - this.lastInputAt < 700) return;   // no en medio de un toque
+		// con un jefe cerca espera un poco (en la compuerta no: el taladro está quieto y la alerta puede quedar prendida)
+		if (!this.mergeGate && this.alertLevel > 0.2 && this.mhelpIdle < MHELP_IDLE_MS * 1.5) return;
+		let reason = "";
+		if (this.mergeGate) {
+			if (this.mhelpTaps >= MHELP_GATE_TAPS) reason = "gate_taps";
+			else if (this.mhelpGate >= MHELP_GATE_MS) reason = "gate_time";
+		} else if (!this.tutMergePair(-1)) return;   // que al cerrarlo pueda practicar enseguida
+		else if (this.mhelpDrops >= MHELP_BAD_DROPS) reason = "bad_drops";
+		else if (this.mhelpIdle >= MHELP_IDLE_MS) reason = "no_merge";
+		if (!reason) return;
+		poki.measure("merge_help", reason, "visible");
+		this.showDemo("merge");
+	}
+
+	/** Se cerró el cuadro del match: cuentas a cero y la manito señala enseguida el par real. */
+	private afterMergeHelp(second: boolean) {
+		if (second) tut.mark("demo_merge2" as TutStep);
+		this.mhelpIdle = 0; this.mhelpGate = 0; this.mhelpTaps = 0; this.mhelpDrops = 0; this.mhelpWait = MHELP_GAP_MS;
+		this.gateFails = 0; this.autoSinceOwn = 0;
+		this.autoPairSince = this.game.loop.time;   // la fusión de ejemplo espera: ahora le toca al jugador
+		if (this.mergeGate) return;                  // en la compuerta la manito ya insiste sola
+		this.time.delayedCall(350, () => {
+			const pair = this.drag ? null : this.tutMergePair(-1);
+			if (!pair) return;
+			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
+			this.easyTapHinted = true;
+			this.tutHintAt = this.time.now + 1900;
+			if (easy.on) this.tapHand(a.cx, a.cy);
+			else this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]!.color);
+		});
+	}
+
 	/** Pausa la excavación y muestra la tarjeta `id`; al cerrarla sigue todo igual. */
 	private showDemo(id: DemoId) {
 		if (this.scene.isActive("Demo")) return;
 		this.clearTutHand();
 		this.leverDrag = false;
 		sfx.drill(false, 0, 1, false, false, false);
+		this.speedBanner?.setVisible(false);   // el cuadro del match lleva el mismo cartel
 		this.scene.launch("Demo", {
-			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1)],
+			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1), gemKey(2)],
+			tapMerge: easy.on,
 			onClose: (skipAll: boolean) => {
+				const again = tut.done(`demo_${id}` as TutStep);
 				poki.measure("card", id, skipAll ? "skip" : "interact");
 				tut.mark(`demo_${id}` as TutStep);
 				poki.gameplayStart();   // se cerró con un toque del jugador
@@ -7796,6 +7865,9 @@ export default class DigTest extends Phaser.Scene {
 				this.demoSince.clear();
 				this.lastInputAt = now;                       // la manito de ayuda espera un poco tras la tarjeta
 				this.tutHintAt = Math.max(this.tutHintAt, now + 400 - TUT_MERGE_GAP);
+				this.speedBanner?.setVisible(true);
+				if (id === "merge") this.afterMergeHelp(again);
+				else this.mhelpWait = Math.max(this.mhelpWait, 10000);   // dos cuadros seguidos cansan
 			},
 		});
 		this.scene.bringToTop("Demo");
