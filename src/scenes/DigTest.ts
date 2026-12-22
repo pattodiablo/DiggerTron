@@ -69,6 +69,7 @@ import Phaser from "phaser";
 import { ForegroundDecor } from "./ForegroundDecor";
 import { RockBossFx, ROCK_HEART_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
+import { buildWorldRocks, crackKey, pickRock, rockBits } from "./WorldRocks";
 import { buildRockSides } from "./RockSides";
 import { ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, planetOf, worldPow, worldSlot } from "./Eras";
 import { FONT, fs } from "./Fonts";
@@ -337,6 +338,15 @@ const DEMO_REPAIR_HP = 0.4;       // broca: recién cuando está bastante gastad
 // cuánto tiene que durar la situación sin que el jugador la resuelva solo antes de explicarla
 const DEMO_WAIT_MS: Partial<Record<DemoId, number>> = { rock: 5000, bug: 7000, lock: 75000, repair: 6000 };   // main: la manito de la palanca recién aparece un rato después del despegue
 const TUT_MERGE_GAP = 1100;       // …y entre una manito y la siguiente, solo esta pausa (se repite hasta que fusione)
+// cuadro "une para acelerar" (Pat, 21 dic): solo en el mundo 1 y solo si el juego nota que el jugador no entiende el match.
+// Señales: en la 1.ª fusión obligatoria, varios intentos sin lograrla o un rato largo; después, tener gemas iguales
+// a la vista y no unirlas, o soltar gemas varias veces sin formar ninguna fusión.
+const MHELP_GATE_MS = 12000;        // 1.ª fusión: este tiempo sin lograrla…
+const MHELP_GATE_TAPS = 6;          // …o esta cantidad de toques sin lograrla
+const MHELP_IDLE_MS = 22000;        // después: tiempo (sumado) con un par a la vista sin unir nada
+const MHELP_BAD_DROPS = 4;          // …o gemas soltadas sin fusionar, habiendo un par
+const MHELP_LEARNED = 5;            // con estas fusiones propias en la partida ya lo entendió: no sale más
+const MHELP_GAP_MS = 60000;         // entre la 1.ª y la 2.ª vez (sale 2 veces como máximo)
 // puntos débiles: grietas brillantes que aparecen en el jefe mientras el taladro lo toca; tocarlas a tiempo = daño extra
 const WEAK_FIRST_MS = 900;          // primera grieta tras el contacto
 const WEAK_GAP_MS: [number, number] = [1800, 3200];   // entre grietas
@@ -931,6 +941,11 @@ export default class DigTest extends Phaser.Scene {
 	private speedBanner?: Phaser.GameObjects.Text;
 	private autoPairSince = 0;         // desde cuándo hay algún par fusionable sin interrupción (0 = no hay)
 	private autoPairSeen = 0;          // última vez que hubo un par
+	private mhelpIdle = 0;             // ms con un par a la vista sin fusiones propias (cuadro "une para acelerar")
+	private mhelpGate = 0;             // ms en la 1.ª fusión obligatoria
+	private mhelpTaps = 0;             // toques en la 1.ª fusión obligatoria
+	private mhelpDrops = 0;            // gemas soltadas sin fusionar habiendo un par
+	private mhelpWait = 0;             // ms que faltan para poder mostrarlo otra vez
 	private lastOwnMergeAt = 0;        // última fusión hecha por el jugador
 	private lastAutoMergeAt = 0;
 	private ownMerges = 0;             // fusiones propias en esta partida
@@ -1000,6 +1015,7 @@ export default class DigTest extends Phaser.Scene {
 	private steamFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private hullSmokeFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // humo negro del casco dañado
 	private chunkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
+	private rockBitFx!: Phaser.GameObjects.Particles.ParticleEmitter;   // trozos con los colores de las rocas del mundo
 	private sparkFx!: Phaser.GameObjects.Particles.ParticleEmitter;
 
 	// candados del tablero
@@ -1130,7 +1146,7 @@ export default class DigTest extends Phaser.Scene {
 		this.laserOn = false; this.laserComing = false; this.giftSlot = -1; this.laserCharge = 0; this.laserShown = 0; this.laserDive = null; this.laserBeam = null; this.laserHinted = false; this.laserBurning = false; this.laserNagAt = 0; this.laserHandAt = 0;
 		this.finalDropT = 0;
 		this.weak = null; this.nextWeakAt = 0; this.contactRock = null; this.tapHintAt = 0;
-		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
+		this.tutStart = this.time.now; this.tutHintAt = 0; this.lockHintAt = 0; this.lockHintsShown = 0; this.modHintAt = 0; this.modUses = 0; this.pairKey = ""; this.pairSince = 0; this.tutPrefer = -1; this.tutLast = ""; this.autoMerge = null; this.autoPairSince = 0; this.autoPairSeen = 0; this.lastOwnMergeAt = 0; this.lastAutoMergeAt = 0; this.ownMerges = 0; this.gateFails = 0; this.autoSinceOwn = 0; this.easyTapHinted = false; this.mhelpIdle = 0; this.mhelpGate = 0; this.mhelpTaps = 0; this.mhelpDrops = 0; this.mhelpWait = 0; this.chainN = 0; this.chainLeft = 0; this.chainSlot = -1; this.chainFullDone = false; this.chainText = undefined; this.chainRing = undefined; this.gemSlot = null; this.slotBusy = false;  this.demoAt = 0; this.demoUrgentAt = 0; this.demoDepthM = 0; this.demoSince = new Map(); this.firstLaunchAt = 0; this.boostPeak = 0; this.lastInputAt = 0; this.tutShown = new Set(); this.tutObjs = [];
 		if (easy.isDefault) poki.measure("easy_mode", "default", easy.on ? "on" : "off");   // prueba: modo fácil por defecto
 		if (tut.done("crush")) this.crushTaught = true;
 		if (tut.done("rock")) this.tapsDone = Math.max(this.tapsDone, TAP_LEARNED);
@@ -1281,7 +1297,7 @@ export default class DigTest extends Phaser.Scene {
 		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
 		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
-		this.input.on("pointerdown", () => { this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
+		this.input.on("pointerdown", () => { if (this.mergeGate) this.mhelpTaps++; this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
 		// espacio o flecha arriba mantenidos: forzar la palanca (como arrastrarla a fondo)
 		this.forceKeys = [this.input.keyboard!.addKey("SPACE"), this.input.keyboard!.addKey("UP")];
 		this.input.keyboard!.on("keydown-DOWN", () => { if (this.leverLive) this.userCap = Math.max(0, Math.min(this.userCap, this.throttle) - 0.1); });
@@ -1392,7 +1408,7 @@ export default class DigTest extends Phaser.Scene {
 		r.touched = true;
 		while (r.dropAt >= s.hpFrac) r.dropAt -= BOSS_DROP_STEP;
 		if (r.red && s.hpFrac <= RED_GREEN_AT) { r.green = true; r.img.setTint(0x7dff8a); }
-		r.crack.setTexture(s.hpFrac > 0.66 ? "crack1" : s.hpFrac > 0.33 ? "crack2" : "crack3");
+		r.crack.setTexture(crackKey(this, r.img.texture.key, s.hpFrac > 0.66 ? 1 : s.hpFrac > 0.33 ? 2 : 3));
 	}
 
 	/** Modificador guardado: aparece directamente listo en su casillero. */
@@ -1606,6 +1622,7 @@ export default class DigTest extends Phaser.Scene {
 		this.updateTutorial();
 		this.updateIntroDemo(time);
 		this.updateAutoMerge(time);
+		this.updateMergeHelp(time, delta);
 		this.updateEasyOffer(time);
 		this.updateDemos(time);
 		this.rocks = this.rocks.filter(r => {
@@ -2876,8 +2893,9 @@ export default class DigTest extends Phaser.Scene {
 		if (this.inCoreGlass(p.worldX, p.y)) { this.tinkCoreGlass(); this.bounceOffCore(from, img); this.mergedNow = false; return; }   // el núcleo está tras un vidrio
 		const landed = to >= 0 && to !== from && this.drop(from, to);
 		if (landed && !this.mergedNow) sfx.play("drop");
-		if (this.mergedNow) { this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0; this.chainMerge(to); }
+		if (this.mergedNow) { this.countOwnMerge(); this.chainMerge(to); }
 		else if (this.mergeGate && Math.hypot(p.worldX - x0, p.y - y0) >= TAP_MOVE) this.gateFails++;   // intentó arrastrar y no la logró
+		if (!this.mergedNow && !tapped && this.tutMergePair(-1)) this.mhelpDrops++;
 		if (!this.mergedNow && !tut.done("merge")) {
 			// no fusionó: insistir. La manito sale casi enseguida desde la gema que movió
 			this.tutPrefer = landed ? to : from;
@@ -2892,6 +2910,14 @@ export default class DigTest extends Phaser.Scene {
 			onComplete: () => { img.destroy(); this.updateSlots(); }
 		});
 		this.updateSlots();
+	}
+
+	/** Una fusión hecha por el jugador (arrastrando o tocando). */
+	private countOwnMerge() {
+		this.lastOwnMergeAt = this.time.now;
+		this.ownMerges++;
+		this.autoSinceOwn = 0;
+		this.mhelpIdle = 0; this.mhelpDrops = 0;
 	}
 
 	/** Modo fácil: la gema igual (fusionable) más cercana a `from`, o -1. */
@@ -2924,7 +2950,7 @@ export default class DigTest extends Phaser.Scene {
 				img.destroy();
 				this.hiddenSlots.delete(from);
 				if (this.canMergeInto(from, to) && this.drop(from, to)) {
-					this.lastOwnMergeAt = this.time.now; this.ownMerges++; this.autoSinceOwn = 0;
+					this.countOwnMerge();
 					this.easyTapHinted = true;
 					this.chainMerge(to);
 				}
@@ -2991,11 +3017,13 @@ export default class DigTest extends Phaser.Scene {
 			speed: { min: 60, max: 220 }, angle: { min: 0, max: 360 }, lifespan: { min: 500, max: 900 },
 			scale: { start: 1.1, end: 0 }, rotate: { start: 0, end: 270 }, blendMode: Phaser.BlendModes.ADD, emitting: false
 		}).setDepth(79);
-		this.chunkFx = this.add.particles(0, 0, "chunk", {
+		const chunks = (tint: number[]) => this.add.particles(0, 0, "chunk", {
 			speed: { min: 150, max: 480 }, angle: { min: 0, max: 360 }, gravityY: 1100,
 			lifespan: { min: 600, max: 1000 }, scale: { start: 1.3, end: 0.4 }, rotate: { min: 0, max: 360 },
-			tint: [0xc4c6d0, 0x9a9daa, 0x6b6e7a, 0xe1e3ea], emitting: false
+			tint, emitting: false
 		}).setDepth(8);
+		this.chunkFx = chunks([0xc4c6d0, 0x9a9daa, 0x6b6e7a, 0xe1e3ea]);
+		this.rockBitFx = chunks(rockBits(worldSlot(this.world)));
 		this.sparkFx = this.add.particles(0, 0, "px", {
 			speed: { min: 120, max: 360 }, angle: { min: 200, max: 340 }, gravityY: 700, lifespan: { min: 200, max: 420 },
 			scale: { start: 1, end: 0 }, tint: [0xffffff, 0xffe066, 0xffb347], blendMode: Phaser.BlendModes.ADD, emitting: false
@@ -4497,12 +4525,12 @@ export default class DigTest extends Phaser.Scene {
 	 */
 	private rollRockRow(row: number, st: { last: number; nextBoss: number }) {
 		const rng = new Phaser.Math.RandomDataGenerator([`rock-${row}`]);
-		let decor: { x: number; tex: number; scale: number; flip: boolean } | null = null;
+		let decor: { x: number; tex: string; scale: number } | null = null;
 		if (row > 1 && rng.frac() < 0.07) {
 			const side = rng.frac() < 0.5;
 			const x = side ? rng.between(20, SHAFT_L * T - 50) : rng.between((SHAFT_R + 1) * T + 50, W - 20);
-			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 0.8), flip = rng.frac() < 0.5;
-			decor = { x, tex, scale, flip };
+			const tex = pickRock(rng), scale = rng.realInRange(0.55, 0.8);
+			decor = { x, tex, scale };
 		}
 		// con el jefe final invocado no salen más rocas desde un poco antes de él
 		if (this.finalRow >= 0 && row >= this.finalRow - FINAL_CLEAR) return { rng, decor, rock: false, red: false };
@@ -4533,8 +4561,8 @@ export default class DigTest extends Phaser.Scene {
 		for (const left of [true, false]) {
 			if (rng.frac() >= 0.09) continue;
 			const x = left ? rng.between(VX + 40, -40) : rng.between(W + 40, W - VX - 40);
-			const tex = rng.between(0, 2), scale = rng.realInRange(0.55, 1), flip = rng.frac() < 0.5;
-			const img = this.add.image(x, -300, `rock${tex}`).setOrigin(0.5, 0).setScale(scale).setFlipX(flip).setDepth(1.5);
+			const tex = pickRock(rng), scale = rng.realInRange(0.55, 1);
+			const img = this.add.image(x, -300, tex).setOrigin(0.5, 0).setScale(scale).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
 	}
@@ -4552,8 +4580,7 @@ export default class DigTest extends Phaser.Scene {
 		this.lastRockRow = st.last; this.nextBossRow = st.nextBoss;
 		// decorativas a los lados
 		if (decor) {
-			const img = this.add.image(decor.x, -300, `rock${decor.tex}`).setOrigin(0.5, 0).setScale(decor.scale)
-				.setFlipX(decor.flip).setDepth(1.5);
+			const img = this.add.image(decor.x, -300, decor.tex).setOrigin(0.5, 0).setScale(decor.scale).setDepth(1.5);
 			this.decor.push({ img, row });
 		}
 		this.spawnSideDecor(row);
@@ -4568,10 +4595,10 @@ export default class DigTest extends Phaser.Scene {
 		// cada mundo empieza con el siguiente tipo, así no siempre abre el mismo
 		const kind = boss ? this.bossFx.pick(this.bossIndex(row) + this.world - 1, this.themeIdx()) : -1;
 		const scale = boss ? this.bossFx.scaleOf(kind) : red ? RED_SCALE : 1.45;
-		const img = this.add.image(x, -300, `rock${rng.between(0, 2)}`).setOrigin(0.5, 0).setScale(scale).setFlipX(rng.frac() < 0.5).setDepth(3);
+		const img = this.add.image(x, -300, pickRock(rng)).setOrigin(0.5, 0).setScale(scale).setDepth(3);
 		if (boss) { const n = this.bossFx.dress(img, T, kind); for (let k = 0; k <= n + 1; k++) this.noGemRows.add(row + k); }
 		else if (red) img.setTint(0xff6a55);
-		const crack = this.add.image(x, -300, "crack1").setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false).setFlipX(img.flipX);
+		const crack = this.add.image(x, -300, crackKey(this, img.texture.key, 1)).setOrigin(0.5, 0).setScale(scale).setDepth(3.1).setVisible(false);
 		const bar = this.add.graphics().setDepth(ROCK_BAR_DEPTH);
 		const intro = this.world === 1 ? INTRO_ROCKS.find(r => r.row === row && !red) : undefined;
 		const firstBoss = red && this.world === 1 && row === FIRST_BOSS_W1;
@@ -4678,7 +4705,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: [this.handle, this.handleText], scaleX: 1.12, scaleY: 1.12, duration: 140, yoyo: true, repeat: 2 });
 			this.onBossGreen(r);
 		}
-		r.crack.setTexture(f > 0.66 ? "crack1" : f > 0.33 ? "crack2" : "crack3");
+		r.crack.setTexture(crackKey(this, r.img.texture.key, f > 0.66 ? 1 : f > 0.33 ? 2 : 3));
 		if (r.hp <= 0 && this.rocks.includes(r)) this.breakRock(r);
 	}
 
@@ -4720,7 +4747,7 @@ export default class DigTest extends Phaser.Scene {
 		const hit = this.add.circle(px, py, 16, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
 		this.tweens.add({ targets: hit, scale: 2.2, alpha: 0, duration: 160, onComplete: () => hit.destroy() });
 		this.sparkFx.explode(6, px, py);
-		this.chunkFx.explode(2, px, py);
+		this.bitsOf(r).explode(2, px, py);
 		this.shakeCam(50, 0.0015);
 		this.afterRockDamage(r);
 	}
@@ -5953,7 +5980,7 @@ export default class DigTest extends Phaser.Scene {
 		this.afterRockDamage(r);
 		this.shakeCam(120 + speed * 15, 0.003 + speed * 0.0008);
 		this.sparkFx.explode(8 + Math.round(speed * 3), W / 2, TIP_Y);
-		this.chunkFx.explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
+		this.bitsOf(r).explode(4 + Math.round(speed), W / 2, TIP_Y + 10);
 	}
 
 	/** Probabilidad de golpe crítico al primer impacto: velocidad, palanca, broca equipada (menos desgaste = mejor),
@@ -6354,7 +6381,7 @@ export default class DigTest extends Phaser.Scene {
 		this.cameras.main.flash(90, 255, 240, 200);
 		sfx.play("rockSmash");
 		this.sparkFx.explode(30, W / 2, TIP_Y);
-		this.chunkFx.explode(14, r.x, cy);
+		this.bitsOf(r).explode(14, r.x, cy);
 		this.tweens.timeScale = 0.4;                         // golpe seco: un instante a cámara lenta
 		this.time.delayedCall(90, () => { this.tweens.timeScale = 1; });
 		if (speed > 14) this.sparkFx.explode(20, r.x, cy);
@@ -6392,6 +6419,9 @@ export default class DigTest extends Phaser.Scene {
 		return r.final ? `w${this.world}-guardian` : `w${this.world}-boss${Math.max(1, this.bossIndex(r.row) + 1)}`;
 	}
 
+	/** Trozos que suelta una roca: los del color de su mundo; los jefes, los grises de siempre. */
+	private bitsOf(r: Rock) { return r.red ? this.chunkFx : this.rockBitFx; }
+
 	private breakRock(r: Rock) {
 		const cx = r.x, cy = Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80);
 		if (!r.final && this.bossFx.tagOf(r.img) === "urchin") this.time.delayedCall(60, () => this.splitUrchin(r, cx, cy));
@@ -6404,7 +6434,7 @@ export default class DigTest extends Phaser.Scene {
 		if (r.red) poki.measure("boss", this.bossId(r), "complete");
 		if (r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE)) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
 		// estallido
-		this.chunkFx.explode(26, cx, cy);
+		this.bitsOf(r).explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
 		this.emitters[bandIndexForRow(r.row)].explode(18, cx, cy);
 		const flashC = this.add.circle(cx, cy, 50, 0xffffff, 0.9).setDepth(7).setBlendMode(Phaser.BlendModes.ADD);
@@ -7769,15 +7799,60 @@ export default class DigTest extends Phaser.Scene {
 		}
 	}
 
+	/** Cada frame (mundo 1): ¿el jugador no está entendiendo el match? → cuadro que lo explica (fusión = velocidad). */
+	private updateMergeHelp(time: number, delta: number) {
+		if (this.world !== 1 || this.ownMerges >= MHELP_LEARNED || tut.done("demo_merge2" as TutStep)) return;
+		if (this.introDemo || this.exiting || this.towing || this.laserDive || this.catalog.visible || this.settingsOpen || this.gemSlot) return;
+		const dt = Math.min(delta, 100);
+		this.mhelpWait = Math.max(0, this.mhelpWait - dt);
+		if (this.mergeGate) this.mhelpGate += dt;
+		else if (this.tutMergePair(-1)) this.mhelpIdle += dt;
+		if (this.mhelpWait > 0 || this.drag || this.autoMerge || this.hiddenSlots.size) return;
+		if (time - this.lastInputAt < 700) return;   // no en medio de un toque
+		// con un jefe cerca espera un poco (en la compuerta no: el taladro está quieto y la alerta puede quedar prendida)
+		if (!this.mergeGate && this.alertLevel > 0.2 && this.mhelpIdle < MHELP_IDLE_MS * 1.5) return;
+		let reason = "";
+		if (this.mergeGate) {
+			if (this.mhelpTaps >= MHELP_GATE_TAPS) reason = "gate_taps";
+			else if (this.mhelpGate >= MHELP_GATE_MS) reason = "gate_time";
+		} else if (!this.tutMergePair(-1)) return;   // que al cerrarlo pueda practicar enseguida
+		else if (this.mhelpDrops >= MHELP_BAD_DROPS) reason = "bad_drops";
+		else if (this.mhelpIdle >= MHELP_IDLE_MS) reason = "no_merge";
+		if (!reason) return;
+		poki.measure("merge_help", reason, "visible");
+		this.showDemo("merge");
+	}
+
+	/** Se cerró el cuadro del match: cuentas a cero y la manito señala enseguida el par real. */
+	private afterMergeHelp(second: boolean) {
+		if (second) tut.mark("demo_merge2" as TutStep);
+		this.mhelpIdle = 0; this.mhelpGate = 0; this.mhelpTaps = 0; this.mhelpDrops = 0; this.mhelpWait = MHELP_GAP_MS;
+		this.gateFails = 0; this.autoSinceOwn = 0;
+		this.autoPairSince = this.game.loop.time;   // la fusión de ejemplo espera: ahora le toca al jugador
+		if (this.mergeGate) return;                  // en la compuerta la manito ya insiste sola
+		this.time.delayedCall(350, () => {
+			const pair = this.drag ? null : this.tutMergePair(-1);
+			if (!pair) return;
+			const a = this.slotRect(pair[0]), b = this.slotRect(pair[1]);
+			this.easyTapHinted = true;
+			this.tutHintAt = this.time.now + 1900;
+			if (easy.on) this.tapHand(a.cx, a.cy);
+			else this.dragHand(a.cx, a.cy, b.cx, b.cy, this.tokens[pair[0]]!.color);
+		});
+	}
+
 	/** Pausa la excavación y muestra la tarjeta `id`; al cerrarla sigue todo igual. */
 	private showDemo(id: DemoId) {
 		if (this.scene.isActive("Demo")) return;
 		this.clearTutHand();
 		this.leverDrag = false;
 		sfx.drill(false, 0, 1, false, false, false);
+		this.speedBanner?.setVisible(false);   // el cuadro del match lleva el mismo cartel
 		this.scene.launch("Demo", {
-			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1)],
+			id, veh: vehicleKey(this), gems: [gemKey(0), gemKey(1), gemKey(2)],
+			tapMerge: easy.on,
 			onClose: (skipAll: boolean) => {
+				const again = tut.done(`demo_${id}` as TutStep);
 				poki.measure("card", id, skipAll ? "skip" : "interact");
 				tut.mark(`demo_${id}` as TutStep);
 				poki.gameplayStart();   // se cerró con un toque del jugador
@@ -7790,6 +7865,9 @@ export default class DigTest extends Phaser.Scene {
 				this.demoSince.clear();
 				this.lastInputAt = now;                       // la manito de ayuda espera un poco tras la tarjeta
 				this.tutHintAt = Math.max(this.tutHintAt, now + 400 - TUT_MERGE_GAP);
+				this.speedBanner?.setVisible(true);
+				if (id === "merge") this.afterMergeHelp(again);
+				else this.mhelpWait = Math.max(this.mhelpWait, 10000);   // dos cuadros seguidos cansan
 			},
 		});
 		this.scene.bringToTop("Demo");
@@ -8472,42 +8550,14 @@ export default class DigTest extends Phaser.Scene {
 				ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-16, -110); ctx.lineTo(16, -110); ctx.lineTo(6, 0); ctx.closePath(); ctx.fill();
 			}
 		}, false);
-		// rocas pixel art: forma irregular, luz desde arriba a la izquierda
+		// las rocas de cada mundo se dibujan en WorldRocks.ts; aquí queda la silueta genérica para las grietas de los jefes
+		buildWorldRocks(this, worldSlot(this.world));
 		const RP = 5, RW = 21, RH = 17;
-		const pal = ["#3d3f48", "#6b6e7a", "#9a9daa", "#c4c6d0", "#e1e3ea"];
-		const rockMask: boolean[][][] = [];
-		for (let v = 0; v < 3; v++) {
-			const rng = new Phaser.Math.RandomDataGenerator([`rockshape-${v}`]);
-			const bumps = Array.from({ length: 12 }, () => rng.realInRange(-0.12, 0.12));
-			const inside = (x: number, y: number) => {
-				const nx = (x + 0.5 - RW / 2) / (RW / 2 - 0.5), ny = (y + 0.5 - RH / 2 - 0.6) / (RH / 2 - 1);
-				const a = Math.atan2(ny, nx), k = Math.floor(((a + Math.PI) / (2 * Math.PI)) * 12) % 12;
-				return nx * nx + ny * ny <= 1 + bumps[k] + (ny > 0.55 ? -0.25 : 0);
-			};
-			const mask: boolean[][] = [];
-			for (let y = 0; y < RH; y++) { mask.push([]); for (let x = 0; x < RW; x++) mask[y].push(inside(x, y)); }
-			rockMask.push(mask);
-			this.canvasTex(`rock${v}`, RW * RP, RH * RP, ctx => {
-				for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
-					if (!mask[y][x]) continue;
-					const edge = !mask[y - 1]?.[x] || !mask[y + 1]?.[x] || !mask[y][x - 1] || !mask[y][x + 1];
-					let c: string;
-					if (edge) c = pal[0];
-					else {
-						const light = -((x - RW / 2) / RW) * 1.1 - ((y - RH / 2) / RH) * 1.6 + rng.realInRange(-0.15, 0.15);
-						c = light > 0.45 ? pal[4] : light > 0.1 ? pal[3] : light > -0.3 ? pal[2] : pal[1];
-					}
-					ctx.fillStyle = c; ctx.fillRect(x * RP, y * RP, RP, RP);
-				}
-				// muescas/grietas propias de la roca
-				ctx.fillStyle = pal[1];
-				for (let k = 0; k < 3; k++) {
-					const x = rng.between(5, RW - 7), y = rng.between(5, RH - 6);
-					if (mask[y][x] && mask[y][x + 2]) ctx.fillRect(x * RP, y * RP, RP * 3, RP);
-				}
-			});
-		}
-		// grietas por etapas (se dibujan encima, misma silueta para todas las variantes)
+		const inRock = (x: number, y: number) => {
+			const nx = (x + 0.5 - RW / 2) / (RW / 2 - 0.5), ny = (y + 0.5 - RH / 2 - 0.6) / (RH / 2 - 1);
+			return nx * nx + ny * ny <= 1;
+		};
+		// grietas por etapas (jefes; las rocas de mundo traen las suyas, ver crackKey)
 		for (let st = 1; st <= 3; st++) {
 			this.canvasTex(`crack${st}`, RW * RP, RH * RP, ctx => {
 				const rng = new Phaser.Math.RandomDataGenerator(["crack"]);
@@ -8517,7 +8567,7 @@ export default class DigTest extends Phaser.Scene {
 					let x = rng.between(6, RW - 7), y = rng.between(3, 6);
 					const steps = 3 + st * 2;
 					for (let k = 0; k < steps; k++) {
-						if (rockMask[0][y]?.[x]) ctx.fillRect(x * RP, y * RP, RP, RP);
+						if (inRock(x, y)) ctx.fillRect(x * RP, y * RP, RP, RP);
 						x += rng.between(-1, 1); y += 1;
 						if (y >= RH - 2) break;
 					}
