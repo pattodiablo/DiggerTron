@@ -51,7 +51,8 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 //   Velocidad = palanca × potencia del núcleo. Si entra una gema más potente, la palanca baja
 //   sola en proporción (p. ej. 100 % → 80 %) para que el jugador la vuelva a subir.
 // · TABLERO de 5×3: 7 casilleros abiertos al inicio; los de candado se compran con
-//   MONEDAS (LOCK_PRICE): toca el candado para pagarlo y abrirlo.
+//   MONEDAS (LOCK_PRICE): toca el candado para pagarlo y abrirlo. En el mundo 1, cada jefe rojo
+//   desde el 2.º rompe gratis el más barato (menos el último, el de la calavera).
 // · VELOCÍMETRO (debajo del HUD): velocidad real de descenso en m/s (1 fila = 1 m).
 // · JEFE FINAL Y MUNDOS: en cuanto el tablero queda 100 % abierto, el guardián (jefe rocoso masivo)
 //   queda fijado entre FINAL_MIN_AHEAD y FINAL_MAX_AHEAD m más abajo (se ve en el minimapa). Se
@@ -377,6 +378,14 @@ const LOCK_DEMO_HINTS = 4;        // la tarjeta del candado solo sale si ignoró
 // regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
 const FREE_LOCK_MIN = 240000;
 const FREE_LOCK_MAX = 360000;
+// premio de los jefes rojos (Pat, 22 dic): en el mundo 1, cada jefe vencido desde el 2.º rompe gratis el candado más barato.
+// Es además de comprarlos y del regalo por tiempo. Los jefes no regalan el último (la calavera): ese llama al guardián
+const BOSS_LOCK_WORLD = 1;
+const BOSS_LOCK_FROM = 1;         // bossIndex del primer jefe que lo da (0 = el primero)
+const BOSS_LOCK_WAIT = 700;       // desde que revienta el jefe hasta que sale la chispa hacia el candado (ms)
+const BOSS_LOCK_WAIT_GEM = 2300;  // …si además soltó la gema final, espera a que termine esa celebración
+const BOSS_LOCK_FLY = 550;        // vuelo de la chispa (ms)
+const BOSS_LOCK_APART = 25000;    // el regalo por tiempo espera al menos esto tras el de un jefe, para que no salgan juntos (ms)
 // ÚLTIMO CANDADO: abrirlo llama al guardián, así que muestra su calavera (la misma del minimapa) en vez del candado
 const BOSS_LOCK_DELAY = 1300;     // espera a que termine de abrirse el penúltimo antes de transformarse (ms)
 const BOSS_LOCK_POP = 550;        // lo que tarda la calavera en crecer sobre la placa (ms)
@@ -1487,7 +1496,8 @@ export default class DigTest extends Phaser.Scene {
 		return { stage: "dig", dig: {
 			world: this.world, depthPx: this.depthPx,
 			tokens: this.tokens.map(t => t ? { color: t.color, charge: t.charge } : null),
-			slotOpen: [...this.slotOpen], unlocked: [...this.unlocked], unlockRow: [...this.unlockRow],
+			slotOpen: this.slotOpen.map((o, i) => o || i === this.lockBreaking),   // el que se está rompiendo de regalo ya cuenta
+			unlocked: [...this.unlocked], unlockRow: [...this.unlockRow],
 			// la broca diamante activa dura segundos: no se guarda
 			mods: this.boardMods.map(m => m && !m.active ? { kind: m.kind, tier: m.tier } : null),
 			finalRow: this.finalRow, rock, tapsDone: this.tapsDone,
@@ -2557,14 +2567,45 @@ export default class DigTest extends Phaser.Scene {
 		if (this.lockBreaking >= 0 || this.exiting || this.towing || !tut.done("merge")) return;
 		this.freeLockMs += delta;
 		if (this.freeLockMs < this.freeLockGoal || this.alertLevel > 0.2) return;   // con jefe cerca, espera
+		this.freeLockMs = 0;
+		this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX);
+		const best = this.cheapestLock();
+		if (best >= 0) this.breakLockFree(best);
+	}
+
+	/** El candado cerrado más barato, alcance o no el dinero (-1 = ninguno). */
+	private cheapestLock() {
 		let best = -1;
 		for (let i = 0; i < SLOTS; i++) {
 			if (this.slotOpen[i]) continue;
 			if (best < 0 || this.lockPrice(i) < this.lockPrice(best)) best = i;
 		}
-		this.freeLockMs = 0;
-		this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX);
-		if (best >= 0) this.breakLockFree(best);
+		return best;
+	}
+
+	/** Premio de un jefe rojo: una chispa dorada vuela desde el jefe hasta el candado más barato y lo rompe gratis. */
+	private bossBreaksLock(x: number, y: number, wait: number) {
+		this.time.delayedCall(wait, () => {
+			if (this.exiting || this.towing) return;
+			if (this.lockBreaking >= 0) { this.bossBreaksLock(x, y, 400); return; }   // de a uno
+			const i = this.cheapestLock();
+			if (i < 0 || this.lastLock() >= 0) return;   // el último no lo regala un jefe
+			this.freeLockGoal = Math.max(this.freeLockGoal, this.freeLockMs + BOSS_LOCK_APART);
+			this.lockBreaking = i;       // reservado: nadie lo compra mientras llega la chispa
+			this.lockCanPrev[i] = false;
+			const r = this.slotRect(i);
+			const orb = this.add.image(x, y, "softGlow").setTint(0xffd45e).setBlendMode(Phaser.BlendModes.ADD).setDepth(63).setScale(0.2);
+			sfx.play("coin");
+			this.tweens.add({ targets: orb, scale: 0.8, duration: 160, ease: "Back.easeOut" });
+			this.tweens.add({ targets: orb, x: r.cx, y: r.cy, delay: 120, duration: BOSS_LOCK_FLY, ease: "Cubic.easeIn",
+				onUpdate: () => { this.starFx.setParticleTint(0xffe08a); this.starFx.explode(1, orb.x, orb.y); },
+				onComplete: () => {
+					orb.destroy();
+					this.starFx.setParticleTint(0xffe08a); this.starFx.explode(14, r.cx, r.cy);
+					poki.measure("lock", `w${this.world}-${i}`, "gift");
+					this.breakLockFree(i);
+				} });
+		});
 	}
 
 	/** Regalo: la placa tiembla, se agrieta en tres golpes y estalla en pedazos; el casillero queda abierto gratis. */
@@ -7305,7 +7346,9 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = this.rocks.filter(x => x !== r);
 		sfx.play(r.final ? "finalBreak" : r.red ? "bigBreak" : "rockBreak");
 		if (r.red) poki.measure("boss", this.bossId(r), "complete");
-		if (r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE)) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
+		const giftGem = r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE);
+		if (giftGem) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
+		if (r.red && !r.final && this.world === BOSS_LOCK_WORLD && this.bossIndex(r.row) >= BOSS_LOCK_FROM) this.bossBreaksLock(cx, cy, giftGem ? BOSS_LOCK_WAIT_GEM : BOSS_LOCK_WAIT);
 		// estallido
 		this.bitsOf(r).explode(26, cx, cy);
 		this.sparkFx.explode(12, cx, cy);
