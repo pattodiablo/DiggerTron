@@ -241,12 +241,13 @@ const CORE_PAD = 10;                 // margen entre la caja y su ventana
 const CORE_RING = { r: WL ? 47 : 41, t: 9 };   // anillo de nivel dentro de la ventana: radio de afuera y grosor
 // Nivel del jugador (Pat, 23 dic): sube con las fusiones que logra, también las de la ruleta (no las que hace el juego solo
 // cuando nadie toca). Cada fusión enciende un segmento del anillo; al completarlo sube de nivel. Los primeros son cortos.
-const MERGE_LV_FIRST = 5, MERGE_LV_STEP = 3, MERGE_LV_MAX = 20;   // fusiones para el 1.er nivel, cuántas más pide cada uno, y tope
+const MERGE_LV_FIRST = 5, MERGE_LV_STEP = 3, MERGE_LV_NEED_MAX = 20;   // fusiones para el 1.er nivel, cuántas más pide cada uno, y lo máximo que pide
+const MERGE_LV_TOP = 60;            // nivel máximo (Pat, 23 dic): 1.135 fusiones, ~1 h fusionando mucho, ~2 h casual (bots). Las de más se siguen contando
 /** Nivel con n fusiones: número, cuántas van hacia el siguiente y cuántas pide. */
 const mergeLevel = (n: number) => {
 	let lv = 1, need = MERGE_LV_FIRST;
-	while (n >= need) { n -= need; lv++; need = Math.min(MERGE_LV_MAX, need + MERGE_LV_STEP); }
-	return { lv, done: n, need };
+	while (lv < MERGE_LV_TOP && n >= need) { n -= need; lv++; need = Math.min(MERGE_LV_NEED_MAX, need + MERGE_LV_STEP); }
+	return { lv, done: Math.min(n, need), need };   // en el tope el anillo se va llenando y queda completo
 };
 /** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
 const GS = WL ? 1.5 : 1.4;   // Pat (21 dic): tablero más ancho → gemas más grandes (antes 1.25)
