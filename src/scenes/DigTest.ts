@@ -13,7 +13,7 @@ import { progress, SAVE_EVERY, type DigSnapshot, type Snapshot, type Limits } fr
 //
 // · Terreno: tilemaps reciclados por chunks; el taladro queda fijo y el mundo sube.
 // · PALANCA de potencia (tipo acelerador de avión): arrástrala para elegir 0–100 %.
-//   Abajo = apagado. Teclado: ↑/↓ de 10 en 10, ESPACIO apaga / vuelve a la última potencia.
+//   Abajo = apagado. Solo mouse o toque: el juego no usa teclado.
 // · MERGE (casilleros a la izquierda): cada casillero guarda una gema con CARGA 0–100 %.
 //   Cada gema recolectada suma +10 % al casillero de su mismo tipo (o abre uno nuevo).
 //   Las gemas se ARRASTRAN con cualquier carga: sobre una igual → se fusionan en la siguiente
@@ -284,7 +284,6 @@ const countLever = (k: "move" | "force" | "overheat") => { if (LEVER_MARKS[k].in
 const FORCE_HINT_MS = 2500;         // contra un jefe, sin haber forzado nunca: la manito lo muestra tras este tiempo…
 const FORCE_HINT_MAX = 3;           // …como mucho estas veces por partida
 const PEDAL_START = 0.35;           // posición al salir tras la 1.ª fusión
-const PEDAL_KEY_RATE = 1.3;         // teclado: recorrido/s con ↑/espacio o ↓ apretados
 const PEDAL_HULL_FROM = 4;          // m/s: chocar más lento no daña el casco
 const PEDAL_HULL_HIT = 0.0045;      // casco por cada m/s de más
 const MOTOR_DPS = 0.8;              // fuerza al moler (antes la escalaba la palanca)
@@ -955,7 +954,7 @@ export default class DigTest extends Phaser.Scene {
 	private gearDropAt = 0;             // cuándo una gema nueva bajó la palanca (para subirla sola si nadie la toca)
 	private lastThrottle = 1;
 	private leverDrag = false;
-	private leverKeyed = false; private brakeFxAt = 0;
+	private brakeFxAt = 0;
 	private leverSpring = false;
 	private leverFrom = -1; private leverMoved = false; private forceHeld = 0; private leverDragFrom = 0;   // gesto en curso (eventos)
 	private forceK = 0;                 // 0..1: cuánto la está forzando ahora
@@ -965,7 +964,6 @@ export default class DigTest extends Phaser.Scene {
 	private motorShown = 0;             // …el que se ve en las espirales de la broca (llega con las chispas)
 	private bitPower!: BitPower;        // espirales encendidas y golpe de energía de cada fusión
 	private autoMerging = false;        // la fusión que se está aplicando la hizo el juego
-	private brakeKey?: Phaser.Input.Keyboard.Key;
 	private hardSince = 0; private hardGiftT = 0; private hardHandAt = 0;
 	private leverLive = false;          // la palanca ya la mueven las fusiones (tras el despegue)
 	private mergeLv = LEVER_FLOOR;      // nivel al que la dejan las fusiones
@@ -973,7 +971,6 @@ export default class DigTest extends Phaser.Scene {
 	private leverPos = 0;               // posición continua del mango cuando se mueve sola
 	private forcing = false;            // el jugador la está forzando por encima de mergeLv
 	private userCap = 1;                // el jugador la bajó (o apagó) a mano: no pasa de aquí hasta que la suba
-	private forceKeys: Phaser.Input.Keyboard.Key[] = [];
 	private leverTouchAt = 0;           // último movimiento de la palanca hecho por el jugador
 	private autoLv = -1;                // bajando sola: posición continua (−1 = quieta)
 	private autoRock: Rock | null = null;      // jefe por el que ya bajó sola
@@ -1272,10 +1269,9 @@ export default class DigTest extends Phaser.Scene {
 	}
 
 	create(data?: Partial<WorldCarry> & { resume?: DigSnapshot }) {
-		// Poki: gameplayStart con el primer toque o tecla (no al cargar); gameplayStop al salir de la escena
+		// Poki: gameplayStart con el primer toque (no al cargar); gameplayStop al salir de la escena
 		const startPlay = () => { if (!this.settingsOpen) poki.gameplayStart(); };   // el 1.er toque puede ser el engranaje (abre ajustes = pausa)
 		this.input.once("pointerdown", startPlay);
-		this.input.keyboard?.once("keydown", startPlay);
 		this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => poki.gameplayStop());
 		const resume = data?.resume ?? null;
 		const carry = !resume && data && data.world ? data as WorldCarry : null;
@@ -1476,18 +1472,15 @@ export default class DigTest extends Phaser.Scene {
 		this.debugG = this.add.graphics().setDepth(50);
 		sfx.attach(this);
 		this.buildMuteButton();
-		this.input.keyboard!.on("keydown-M", () => this.toggleMute());
-		this.input.keyboard!.on("keydown-B", () => this.toggleMusic());
 		// cualquier toque esconde la manito y reinicia la espera
 		this.input.on("pointerdown", () => { if (this.mergeGate) this.mhelpTaps++; this.lastInputAt = this.time.now; this.clearTutHand(); this.endIntroDemo(); });
-		// espacio o flecha arriba mantenidos aceleran; flecha abajo frena
-		this.forceKeys = [this.input.keyboard!.addKey("SPACE"), this.input.keyboard!.addKey("UP")];
-		this.brakeKey = this.input.keyboard!.addKey("DOWN");
-		this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
-		// que Espacio y las flechas no hagan scroll en la página de Poki
+		// sin controles de teclado (Pat: la gente creía que se jugaba con teclado y mouse a la vez);
+		// solo se capturan para que Espacio y las flechas no hagan scroll en la página de Poki
 		this.input.keyboard!.addCapture([Phaser.Input.Keyboard.KeyCodes.SPACE, Phaser.Input.Keyboard.KeyCodes.UP, Phaser.Input.Keyboard.KeyCodes.DOWN]);
 		if (process.env.NODE_ENV === "development") {
 			this.input.keyboard!.on("keydown-D", () => this.showDebug = !this.showDebug);
+			// atajo de prueba: G abre la colección de gemas
+			this.input.keyboard!.on("keydown-G", () => this.toggleCatalog());
 			(window as any).__dig = this;   // para depurar desde la consola
 			// atajo de prueba: N salta al mundo siguiente (sin guardián ni taller)
 			this.input.keyboard!.on("keydown-N", () => { save.flush(this.coins); this.scene.start("DigTest", this.nextWorldCarry()); });
@@ -2223,35 +2216,24 @@ export default class DigTest extends Phaser.Scene {
 				} }) });
 	}
 
-	/** Cada frame: el pedal. El teclado lo sube o lo baja, y lo que empuja lo sigue casi al instante. */
+	/** Cada frame: el pedal. Lo que empuja lo sigue casi al instante. */
 	private updateMergeLever(dt: number) {
-		const at = this.throttle;
 		const busy = !this.leverLive || this.laserDive || this.mergeGate || this.exiting || this.towing || this.settingsOpen;
-		let held = this.leverDrag;
+		const held = this.leverDrag;
 		if (!busy && !this.leverDrag) {
-			const up = this.forceKeys.some(k => k.isDown), down = !!this.brakeKey?.isDown;
-			held = up && !down;
-			if (up !== down) {
-				this.leverPos = Phaser.Math.Clamp((this.leverKeyed ? this.leverPos : this.throttle) + (up ? 1 : -1) * PEDAL_KEY_RATE * dt, 0, 1);
-				this.leverKeyed = true;
-				this.userThrottle(this.leverPos, true); this.placeHandle(this.leverPos);
-			} else if (this.autoOn) {
-				if (this.leverKeyed) this.syncAutoPedal();
-				this.leverKeyed = false;
-				this.autoPedal(dt);
-			} else if (this.throttle > PEDAL_TOP) {
+			if (this.autoOn) this.autoPedal(dt);
+			else if (this.throttle > PEDAL_TOP) {
 				// la soltó en la zona de forzar: vuelve como un resorte al tope del pedal
 				if (!this.leverSpring) { this.leverSpring = true; this.leverPos = this.throttle; sfx.play("leverOff"); }
 				this.leverPos = Math.max(PEDAL_TOP, this.leverPos - LEVER_SPRING_RATE * dt);
 				this.setThrottle(this.leverPos, true, true); this.placeHandle(this.leverPos);
-				this.leverKeyed = false;
-			} else this.leverKeyed = false;
+			}
 		}
 		if (held || this.throttle <= PEDAL_TOP) this.leverSpring = false;
 		this.forceK = !busy && held && this.drilling ? Phaser.Math.Clamp((this.throttle - PEDAL_TOP) / (1 - PEDAL_TOP), 0, 1) : 0;
 		this.forcing = this.forceK > 0;
 		if (this.forceK > 0.5) tut.mark("force");
-		this.trackLever(at, dt);
+		this.trackLever(dt);
 		this.updateForceHint();
 		const before = this.pedalV, pedal = Math.min(1, this.throttle / PEDAL_TOP);
 		this.pedalV += (pedal - this.pedalV) * Math.min(1, dt * PEDAL_RESPONSE);
@@ -2300,10 +2282,10 @@ export default class DigTest extends Phaser.Scene {
 		});
 	}
 
-	/** Eventos: un gesto (arrastre o tecla) cuenta una vez como mover, y una vez como forzar si la aguantó arriba. */
-	private trackLever(at: number, dt: number) {
-		if (!this.leverDrag && !this.leverKeyed) { this.leverFrom = -1; this.leverMoved = false; this.forceHeld = 0; return; }
-		if (this.leverFrom < 0) this.leverFrom = this.leverDrag ? this.leverDragFrom : at;
+	/** Eventos: un gesto (arrastre) cuenta una vez como mover, y una vez como forzar si la aguantó arriba. */
+	private trackLever(dt: number) {
+		if (!this.leverDrag) { this.leverFrom = -1; this.leverMoved = false; this.forceHeld = 0; return; }
+		if (this.leverFrom < 0) this.leverFrom = this.leverDragFrom;
 		if (!this.leverMoved && Math.abs(this.throttle - this.leverFrom) >= LEVER_MOVE_MIN) { this.leverMoved = true; countLever("move"); }
 		if (this.forceK <= 0 || this.forceHeld >= LEVER_FORCE_MIN) return;
 		this.forceHeld += dt;
@@ -8369,7 +8351,7 @@ export default class DigTest extends Phaser.Scene {
 	private muteBtn!: Phaser.GameObjects.Container;
 	private muteIcon!: Phaser.GameObjects.Graphics;
 
-	/** Botón de silencio arriba a la izquierda (también tecla M). */
+	/** Botón de silencio arriba a la izquierda. */
 	private buildMuteButton() {
 		// arte de Pat (static/assets/ui/btnSfx_on/off, btnMusic_on/off); si falta, el botón dibujado
 		const art = this.textures.exists("btnSfx_on") && this.textures.exists("btnMusic_on");
@@ -8380,7 +8362,7 @@ export default class DigTest extends Phaser.Scene {
 			.setInteractive({ useHandCursor: true });
 		this.muteBtn.on("pointerdown", () => this.toggleMute());
 		this.drawMuteIcon();
-		// música: botón propio al lado (también tecla B)
+		// música: botón propio al lado
 		const mbg = art ? this.add.image(0, 0, "btnMusic_on") : this.metalButtonBg(58);
 		this.musicIcon = this.add.graphics();
 		this.musicBtn = this.add.container(bx + 72, COIN_Y, [mbg, this.musicIcon]).setDepth(21).setSize(64, 64)
