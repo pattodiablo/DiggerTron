@@ -134,6 +134,48 @@ class Pace {
 	}
 }
 
+/**
+ * Cómo se le manda el dibujo a la tarjeta gráfica (Pat, 23 dic: el Realme va a 28 FPS y bajar a 540 no ayuda; el juego usa
+ * 12 ms de los 35 de cada cuadro, así que la espera está en la tarjeta y no son los píxeles).
+ * · freshBuffers: Phaser reescribe ~20 veces por cuadro el mismo búfer de vértices de 1,8 MB mientras la tarjeta aún lo lee.
+ *   Muchas GPU de teléfono copian el búfer ENTERO cada vez. Así se entrega uno nuevo, solo del tamaño que se usa.
+ * · together: hasta 8 imágenes distintas por orden de dibujo (de ~150 órdenes a ~45). Phaser en móvil usa 1, y si se le
+ *   piden más cambia de programa según cuántas haya en cada orden, que es peor: aquí el programa es siempre el mismo.
+ */
+class Feed {
+	freshBuffers = false;
+	private together = false;
+	private nodes: any;
+	private units: number;
+
+	constructor(renderer: Phaser.Renderer.WebGL.WebGLRenderer) {
+		this.nodes = renderer.renderNodes;
+		this.units = this.nodes.maxParallelTextureUnits;
+		const gl = renderer.gl, feed = this;
+		const buffer: any = Phaser.Renderer.WebGL.Wrappers.WebGLBufferWrapper.prototype, update = buffer.update;
+		buffer.update = function (this: any, bytes?: number, offset?: number) {
+			this.bind();
+			if (!feed.freshBuffers || !bytes || offset) {
+				if (this.__cut) { this.__cut = false; gl.bufferData(this.bufferType, this.dataBuffer, this.bufferUsage); }   // vuelve a su tamaño
+				return update.call(this, bytes, offset);
+			}
+			this.__cut = true;
+			gl.bufferData(this.bufferType, this.viewU8.subarray(0, bytes), gl.STREAM_DRAW);
+		};
+		const quad: any = (Phaser.Renderer.WebGL.RenderNodes as any).BatchHandlerQuad.prototype, count = quad.finalizeTextureCount;
+		quad.finalizeTextureCount = function (this: any, n: number) {
+			return count.call(this, feed.together && this.renderOptions.multiTexturing ? this.maxTexturesPerBatch : n);
+		};
+	}
+
+	set(freshBuffers: boolean, together: boolean) {
+		this.freshBuffers = freshBuffers;
+		if (this.together === together) return;
+		this.together = together;
+		this.nodes.setMaxParallelTextureUnits(together ? 8 : this.units);
+	}
+}
+
 const isPhone = (game: Phaser.Game) => !game.device.os.desktop && !WIDE;
 
 /** Llamar con el bucle del juego ya andando (después del primer cuadro). */
@@ -143,7 +185,7 @@ export function keepSmooth(game: Phaser.Game) {
 	const fixed = Number(query.get("res")), bench = query.get("fps") === "1";
 	if (!isPhone(game) && !fixed && !bench) return;
 	const res = new Resolution(game, renderer), pace = new Pace(game);
-	if (process.env.NODE_ENV === "development") (window as any).__smooth = res;   // pruebas desde la consola
+	if (process.env.NODE_ENV === "development") (window as any).__smooth = res, (window as any).__Feed = Feed;   // pruebas desde la consola
 	if (fixed) res.set(Phaser.Math.Clamp(fixed / 100, 0.5, 1));
 	if (bench) { runBench(game, renderer, res, pace); return; }
 	if (!fixed) govern(game, res, pace);
@@ -189,22 +231,24 @@ function govern(game: Phaser.Game, res: Resolution, pace: Pace) {
 // Reparte el tiempo entre los modos varias veces (así ninguno se lleva la parte tranquila) y deja una tabla.
 
 function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRenderer, res: Resolution, pace: Pace) {
-	const nodes: any = renderer.renderNodes, units = nodes.maxParallelTextureUnits;
+	const feed = new Feed(renderer);
 	const MODES = [
-		{ name: "Normal", res: 1, cap: false, tex: units },
-		{ name: "540 de ancho", res: LOW_RES, cap: false, tex: units },
-		{ name: "60 parejos", res: 1, cap: true, tex: units },
-		{ name: "540 + 60", res: LOW_RES, cap: true, tex: units },
-		{ name: "Menos órdenes", res: 1, cap: false, tex: 4 },
+		{ name: "Normal", res: 1, fresh: false, together: false },
+		{ name: "Búfer nuevo", res: 1, fresh: true, together: false },
+		{ name: "Juntas", res: 1, fresh: false, together: true },
+		{ name: "Búfer+juntas", res: 1, fresh: true, together: true },
+		{ name: "Todo + 540", res: LOW_RES, fresh: true, together: true },
 	];
-	const ROUNDS = 3, SLICE = 4000;
-	const sums = MODES.map(() => ({ n: 0, fps: 0, late: 0, cpu: 0 }));
+	const ROUNDS = 5, SLICE = 2500;
+	const blank = MODES.length;             // al final, un tramo sin dibujar: el techo que pone el resto del juego
+	const plan = [...Array(ROUNDS * MODES.length).keys()].map(i => i % MODES.length).concat(blank);
+	const sums = [...MODES, null].map(() => ({ n: 0, fps: 0, late: 0, cpu: 0 }));
+	const scenes: any = game.scene, draw = scenes.render;
 	let k = 0, was = false, shown = 0, view = 0;
-	const total = MODES.length * ROUNDS;
 	const use = (i: number) => {
+		scenes.render = i === blank ? () => { /* nada */ } : draw;
 		const m = MODES[i];
-		pace.cap = m.cap; res.set(m.res);
-		if (nodes.maxParallelTextureUnits !== m.tex) nodes.setMaxParallelTextureUnits(m.tex);
+		if (m) { res.set(m.res); feed.set(m.fresh, m.together); }
 	};
 	const gl = renderer.gl, info = gl.getExtension("WEBGL_debug_renderer_info");
 	const gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).replace(/^ANGLE \(|\)$/g, "").slice(0, 60);
@@ -212,29 +256,30 @@ function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRender
 	box.style.cssText = "position:absolute;left:4px;right:4px;top:4px;z-index:9;padding:8px;background:#000d;color:#fff;font:13px/1.45 monospace;white-space:pre;overflow:hidden;border-radius:6px;pointer-events:none";
 	(document.getElementById("game") ?? document.body).appendChild(box);
 
-	const table = () => ["modo           fps  tirones  cpu", ...MODES.map((m, i) => {
+	const row = (name: string, i: number) => {
 		const s = sums[i];
-		return (view === i + 1 ? "›" : " ") + m.name.padEnd(13) + (s.n ? `${(s.fps / s.n).toFixed(0).padStart(4)}  ${(100 * s.late / s.n).toFixed(0).padStart(5)} %  ${(s.cpu / s.n).toFixed(1).padStart(4)}` : "   …");
-	}), `pantalla ${pace.hz} Hz · ${renderer.width}×${renderer.height}`, gpu].join("\n");
-
+		return (view === i + 1 ? "›" : " ") + name.padEnd(13) + (s.n ? `${(s.fps / s.n).toFixed(0).padStart(4)}  ${(100 * s.late / s.n).toFixed(0).padStart(5)} %  ${(s.cpu / s.n).toFixed(1).padStart(4)}` : "   …");
+	};
+	const table = () => ["modo           fps  tirones  cpu", ...MODES.map((m, i) => row(m.name, i)), row("(sin dibujo)", blank),
+		`pantalla ${pace.hz} Hz · ${renderer.width}×${renderer.height}`, gpu].join("\n");
+	const text = () => (k >= plan.length ? "LISTO: mándale captura a Claude.\nToca aquí para ver cada modo (›)\n" : `Midiendo ${Math.floor(100 * k / plan.length)} % — juega normal\n`) + table();
 	const finish = () => {
 		view = 1; use(0);
 		box.style.pointerEvents = "auto";
 		box.addEventListener("pointerdown", e => { e.stopPropagation(); view = view % MODES.length + 1; use(view - 1); box.textContent = text(); });
 	};
-	const text = () => (k >= total ? `LISTO: mándale captura a Claude.\nToca aquí para ver cada modo (›)\n` : `Midiendo ${Math.floor(100 * k / total)} % — juega normal\n`) + table();
 
 	game.events.on(Phaser.Core.Events.POST_RENDER, () => {
 		const now = digging(game), t = performance.now();
 		if (now !== was) { was = now; pace.restart(k ? SETTLE_MS : WARMUP_MS); }
 		if (t - shown > 1000) { shown = t; box.textContent = text(); }
-		if (!now || k >= total) return;
+		if (!now || k >= plan.length) return;
 		const m = pace.take(SLICE);
 		if (!m) return;
-		const s = sums[k % MODES.length];
+		const s = sums[plan[k]];
 		s.n++; s.fps += m.fps; s.late += m.late; s.cpu += m.cpu;
 		k++;
-		if (k >= total) finish(); else use(k % MODES.length);
+		if (k >= plan.length) finish(); else use(plan[k]);
 		box.textContent = text();
 		pace.restart();
 	});
