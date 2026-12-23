@@ -243,6 +243,8 @@ const CORE_RING = { r: WL ? 47 : 41, t: 9 };   // anillo de nivel dentro de la v
 // cuando nadie toca). Cada fusión enciende un segmento del anillo; al completarlo sube de nivel. Los primeros son cortos.
 const MERGE_LV_FIRST = 5, MERGE_LV_STEP = 3, MERGE_LV_NEED_MAX = 20;   // fusiones para el 1.er nivel, cuántas más pide cada uno, y lo máximo que pide
 const MERGE_LV_TOP = 60;            // nivel máximo (Pat, 23 dic): 1.135 fusiones, ~1 h fusionando mucho, ~2 h casual (bots). Las de más se siguen contando
+const LV_FORCE = 0.01;              // fuerza que suma cada nivel contra rocas y jefes…
+const LV_FORCE_HIGH = 0.005;        // …y la que se agrega contra jefes de mundos altos (de 0 en LATE_FROM a todo en LATE_FULL)
 /** Nivel con n fusiones: número, cuántas van hacia el siguiente y cuántas pide. */
 const mergeLevel = (n: number) => {
 	let lv = 1, need = MERGE_LV_FIRST;
@@ -4737,8 +4739,8 @@ export default class DigTest extends Phaser.Scene {
 			if (boss && this.rocks.includes(boss)) {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
-				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1) / (boss.late ?? 1), beam, d.prev); return; }
-				this.damageRock(boss, this.laserBossFrac() / (boss.late ?? 1), LASER_COLOR, true);
+				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1) / this.guardOf(boss), beam, d.prev); return; }
+				this.damageRock(boss, this.laserBossFrac() / this.guardOf(boss), LASER_COLOR, true);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
 			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
@@ -5547,7 +5549,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, ease: "Cubic.easeIn",
 				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); } });
 		}
-		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1) / (r.late ?? 1);
+		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1) / this.guardOf(r);
 		if (bear) { this.starFx.setParticleTint(0xffd6ea); this.starFx.explode(6, px, py); }
 		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
@@ -5662,7 +5664,7 @@ export default class DigTest extends Phaser.Scene {
 		this.nextWeakAt = now + Phaser.Math.Between(WEAK_GAP_MS[0], WEAK_GAP_MS[1]);
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
 		this.lastTapAt = now; this.tapsDone++;
-		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG) / (r.late ?? 1);
+		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG) / this.guardOf(r);
 		const golem = this.bossFx.tagOf(r.img) === "golem";
 		this.heat = Math.max(0, this.heat - WEAK_COOL * (golem ? GOLEM_COOL : 1));
 		if (golem) this.steamFx.explode(12, x, y);   // el gólem: la grieta celeste suelta vapor (enfría)
@@ -5961,8 +5963,15 @@ export default class DigTest extends Phaser.Scene {
 	/** Lo que la BROCA (molienda y choque) le hace de menos a una roca: el osito de malvavisco es blandito. */
 	private drillArmor(r: Rock) { return r.red && this.bossFx.tagOf(r.img) === "bear" ? BEAR_DRILL : 1; }
 
+	/** Lo que divide todo golpe a una roca o jefe: su blindaje de mundo alto (late) entre la fuerza del nivel del jugador
+	 *  (Pat, 23 dic: el nivel también debe ayudar a eliminar enemigos, sobre todo a los superiores). */
+	private guardOf(r: Rock) {
+		const high = r.red ? Phaser.Math.Clamp((this.world - LATE_FROM) / (LATE_FULL - LATE_FROM), 0, 1) : 0;
+		return (r.late ?? 1) / (1 + (LV_FORCE + LV_FORCE_HIGH * high) * (mergeLevel(save.get().merges).lv - 1));
+	}
+
 	/** Blindaje de una roca: el del guardián y el de las pinzas del cangrejo. */
-	private armorOf(r: Rock) { return 1 / (r.late ?? 1) * (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
+	private armorOf(r: Rock) { return 1 / this.guardOf(r) * (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
 	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
 	private queenFacets() { return this.queen ? this.queen.facets.filter(Boolean).length : 0; }
 	/** ¿La reina está sin escudo? (el láser le pega doble) */
@@ -7198,7 +7207,7 @@ export default class DigTest extends Phaser.Scene {
 		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r) * this.drillArmor(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
-		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP) / (r.late ?? 1), r.hp * 0.95);   // al jefe nunca de un golpe
+		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP) / this.guardOf(r), r.hp * 0.95);   // al jefe nunca de un golpe
 		if (crit) this.critFx(r, dmg);
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
