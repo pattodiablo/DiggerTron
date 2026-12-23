@@ -27,7 +27,8 @@ export type SfxName =
 	| "locked" | "pay" | "unlock"
 	| "finalFusion" | "laserFeed" | "laserReady" | "laserCount" | "laserFire"
 	| "slotPull" | "slotTick" | "slotStop" | "slotWin" | "slotJackpot" | "slotMiss"
-	| "chain";
+	| "chain"
+	| "cannon" | "cannonBig" | "cannonGet";
 
 type Wave = OscillatorType;
 const MUTE_KEY = "diggertron_mute";
@@ -37,7 +38,7 @@ const MUSIC_URL = "assets/audio/" + encodeURIComponent("Neon Pursuit.mp3") + "?v
 const MUSIC_VOL = 0.3;
 /** Tiempo mínimo entre dos reproducciones del mismo sonido (ms): evita saturar con eventos en ráfaga. */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
-	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500, slotTick: 55
+	coin: 35, grindTick: 95, gem: 40, rockHit: 60, lever: 45, bugHit: 40, bossDrop: 60, drop: 40, bomba: 60, overheatAlarm: 720, bitAlarm: 1500, slotTick: 55, cannon: 60, cannonBig: 60
 };
 
 class Sfx {
@@ -389,6 +390,11 @@ class Sfx {
 	// ------------------------------------------------------------------ sonidos
 
 	private synth: Partial<Record<SfxName, (v: number) => void>> = {
+		// cañones (Cannons.ts)
+		cannon: () => { this.tone("square", 620, 190, 0.07, 0.05); this.noise(0.05, 0.09, "bandpass", 2400, 900, 1.5); },
+		cannonBig: () => { this.tone("sawtooth", 980, 160, 0.12, 0.07); this.tone("sine", 170, 60, 0.12, 0.16); this.noise(0.08, 0.14, "bandpass", 1800, 500, 1.2); },
+		cannonGet: () => { this.thud(0.4, 0, 120); this.noise(0.08, 0.3, "bandpass", 2600, 1200, 4); this.arp("square", 523, [0, 7, 12, 19], 0.06, 0.08, 0.08); },
+
 		// UI
 		lever: v => this.tone("square", 300 + v * 500, 320 + v * 520, 0.03, 0.05),
 		leverOff: () => { this.tone("square", 260, 70, 0.22, 0.09); this.noise(0.15, 0.08, "lowpass", 600, 150); },

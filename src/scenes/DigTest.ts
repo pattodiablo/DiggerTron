@@ -4,7 +4,7 @@ import { sfx } from "./Sfx";
 import { ArmorShine } from "./ArmorShine";
 import { finalGemColor, paintFinalGem } from "./FinalGem";
 import { VitrinaView, vitrina, vitrinaIcon } from "./Vitrina";
-import { BITS, adReward, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
+import { BITS, BUG_XP, adReward, fmtPrice, fmtCoins, round2, save, upg, vehicleKey } from "./Upgrades";
 import { tut, type TutStep } from "./Tutorial";
 import { DEMO_IDS, type DemoId } from "./Demo";
 import { buildSettingsPanel, SETTINGS_W, settingsH } from "./SettingsPanel";
@@ -79,6 +79,7 @@ import { worldLevel, ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, pla
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
+import { BUG_GEM, BUG_PX, BUG_TEX, Cannons, CANNON_LAST_WORLD, popShell, type Carried } from "./Cannons";
 import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
@@ -244,6 +245,8 @@ const CORE_RING = { r: WL ? 47 : 41, t: 9 };   // anillo de nivel dentro de la v
 // cuando nadie toca). Cada fusión enciende un segmento del anillo; al completarlo sube de nivel. Los primeros son cortos.
 const MERGE_LV_FIRST = 5, MERGE_LV_STEP = 3, MERGE_LV_NEED_MAX = 20;   // fusiones para el 1.er nivel, cuántas más pide cada uno, y lo máximo que pide
 const MERGE_LV_TOP = 60;            // nivel máximo (Pat, 23 dic): 1.135 fusiones, ~1 h fusionando mucho, ~2 h casual (bots). Las de más se siguen contando
+const LV_FORCE = 0.01;              // fuerza que suma cada nivel contra rocas y jefes…
+const LV_FORCE_HIGH = 0.005;        // …y la que se agrega contra jefes de mundos altos (de 0 en LATE_FROM a todo en LATE_FULL)
 /** Nivel con n fusiones: número, cuántas van hacia el siguiente y cuántas pide. */
 const mergeLevel = (n: number) => {
 	let lv = 1, need = MERGE_LV_FIRST;
@@ -470,6 +473,8 @@ const FIRST_BOSS_HP_W1 = 0.5;       // …con la mitad de vida
 const LAUNCH_BOOST_MS = 7000;       // turbo al salir tras la 1.ª fusión
 const AUTO_RAISE_IDLE_MS = 2500;    // auto: si la palanca quedó por debajo de la zona segura (gema nueva), sube sola a AUTO_TARGET
 const BOSS_JITTER = 15;
+const CANNON_ROW = EARLY_BOSSES_W1[EARLY_BOSSES_W1.length - 1];   // m: el jefe que está aquí (el 3.º) suelta el primer cañón (Cannons.ts)
+const BUG_WAKE = 140;               // px bajo la punta: aquí los bichos de gema saltan de la tierra
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
 const RED_GREEN_AT = 0.45;          // al bajar de este % de vida, la roca se pone verde
 const LEVER_MAX_RED = 0.95;         // desde aquí la palanca cuenta como "a fondo" (carril rojo)
@@ -908,7 +913,7 @@ const css = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const hash = (a: number, b: number) => (Math.imul(a, 73856093) ^ Math.imul(b, 19349663)) >>> 0;
 
 interface Chunk { layer: Phaser.Tilemaps.TilemapLayer; startRow: number; }
-interface WorldGem { img: Phaser.GameObjects.Image; row: number; type: number; glow?: Phaser.GameObjects.Image; }   // type -1 = aún sin decidir
+interface WorldGem { img: Phaser.GameObjects.Image; row: number; type: number; glow?: Phaser.GameObjects.Image; shell?: Phaser.GameObjects.Image; }   // type -1 = aún sin decidir; shell = cuerpo del bicho de gema que la lleva (Cannons.ts)
 interface Rock {
 	img: Phaser.GameObjects.Image; crack: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics;
 	row: number; x: number; hp: number; maxHp: number; hitT: number;
@@ -1276,6 +1281,7 @@ export default class DigTest extends Phaser.Scene {
 	private laserBeam: Phaser.GameObjects.Graphics | null = null;
 	private laserHinted = false;
 	private laserBurning = false;      // el rayo está quemando al guardián
+	private cannons!: Cannons;         // cañones que disparan solos y los mini bichos de las paredes (Cannons.ts)
 	private drones!: BossDrones;       // bichitos que el guardián pega al casco
 	private finalDropT = 0;            // s de ataque al guardián acumulados para su próxima gema
 	private laserNagAt = 0;
@@ -1458,6 +1464,7 @@ export default class DigTest extends Phaser.Scene {
 		// capa de daño del casco encima de la pintura (arte reemplazable: assets/vehiculo/danio_casco.png)
 		this.hullSkin = new HullSkin(this, this.drill, [this.rigLower, this.rigUpper, this.rigCabin]);
 		this.hullSkin.set(this.hullHp);
+		this.buildCannons(resume);
 		// se cerró con el taladro averiado: la grúa se lo lleva apenas empieza
 		if (this.hullHp <= 0) { this.towing = true; this.time.delayedCall(900, () => this.towAway()); }
 		// iluminación: oscuridad que aumenta con la profundidad + faros del vehículo
@@ -1525,6 +1532,8 @@ export default class DigTest extends Phaser.Scene {
 			});
 			// atajo de prueba: U desbloquea todas las gemas
 			this.input.keyboard!.on("keydown-U", () => { this.unlocked = this.unlocked.map(() => true); this.flash("Todas desbloqueadas (dev)", "#ffffff"); });
+			// atajo de prueba: B da el cañón (sin esperar al 3.er jefe)
+			this.input.keyboard!.on("keydown-B", () => this.cannons.install({ x: W / 2, y: TIP_Y }));
 			// atajo de prueba: J abre todos los candados (para probar el jefe final)
 			this.input.keyboard!.on("keydown-J", () => {
 				for (let i = 0; i < SLOTS; i++) {
@@ -1564,7 +1573,7 @@ export default class DigTest extends Phaser.Scene {
 			mods: this.boardMods.map(m => m && !m.active ? { kind: m.kind, tier: m.tier } : null),
 			finalRow: this.finalRow, rock, tapsDone: this.tapsDone,
 			laser: this.laserOn ? this.laserCharge : -1,
-			bit: this.bitHp, motor: this.motorLv, lockBank: this.lockBank,
+			bit: this.bitHp, motor: this.motorLv, lockBank: this.lockBank, cannon: this.cannons.on,
 		} };
 	}
 
@@ -1842,14 +1851,16 @@ export default class DigTest extends Phaser.Scene {
 		this.fgDecor.update(this.depthPx, time, this.darkLevel, this.finalRow >= 0 && this.finalRow * T - this.depthPx < 2200);
 		this.worldGems = this.worldGems.filter(g => {
 			const y = g.row * T + T / 2 - cam;
-			if (y < -T * 2) { g.img.destroy(); g.glow?.destroy(); return false; }
+			if (y < -T * 2) { g.img.destroy(); g.glow?.destroy(); g.shell?.destroy(); return false; }
 			g.img.y = y;
+			if (g.shell) { g.shell.setY(y - BUG_PX + Math.abs(Math.sin(time / 90 + g.row)) * -4).setTexture(BUG_TEX + (Math.floor(time / 110 + g.row) % 2)); }
 			// el director decide el tipo mientras la gema aún está escondida detrás del tablero;
 			// así sale desde debajo del panel (que la tapa) en vez de aparecer de golpe encima
 			if (y < UI_Y + 120 && g.type < 0) {
 				g.type = this.pickGemType(g.row);
 				g.img.setTexture(gemKey(g.type));
 				g.glow?.setTint(GEM_TYPES[g.type].color);
+				this.dressGemBug(g);
 			}
 			g.img.setVisible(g.type >= 0);
 			if (g.glow) g.glow.setY(y).setVisible(g.type >= 0)
@@ -1870,6 +1881,7 @@ export default class DigTest extends Phaser.Scene {
 		this.armorShine.update(dt, save.level("tank"), { x: this.drill.x, y: TIP_Y + this.drill.y, s: this.rigBit.scaleX }, !this.exiting);
 		this.updateHull(time, dt, moving);
 		this.updateDrones(time, dt);
+		this.updateCannons(time, dt, moving || creeping);
 		this.updateMergeLever(dt);
 		this.updateHardRock(delta);
 		this.drawHeat(time);
@@ -3219,7 +3231,7 @@ export default class DigTest extends Phaser.Scene {
 		}).setOrigin(0.5);
 		this.coreRingText = txt(8, WL ? 34 : 30, "");
 		this.coreRing = this.add.container(r.cx, r.cy, [this.coreRingG, txt(WL ? -19 : -17, WL ? 17 : 15, "Lv"), this.coreRingText]).setDepth(32.65);
-		this.coreRingN = save.get().merges;
+		this.coreRingN = save.xp();
 		this.drawCoreRing();
 	}
 
@@ -3234,7 +3246,7 @@ export default class DigTest extends Phaser.Scene {
 		const step = Math.PI * 2 / need, gap = 0.055;   // empieza arriba y gira como un reloj
 		for (let k = 0; k < need; k++)
 			arc(-Math.PI / 2 + k * step + gap, -Math.PI / 2 + (k + 1) * step - gap, CORE_RING.t,
-				k < done ? lvColor(Math.round(k * (GEM_TYPES.length - 1) / (need - 1))) : 0x353c46);
+				k + 1 <= done ? lvColor(Math.round(k * (GEM_TYPES.length - 1) / (need - 1))) : k < done ? 0x5d8a44 : 0x353c46);   // a medias (experiencia de bichos): verde apagado
 		this.coreRingText.setText(String(lv)).setFontSize((WL ? 34 : 30) * (lv > 99 ? 0.75 : 1));
 	}
 
@@ -3243,15 +3255,77 @@ export default class DigTest extends Phaser.Scene {
 		save.addMerge();
 		const a = this.slotRect(slot), b = this.slotRect(CORE);
 		this.energyStreak(a.cx, a.cy, b.cx, b.cy, lvColor(type), 0.6, 380, () => {
-			const was = mergeLevel(this.coreRingN).lv;
-			this.coreRingN++;
-			const up = mergeLevel(this.coreRingN).lv > was;
-			this.drawCoreRing();
-			this.tweens.killTweensOf(this.coreRing);
-			this.coreRing.setScale(1);
-			this.tweens.add({ targets: this.coreRing, scale: up ? 1.4 : 1.08, duration: up ? 170 : 80, yoyo: true, ease: "Quad.easeOut", onComplete: () => this.coreRing.setScale(1) });
-			if (up) this.levelUpFx();
+			this.gainRing(1);
 		});
+	}
+
+	/** Llega experiencia al anillo: 1 por fusión, BUG_XP por bicho eliminado con los cañones. */
+	private gainRing(xp: number) {
+		const was = mergeLevel(this.coreRingN).lv;
+		this.coreRingN += xp;
+		const up = mergeLevel(this.coreRingN).lv > was;
+		this.drawCoreRing();
+		this.tweens.killTweensOf(this.coreRing);
+		this.coreRing.setScale(1);
+		this.tweens.add({ targets: this.coreRing, scale: up ? 1.4 : 1.08, duration: up ? 170 : 80, yoyo: true, ease: "Quad.easeOut", onComplete: () => this.coreRing.setScale(1) });
+		if (up) { this.levelUpFx(); this.cannons.levelUp({ x: this.coreRing.x, y: this.coreRing.y }); }
+	}
+
+	// ---------- cañones y mini bichos (Cannons.ts) ----------
+
+	private buildCannons(resume: DigSnapshot | null) {
+		this.coreRingN = save.xp();
+		this.cannons = new Cannons(this, this.drill, this.rigBase.y, {
+			rig: () => ({ x: this.drill.x, top: this.drill.y + this.rigBase.y }),
+			level: () => mergeLevel(this.coreRingN).lv,
+			bite: n => this.damageHull(n),
+			spark: (x, y, n) => this.sparkFx.explode(n, x, y),
+			burst: (x, y) => this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(10, x, y),
+			killed: (gem, x, y) => { this.gemBugKilled(gem.type, x, y); this.collectGem(gem); },
+		});
+		// partidas guardadas de antes de que existieran: quien ya pasó el 3.er jefe los tiene
+		if (resume && this.world <= CANNON_LAST_WORLD && (resume.cannon ?? resume.depthPx / T > CANNON_ROW + 15)) this.cannons.restore();
+	}
+
+	/** La fusión carga los cañones: una estela de luz va de la gema al vehículo y salen tiros potentes de su color. */
+	private chargeCannons(slot: number, type: number) {
+		if (!this.cannons.on || this.exiting || this.towing) return;
+		const s = this.slotRect(slot), col = lvColor(type), chain = this.chainLeft > 0 ? this.chainN + 1 : 1;
+		this.energyStreak(s.cx, s.cy, this.drill.x, this.drill.y + this.rigBase.y + 90, col, 0.6, 260, () => this.cannons.charge(gemStep(type), chain, col));
+	}
+
+	private updateCannons(time: number, dt: number, moving: boolean) {
+		const armed = moving && !this.exiting && !this.towing;
+		if (armed && !this.laserDive) for (const g of this.worldGems) {
+			if (!g.shell || g.img.y > TIP_Y + BUG_WAKE || !this.cannons.canTake) continue;
+			this.worldGems = this.worldGems.filter(x => x !== g);
+			g.glow?.destroy();
+			this.cannons.launch(g.shell, g as Carried);
+			g.shell = undefined;
+		}
+		this.cannons.update(dt, time, armed);
+	}
+
+	/** La gema recién decidida viene dentro de un bicho (cuerpo de cristal de su color), si ya hay cañones. */
+	private dressGemBug(g: WorldGem) {
+		if (!this.cannons.on || this.world > CANNON_LAST_WORLD) return;
+		const c = GEM_TYPES[g.type].color, up = (sh: number) => Math.round(((c >> sh) & 255) * 0.72 + 255 * 0.28) << sh;   // algo más claro que su gema: se distingue la de adentro
+		const tint = up(16) | up(8) | up(0);
+		g.shell = this.add.image(g.img.x, g.img.y, BUG_TEX + "0").setScale(BUG_PX).setDepth(5.65).setTint(tint).setData("tint", tint);
+		g.img.setScale(BUG_GEM);
+	}
+
+	/** Bicho de gema eliminado (cañón, toque o broca): estalla y una luz lleva su experiencia al anillo de nivel. */
+	private gemBugKilled(type: number, x: number, y: number) {
+		save.addKill();
+		const n = save.get().kills, color = GEM_TYPES[type].color;
+		if ([1, 10, 50, 100, 250].includes(n)) poki.measure("cannon", `kills-${n}`, "reached");
+		sfx.play("bugSquash");
+		this.burstFx.setParticleTint(color); this.burstFx.explode(10, x, y);
+		this.starFx.setParticleTint(0xffffff); this.starFx.explode(3, x, y);
+		const orb = this.add.image(x, y, "star").setTint(0x9dff5a).setDepth(48).setScale(1.2).setBlendMode(Phaser.BlendModes.ADD);
+		this.tweens.add({ targets: orb, x: this.coreRing.x, y: this.coreRing.y, scale: 2, angle: 300, duration: 520, delay: 90, ease: "Cubic.easeIn",
+			onComplete: () => { orb.destroy(); this.gainRing(BUG_XP); } });
 	}
 
 	/** Subió de nivel: destello del anillo y chispas. */
@@ -4741,8 +4815,8 @@ export default class DigTest extends Phaser.Scene {
 			if (boss && this.rocks.includes(boss)) {
 				boss.touched = true;
 				this.heat = Math.max(0, this.heat - LASER_COOL);
-				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1) / (boss.late ?? 1), beam, d.prev); return; }
-				this.damageRock(boss, this.laserBossFrac() / (boss.late ?? 1), LASER_COLOR, true);
+				if (boss.final && beam) { this.laserBurn(boss, LASER_FINAL * upg.laser() * (this.queenBare(boss) ? QUEEN_LASER_BARE : 1) / this.guardOf(boss), beam, d.prev); return; }
+				this.damageRock(boss, this.laserBossFrac() / this.guardOf(boss), LASER_COLOR, true);
 			} else this.boostMs = Math.min(this.boostMs + ROCK_BOOST_MS, 8000);
 			// la palanca vuelve a donde estaba
 			this.time.delayedCall(350, () => { if (!this.laserDive && !this.exiting) this.setThrottle(d.prev); });
@@ -5554,7 +5628,7 @@ export default class DigTest extends Phaser.Scene {
 			this.tweens.add({ targets: coin, x: this.coinIcon.x, y: this.coinIcon.y, scale: 0.6, duration: 520, ease: "Cubic.easeIn",
 				onComplete: () => { coin.destroy(); this.coins++; this.bumpCoins(); } });
 		}
-		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1) / (r.late ?? 1);
+		r.hp -= r.maxHp * (r.final ? TAP_DMG_FINAL : r.plates ? 0.02 : r.red ? TAP_DMG_BOSS : TAP_DMG) * (bear ? BEAR_TAP : 1) / this.guardOf(r);
 		if (bear) { this.starFx.setParticleTint(0xffd6ea); this.starFx.explode(6, px, py); }
 		if (r.final) this.finalDropT += FINAL_DROP_TAP;
 		if (r.red && !r.green && this.drillBuffMs <= 0) {
@@ -5669,7 +5743,7 @@ export default class DigTest extends Phaser.Scene {
 		this.nextWeakAt = now + Phaser.Math.Between(WEAK_GAP_MS[0], WEAK_GAP_MS[1]);
 		if (!this.rocks.includes(r) || r.hp <= 0) return;
 		this.lastTapAt = now; this.tapsDone++;
-		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG) / (r.late ?? 1);
+		r.hp -= r.maxHp * (r.final ? WEAK_DMG_FINAL : WEAK_DMG) / this.guardOf(r);
 		const golem = this.bossFx.tagOf(r.img) === "golem";
 		this.heat = Math.max(0, this.heat - WEAK_COOL * (golem ? GOLEM_COOL : 1));
 		if (golem) this.steamFx.explode(12, x, y);   // el gólem: la grieta celeste suelta vapor (enfría)
@@ -5968,8 +6042,15 @@ export default class DigTest extends Phaser.Scene {
 	/** Lo que la BROCA (molienda y choque) le hace de menos a una roca: el osito de malvavisco es blandito. */
 	private drillArmor(r: Rock) { return r.red && this.bossFx.tagOf(r.img) === "bear" ? BEAR_DRILL : 1; }
 
+	/** Lo que divide todo golpe a una roca o jefe: su blindaje de mundo alto (late) entre la fuerza del nivel del jugador
+	 *  (Pat, 23 dic: el nivel también debe ayudar a eliminar enemigos, sobre todo a los superiores). */
+	private guardOf(r: Rock) {
+		const high = r.red ? Phaser.Math.Clamp((this.world - LATE_FROM) / (LATE_FULL - LATE_FROM), 0, 1) : 0;
+		return (r.late ?? 1) / (1 + (LV_FORCE + LV_FORCE_HIGH * high) * (mergeLevel(save.xp()).lv - 1));
+	}
+
 	/** Blindaje de una roca: el del guardián y el de las pinzas del cangrejo. */
-	private armorOf(r: Rock) { return 1 / (r.late ?? 1) * (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
+	private armorOf(r: Rock) { return 1 / this.guardOf(r) * (r.final ? this.finalArmor(r) : 1) * (this.crab?.r === r ? CRAB_ARMOR[this.crab.rings.size] ?? 1 : 1) * this.trickArmor(r); }
 	private finalArmor(r: Rock) { return FINAL_ARMOR * (this.queen?.r === r && this.queenFacets() > 0 ? QUEEN_SHIELD_ARMOR : 1); }
 	private queenFacets() { return this.queen ? this.queen.facets.filter(Boolean).length : 0; }
 	/** ¿La reina está sin escudo? (el láser le pega doble) */
@@ -6747,6 +6828,7 @@ export default class DigTest extends Phaser.Scene {
 
 	/** El mega láser fríe a todos los drones pegados. */
 	private zapAllDrones() {
+		this.cannons.killAll();
 		if (this.drones.alive <= 0) return;
 		this.starFx.setParticleTint(LASER_COLOR);
 		for (const d of this.drones.pick(99)) this.starFx.explode(8, d.img.x, d.img.y);
@@ -7097,6 +7179,7 @@ export default class DigTest extends Phaser.Scene {
 		if (this.towing) return;
 		this.towing = true;
 		poki.measure("hull", `w${this.world}-${Math.floor(this.depthPx / T)}m`, "breakdown");
+		this.cannons.flee();
 		this.drones.killAll(0xffffff);
 		this.coolAllLava();
 		this.grinding = false;
@@ -7205,7 +7288,7 @@ export default class DigTest extends Phaser.Scene {
 		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r) * this.drillArmor(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
-		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP) / (r.late ?? 1), r.hp * 0.95);   // al jefe nunca de un golpe
+		if (r.red) dmg = Math.min(dmg, r.maxHp * (crit ? CRIT_BOSS_CAP : BOSS_IMPACT_CAP) / this.guardOf(r), r.hp * 0.95);   // al jefe nunca de un golpe
 		if (crit) this.critFx(r, dmg);
 		if (r.introCoins && r.maxHp < 0.5) dmg = Math.max(dmg, r.hp);   // roca piñata del arranque: revienta al primer choque
 		const oneShot = !r.red && dmg >= r.hp;
@@ -7700,6 +7783,11 @@ export default class DigTest extends Phaser.Scene {
 		this.rocks = this.rocks.filter(x => x !== r);
 		sfx.play(r.final ? "finalBreak" : r.red ? "bigBreak" : "rockBreak");
 		if (r.red) poki.measure("boss", this.bossId(r), "complete");
+		if (r.red && this.world === 1 && !this.cannons.on && r.row >= CANNON_ROW) this.time.delayedCall(700, () => {
+			if (this.exiting) return;
+			poki.measure("cannon", "first", "reached");
+			this.cannons.install({ x: cx, y: cy });
+		});
 		const giftGem = r.red && !r.final && (!tut.done("bossGem") || Math.random() < BOSS_GEM_CHANCE);
 		if (giftGem) this.bossGiftGem(r.x, Math.min(r.img.y + r.img.displayHeight / 2, UI_Y - 80));
 		if (r.red && !r.final && this.world === BOSS_LOCK_WORLD && this.bossIndex(r.row) >= BOSS_LOCK_FROM) this.bossBreaksLock(cx, cy, giftGem ? BOSS_LOCK_WAIT_GEM : BOSS_LOCK_WAIT);
@@ -7813,6 +7901,7 @@ export default class DigTest extends Phaser.Scene {
 		this.exiting = true;
 		poki.measure("world", this.world, "complete");
 		this.drones.killAll(0xffffff);
+		this.cannons.flee();
 		this.heat = 0; this.overheatMs = 0;
 		this.bagFinalGems();
 		progress.flush();   // guardián roto: si se cierra ahora, se retoma en el taller
@@ -7947,7 +8036,7 @@ export default class DigTest extends Phaser.Scene {
 		// si el taladro está moliendo una roca, la fusión la golpea
 		const rock = this.blockingRock();
 		if (rock && slot >= 0 && (this.grinding || (rock.plates && rock.row * T - this.depthPx < HARD_REACH))) this.mergeStrike(rock, slot, type);
-		if (slot >= 0) { this.mergeZapDrones(slot, type); this.mergeCoolLava(slot, type); this.mergeBreakFacet(slot, type); this.trickMerge(slot, type); }
+		if (slot >= 0) { this.mergeZapDrones(slot, type); this.mergeCoolLava(slot, type); this.mergeBreakFacet(slot, type); this.trickMerge(slot, type); this.chargeCannons(slot, type); }
 	}
 
 	/**
@@ -8297,7 +8386,7 @@ export default class DigTest extends Phaser.Scene {
 		const eligible = GEM_TYPES.map((_, i) => i).filter(i => this.unlocked[i] && row >= GEM_TYPES[i].minDepth && this.gemRamp(i, row) > 0);
 		// tablero "virtual": el real + las gemas ya decididas que vienen en camino por el canal
 		const virt = this.tokens.map(t => t ? { ...t } : null);
-		this.worldGems.filter(g => g.type >= 0).sort((a, b) => a.row - b.row).forEach(g => {
+		[...this.cannons.carried, ...this.worldGems].filter(g => g.type >= 0).sort((a, b) => a.row - b.row).forEach(g => {
 			const k = this.findSlot(virt, g.type);
 			if (k >= 0) virt[k]!.charge = Math.min(1, virt[k]!.charge + CHARGE_PER_GEM);
 		});
@@ -8367,6 +8456,7 @@ export default class DigTest extends Phaser.Scene {
 	private collectGem(g: WorldGem) {
 		this.worldGems = this.worldGems.filter(x => x !== g);
 		g.glow?.destroy(); g.glow = undefined;
+		if (g.shell) { popShell(this, g.shell); g.shell = undefined; this.gemBugKilled(g.type, g.img.x, g.img.y); }   // lo aplastó la broca (o el láser)
 		if (g.type < 0) { g.type = this.pickGemType(g.row); g.img.setTexture(gemKey(g.type)); }
 		g.img.setDepth(40).setVisible(true);
 

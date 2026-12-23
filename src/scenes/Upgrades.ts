@@ -136,11 +136,16 @@ export interface SaveData {
 	paintWait: boolean;
 	/** Fusiones logradas en total: dan el nivel del anillo del núcleo (DigTest.mergeLevel). */
 	merges: number;
+	/** Bichos eliminados con los cañones: también dan experiencia (BUG_XP cada uno). */
+	kills: number;
 }
+
+/** Experiencia de un bicho, en fusiones (Pat, 23 dic): ocho bichos valen una fusión; fusionar sigue siendo lo principal. */
+export const BUG_XP = 0.125;
 
 const fresh = (): SaveData => ({
 	coins: 0, hull: 1, lv: { power: 0, tank: 0, heat: 0, luck: 0 },
-	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"], paintWait: false, merges: 0,
+	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"], paintWait: false, merges: 0, kills: 0,
 });
 
 let data: SaveData = load();
@@ -165,6 +170,7 @@ function load(): SaveData {
 		if (s.paint && d.ownedPaints.includes(s.paint)) d.paint = s.paint;
 		d.paintWait = s.paintWait === true;
 		if (typeof s.merges === "number" && s.merges >= 0 && Number.isFinite(s.merges)) d.merges = Math.floor(s.merges);
+		if (typeof s.kills === "number" && s.kills >= 0 && Number.isFinite(s.kills)) d.kills = Math.floor(s.kills);
 	} catch { /* guardado corrupto o sin localStorage: se empieza de cero */ }
 	return d;
 }
@@ -197,6 +203,10 @@ export const save = {
 	},
 	/** Una fusión más. Se escribe junto con las monedas. */
 	addMerge() { data.merges++; dirty = true; },
+	/** Un bicho menos (cañones). */
+	addKill() { data.kills++; dirty = true; },
+	/** Experiencia total, en fusiones: da el nivel del jugador. */
+	xp: () => data.merges + data.kills * BUG_XP,
 	repairPrice: (world: number) => Math.round(HULL_PRICE_BASE * Math.pow(HULL_PRICE_GROW, Math.max(0, econPow(world)))),
 	/** Un toque del botón de reparar: +HULL_REPAIR_STEP por repairPrice monedas. false si está lleno o no alcanza. */
 	repairHull(world: number): boolean {
