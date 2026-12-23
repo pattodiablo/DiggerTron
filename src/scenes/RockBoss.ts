@@ -66,7 +66,7 @@ interface BossKind {
 	/** jefe propio de un paisaje (índice en WORLDS: 0 Tierra Firme, 1 Valle de Ceniza…); sin theme, entra en el turno general */
 	theme?: number;
 	/** dónde choca la broca, en fracción del alto del arte (por defecto la primera fila ancha); lo de arriba queda detrás del taladro */
-	topAt?: number;
+	topAt?: number;   // fila del arte (0..1) que queda en el punto de choque: sube el dibujo para que la cara se vea sobre el tablero (Pat, 23 dic); la colisión no cambia
 	/** sin el tinte cálido/verdoso de las fases: los colores del arte tal cual (solo parpadea al molerlo) */
 	trueColors?: boolean;
 	/** mecánica especial para DigTest */
@@ -414,19 +414,19 @@ export class RockBossFx {
 			sheet("caracolMusgo", 3, 230, { tag: "shell" }), sheet("tortugaMadera", 3, 280, { tag: "shell" }),   // se esconden en el caparazón
 			// 5–8 naves
 			sheet("naveGema", 4, 280), sheet("naveFlecha", 4, 270),
-			sheet("naveOjo", 5, 270), sheet("esferaDorada", 5, 270),
+			sheet("naveOjo", 5, 270, { topAt: 0.19 }), sheet("esferaDorada", 5, 270),
 			sheet("capsulaOxidada", 6, 210), sheet("naveTurbina", 6, 280),
 			sheet("naveHelado", 7, 290), sheet("turbinaHelado", 7, 260),
 			// 9–12 caramelos
-			sheet("malvaviscoRoca", 8, 250), K({ tex: ROCK_BEAR_TEX, bodyW: 270, theme: 8, tag: "bear", noGlow: true }),   // osito: puntos débiles en lo tostado
-			sheet("conejoAlgodon", 9, 220), sheet("gatoOvillo", 9, 250),
-			sheet("globoChicle", 10, 210), sheet("barraChocolate", 10, 250),
+			sheet("malvaviscoRoca", 8, 250, { topAt: 0.04 }), K({ tex: ROCK_BEAR_TEX, bodyW: 270, theme: 8, tag: "bear", noGlow: true }),   // osito: puntos débiles en lo tostado
+			sheet("conejoAlgodon", 9, 220, { topAt: 0.09 }), sheet("gatoOvillo", 9, 250, { topAt: 0.45 }),
+			sheet("globoChicle", 10, 210, { topAt: 0.58 }), sheet("barraChocolate", 10, 250, { topAt: 0.04 }),
 			sheet("gusanoGelatina", 11, 260), sheet("heladoCono", 11, 220),
 			// planeta Cake (arte de Pat, 22 dic): 13 Pastel de Chocolate, 14 Torta de Frutilla, 15 Selva Negra, 16 Torta Arcoíris
-			sheet("chispaChocolate", 13, 220), sheet("copaHelado", 13, 260),
-			sheet("frutillaOjo", 14, 220), sheet("reinaMerengue", 14, 270),
-			sheet("cerezaBomba", 15, 220, { tag: "bomb" }), sheet("cuervoCaramelo", 15, 220),
-			sheet("donaArcoiris", 16, 270), sheet("gotaGlaseado", 16, 200),
+			sheet("chispaChocolate", 13, 220, { topAt: 0.31 }), sheet("copaHelado", 13, 260, { topAt: 0.17 }),
+			sheet("frutillaOjo", 14, 220, { topAt: 0.21 }), sheet("reinaMerengue", 14, 270, { topAt: 0.18 }),
+			sheet("cerezaBomba", 15, 220, { tag: "bomb", topAt: 0.3 }), sheet("cuervoCaramelo", 15, 220),
+			sheet("donaArcoiris", 16, 270, { topAt: 0.24 }), sheet("gotaGlaseado", 16, 200, { topAt: 0.33 }),
 		];   // sin filtrar: el arte de otros mundos llega después (LazyArt.ts); pick() solo elige los que ya están
 		// guardianes: uno por puesto de la vuelta (0–11) y el Corazón del planeta (12, mundo 13)
 		this.finals = [
@@ -435,21 +435,21 @@ export class RockBossFx {
 			K({ tex: ROCK_VOLCANO_TEX, bodyW: 440, theme: 1, tag: "volcano" }),
 			K({ tex: ROCK_QUEEN_TEX, bodyW: 450, theme: 2, tag: "queen", noGlow: true,
 				crack: (r, g, b) => b > 190 && g > 170 }),   // puntos débiles sobre sus cristales
-			sheet("arbolGuardian", 3, 440, { tag: "roots" }),          // raíces sobre casillas vacías (como la lava)
-			sheet("naveNodriza", 4, 440, { tag: "ships" }),            // suelta navecitas en vez de drones
+			sheet("arbolGuardian", 3, 440, { tag: "roots", topAt: 0.26 }),          // raíces sobre casillas vacías (como la lava)
+			sheet("naveNodriza", 4, 440, { tag: "ships", topAt: 0.2 }),            // suelta navecitas en vez de drones
 			sheet("naveDorada", 5, 450, { tag: "queen" }),   // escudo como la cúpula (provisional: facetas de cristal)
 			sheet("naveTenaza", 6, 420, { tag: "clamp" }),             // agarra la broca: forzar la suelta
-			sheet("esferaTentaculos", 7, 420, { tag: "grab" }),       // un tentáculo atrapa una gema: tocarlo la suelta
+			sheet("esferaTentaculos", 7, 420, { tag: "grab", topAt: 0.2 }),       // un tentáculo atrapa una gema: tocarlo la suelta
 			K({ tex: ROCK_CAKE_TEX, bodyW: 440, theme: 8, tag: "hail", noGlow: true,
 				// puntos débiles en las llamas de las velas (lo que se ve sobre el tablero) y en sus ojos fucsia
 				crack: (r, g, b) => (r > 230 && g > 150 && b < 120) || (r > 190 && b > 140 && g < 130 && b > g + 50) }),
-			sheet("monstruoOjo", 9, 420, { tag: "eye" }),              // con el ojo abierto recibe más daño
+			sheet("monstruoOjo", 9, 420, { tag: "eye", topAt: 0.04 }),              // con el ojo abierto recibe más daño
 			sheet("gusanoGomitas", 10, 300, { tag: "worm" }),         // cada fusión le arranca un pedazo
-			sheet("galletaGuardian", 11, 440, { tag: "hail" }),   // lanza migas (granizo) al casco; a media vida queda el relleno blando
-			sheet("charcoChocolate", 13, 470, { tag: "choco" }),      // salpica chocolate en casillas vacías: se limpia tocando
-			sheet("frutillaRobot", 14, 440, { tag: "punch" }),        // carga un puñetazo: con la palanca abajo falla
-			sheet("reyCacao", 15, 400, { tag: "queen" }),            // el trono lo protege como el escudo de la reina
-			sheet("tortaArcoiris", 16, 420, { tag: "tiers" }),       // pierde un piso por fase y suelta gemas
+			sheet("galletaGuardian", 11, 440, { tag: "hail", topAt: 0.36 }),   // lanza migas (granizo) al casco; a media vida queda el relleno blando
+			sheet("charcoChocolate", 13, 470, { tag: "choco", topAt: 0.1 }),      // salpica chocolate en casillas vacías: se limpia tocando
+			sheet("frutillaRobot", 14, 440, { tag: "punch", topAt: 0.3 }),        // carga un puñetazo: con la palanca abajo falla
+			sheet("reyCacao", 15, 400, { tag: "queen", topAt: 0.45 }),            // el trono lo protege como el escudo de la reina
+			sheet("tortaArcoiris", 16, 420, { tag: "tiers", topAt: 0.45 }),       // pierde un piso por fase y suelta gemas
 			K({ tex: ROCK_HEART_TEX(1), bodyW: 470, topAt: 0.46, trueColors: true, theme: 12, tag: "heart", noGlow: true, crack: greyCrack, needs: [ROCK_HEART_TEX(2), ROCK_HEART_TEX(3)] }),
 		];
 	}
