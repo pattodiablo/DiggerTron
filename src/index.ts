@@ -12,6 +12,7 @@ import { poki } from "./scenes/Poki";
 import { GAME_H, VIEW_W, WIDE, fitViewW } from "./scenes/Screen";
 import { installGfxCache, flushGfxCache, installTextGuards } from "./scenes/Perf";
 import { installPhaserFixes, watchContext } from "./scenes/Robust";
+import { keepSmooth } from "./scenes/Smooth";
 
 // Pérdida de contexto WebGL, audio interrumpido y memoria de video (scenes/Robust.ts).
 installPhaserFixes();
@@ -63,6 +64,7 @@ window.addEventListener('load', async function () {
 
 	game.events.on(Phaser.Core.Events.POST_RENDER, flushGfxCache);
 	game.events.once(Phaser.Core.Events.READY, () => watchContext(game));
+	game.events.once(Phaser.Core.Events.POST_RENDER, () => keepSmooth(game));   // teléfonos que no dan los FPS (scenes/Smooth.ts)
 	game.scene.start("Boot");
 	if (process.env.NODE_ENV === "development") (window as any).__game = game;   // pruebas: saltar de mundo desde la consola
 
