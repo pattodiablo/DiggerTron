@@ -59,7 +59,7 @@ export const poki = {
 		try { sdk?.gameLoadingFinished(); } catch { /* */ }
 	},
 
-	/** Primer toque/tecla del jugador en la excavación (Poki: no al cargar, solo con input). */
+	/** Primer toque del jugador en la excavación (Poki: no al cargar, solo con input). */
 	gameplayStart() {
 		if (playing || inAd) return;
 		playing = true;
