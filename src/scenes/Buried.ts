@@ -3,7 +3,7 @@
 // Entre los jefes 3 y 4 del mundo 1 (donde más gente se va) el túnel pasa junto a pedazos de algo enorme: la cola,
 // luego las costillas, luego una garra. Nada lo explica: es el dragón que espera al final como guardián.
 //
-// · Solo decoración: sin choque, sin toque, sin texto y sin animación (una imagen quieta por pedazo, una sola a la vez).
+// · Solo decoración: sin choque, sin toque, sin texto y sin animación (una imagen quieta por pedazo).
 // · Los metros son fijos (PARTS): no dependen de dónde quede el guardián, que cambia con cada jugador.
 //   Dejan libres los jefes (125 y 237 m) y las rocas blindadas (80 y 40 m antes del jefe 4).
 // · En esos metros no salen rocas sueltas (DigTest.rollRockRow), para que haya un momento de calma para mirar.
@@ -28,35 +28,33 @@ const PARTS: Part[] = [
 /** ¿Esta fila cae en un pedazo (con un margen para que no quede una roca pegada al borde)? */
 export const inBuried = (row: number) => PARTS.some(p => row >= p.row - 3 && row <= p.row + p.rows);
 
+const AHEAD = 8;              // m por debajo del borde de la pantalla donde se arma cada pedazo: nunca aparece a la vista
+
 export class Buried {
-	private img?: Phaser.GameObjects.Image;
-	private part?: Part;
-	private felt = false;
+	private live = new Map<Part, { img: Phaser.GameObjects.Image; felt: boolean }>();
 
 	/** onReach: la punta llega al pedazo (una vez por pedazo). */
 	constructor(private scene: Phaser.Scene, private tipY: number, private onReach: () => void) {}
 
-	/** cam = px de mundo en el borde de arriba; viewH = alto visible sobre el tablero; stopRow = desde esta fila ya no salen (-1: sin límite). */
+	/**
+	 * cam = px de mundo en el borde de arriba; viewH = alto de la PANTALLA entera (a los lados del tablero también se ve
+	 * el túnel); stopRow = desde esta fila ya no salen (-1: sin límite). Puede haber dos pedazos a la vez: el que se va
+	 * por arriba y el que viene por abajo.
+	 */
 	update(cam: number, viewH: number, stopRow: number) {
-		const top = cam / T, bottom = (cam + viewH) / T;
-		const p = PARTS.find(q => q.row < bottom && q.row + q.rows > top && (stopRow < 0 || q.row + q.rows < stopRow));
-		if (p !== this.part) {
-			this.clear();
-			if (!p) return;
-			this.part = p;
-			if (!this.scene.textures.exists(p.tex)) return;
-			this.scene.textures.get(p.tex).setFilter(Phaser.Textures.FilterMode.NEAREST);
-			this.img = this.scene.add.image(GAME_W / 2, 0, p.tex).setOrigin(0.5, 0).setScale(PX).setDepth(DEPTH);
-			this.felt = p.row * T - cam < this.tipY - 4 * T;   // al retomar la partida con el pedazo ya pasado, sin temblor
+		for (const p of PARTS) {
+			const y = p.row * T - cam, o = this.live.get(p);
+			const inside = y < viewH + AHEAD * T && y + p.rows * T > 0;
+			if (!o) {
+				if (!inside || (stopRow >= 0 && p.row + p.rows >= stopRow) || !this.scene.textures.exists(p.tex)) continue;
+				this.scene.textures.get(p.tex).setFilter(Phaser.Textures.FilterMode.NEAREST);
+				const img = this.scene.add.image(GAME_W / 2, y, p.tex).setOrigin(0.5, 0).setScale(PX).setDepth(DEPTH);
+				this.live.set(p, { img, felt: y < this.tipY - 4 * T });   // al retomar con el pedazo ya pasado, sin temblor
+				continue;
+			}
+			if (!inside) { o.img.destroy(); this.live.delete(p); continue; }
+			o.img.setY(y);
+			if (!o.felt && y < this.tipY - T) { o.felt = true; this.onReach(); }
 		}
-		if (!p || !this.img) return;
-		const y = p.row * T - cam;
-		this.img.setY(y);
-		if (!this.felt && y < this.tipY - T) { this.felt = true; this.onReach(); }
-	}
-
-	private clear() {
-		this.img?.destroy();
-		this.img = undefined; this.part = undefined;
 	}
 }
