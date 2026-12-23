@@ -1811,9 +1811,11 @@ export default class DigTest extends Phaser.Scene {
 			const y = r.row * T - cam;
 			const shake = this.grinding && r === this.blockingRock() ? Phaser.Math.Between(-3, 3) : 0;
 			r.img.setPosition(r.x + shake, y);
-			r.plateImgs?.forEach((p, k) => p.setPosition(r.x + shake + (k % 2 ? 5 : -5), y + this.plateY(r, k)).setVisible(y < UI_Y - 30));
-			r.crack.setPosition(r.x + shake, y);
-			r.img.setVisible(y < UI_Y - 30); r.crack.setVisible(y < UI_Y - 30 && r.hp < r.maxHp);
+			r.plateImgs?.forEach((p, k) => p.setPosition(r.x + shake + (k % 2 ? 5 : -5), y + this.plateY(r, k)));
+			r.crack.setPosition(r.x + shake, y).setVisible(r.hp < r.maxHp);
+			// siempre visible: el tablero la tapa y sale de abajo de él. Antes se prendía al pasar UI_Y y se la veía aparecer de
+			// golpe (sobre todo jefes con el dibujo subido, topAt). Lo que queda bajo el tablero no recibe toques.
+			if (r.img.input) r.img.input.enabled = y < UI_Y - 30;
 			this.drawRockBar(r, y);
 			this.bossFx.update(r, time);
 		});
@@ -1833,7 +1835,7 @@ export default class DigTest extends Phaser.Scene {
 			const y = b.row * T + T / 2 - cam;
 			if (y < -T * 2) { b.img.destroy(); return false; }
 			b.img.setPosition(b.img.getData("x") + Math.sin(time / 300 + b.row) * 10, y)
-				.setAngle(Math.sin(time / 120 + b.row) * 12).setVisible(y < UI_Y - 40);
+				.setAngle(Math.sin(time / 120 + b.row) * 12);
 			return true;
 		});
 		this.animateBoardBugs(time);
@@ -1841,11 +1843,11 @@ export default class DigTest extends Phaser.Scene {
 		this.decor = this.decor.filter(d => {
 			const y = d.row * T - cam;
 			if (y < -150) { d.img.destroy(); return false; }
-			d.img.setY(y).setVisible(y < UI_Y - 30);
+			d.img.setY(y);
 			return true;
 		});
 		this.updateGlimpse(time, cam);
-		if (this.world === 1) this.buried.update(cam, UI_Y, this.finalRow < 0 ? -1 : this.finalRow - GLIMPSE_BEFORE - 2);
+		if (this.world === 1) this.buried.update(cam, H, this.finalRow < 0 ? -1 : this.finalRow - GLIMPSE_BEFORE - 2);
 		// primer plano lateral: no salen nuevos cerca del guardián (es más ancho que el canal)
 		this.fgDecor.update(this.depthPx, time, this.darkLevel, this.finalRow >= 0 && this.finalRow * T - this.depthPx < 2200);
 		this.worldGems = this.worldGems.filter(g => {
@@ -5433,7 +5435,7 @@ export default class DigTest extends Phaser.Scene {
 		const row = this.glimpseRow();
 		if (row < 0 || this.glimpseDone) return;
 		const y = row * T - cam;
-		if (y > UI_Y + GLIMPSE_CRACKS[0] * T) return;
+		if (y > H + (GLIMPSE_CRACKS[0] + 8) * T) return;   // se arma fuera de pantalla (H, no UI_Y: a los lados del tablero también se ve el túnel)
 		if (y + (GLIMPSE_ROWS + 1) * T < 0) { this.glimpse?.root.destroy(); this.glimpse = undefined; this.glimpseDone = true; return; }
 		const gl = this.glimpse ??= this.buildGlimpse();
 		gl.root.setY(y);
