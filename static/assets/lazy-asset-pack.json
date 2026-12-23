@@ -60,6 +60,21 @@
                 "url": "assets/jefes/dragonRoca_patas.json",
                 "type": "json",
                 "key": "rockDragonLegs"
+            },
+            {
+                "url": "assets/enterrado/cola.png",
+                "type": "image",
+                "key": "buried_tail"
+            },
+            {
+                "url": "assets/enterrado/costillas.png",
+                "type": "image",
+                "key": "buried_ribs"
+            },
+            {
+                "url": "assets/enterrado/garra.png",
+                "type": "image",
+                "key": "buried_claw"
             }
         ]
     },

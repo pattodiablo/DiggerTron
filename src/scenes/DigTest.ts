@@ -72,6 +72,7 @@ import { ForegroundDecor } from "./ForegroundDecor";
 import { setCurrentWorld } from "./LazyArt";
 import { RockBossFx, ROCK_HEART_TEX, ROCK_VOLCANO_TEX, ROCK_GOLEM_TEX, SHEET_TEX } from "./RockBoss";
 import { TunnelWalls } from "./TunnelWalls";
+import { Buried, inBuried } from "./Buried";
 import { buildWorldRocks, crackKey, pickRock, rockBits } from "./WorldRocks";
 import { buildRockSides } from "./RockSides";
 import { worldLevel, ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, planetOf, worldPow, worldSlot } from "./Eras";
@@ -1246,6 +1247,7 @@ export default class DigTest extends Phaser.Scene {
 	private world = 1;
 	private glimpse?: Glimpse;         // vistazo del mundo siguiente (en pantalla)
 	private glimpseDone = false;
+	private buried!: Buried;           // pedazos del dragón enterrado (mundo 1, Buried.ts)
 	private finalRow = -1;             // fila del jefe final invocado (-1 = aún no)
 	private exiting = false;           // atravesando el jefe / cayendo al mundo siguiente
 	private dropY = 0;                 // desplazamiento vertical del taladro (caída entre mundos)
@@ -1303,6 +1305,7 @@ export default class DigTest extends Phaser.Scene {
 		this.finalsBagged = 0;
 		if (!resume) poki.measure("world", this.world, "start");   // Poki: empezó el mundo N (partida nueva o mundo siguiente)
 		this.glimpse = undefined; this.glimpseDone = false;
+		this.buried = new Buried(this, TIP_Y, () => { this.shakeCam(420, 0.005); sfx.play("bossSummon"); });
 		this.finalRow = -1; this.exiting = false; this.dropY = 0; this.mystery = 0; this.mysteryFx = undefined;
 		this.tweens.timeScale = 1;
 		this.applyWorldTheme();
@@ -1834,6 +1837,7 @@ export default class DigTest extends Phaser.Scene {
 			return true;
 		});
 		this.updateGlimpse(time, cam);
+		if (this.world === 1) this.buried.update(cam, UI_Y, this.finalRow < 0 ? -1 : this.finalRow - GLIMPSE_BEFORE - 2);
 		// primer plano lateral: no salen nuevos cerca del guardián (es más ancho que el canal)
 		this.fgDecor.update(this.depthPx, time, this.darkLevel, this.finalRow >= 0 && this.finalRow * T - this.depthPx < 2200);
 		this.worldGems = this.worldGems.filter(g => {
@@ -5239,6 +5243,9 @@ export default class DigTest extends Phaser.Scene {
 		const red = row >= st.nextBoss && row - st.last >= 10;
 		if (!red && early && st.nextBoss - row < EARLY_BOSS_CLEAR) return { rng, decor, rock: false, red: false };
 		if (!red && (row < ROCK_FROM || row - st.last < ROCK_MIN_GAP || rng.frac() >= ROCK_CHANCE)) return { rng, decor, rock: false, red: false };
+		// pedazo del dragón enterrado: la roca suelta que tocaba no sale (calma para mirar), pero cuenta como puesta,
+		// así los jefes y las demás rocas quedan en los mismos metros de siempre
+		if (!red && this.world === 1 && inBuried(row)) { st.last = row; return { rng, decor: null, rock: false, red: false }; }
 		if (red) {
 			const nextEarly = early ? EARLY_BOSSES_W1.find(m => m > row) : undefined;
 			st.nextBoss = nextEarly ?? row + BOSS_EVERY + rng.between(-BOSS_JITTER, BOSS_JITTER);
