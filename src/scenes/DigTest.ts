@@ -239,7 +239,6 @@ const fmtMult = (t: number) => { const m = fuelSeconds(t) / (FUEL_BASE * fuelEar
 const CORE_BOX = WL ? { x: 70, y: 767 + DY, w: 128, h: 128 } : { x: 77, y: 780 + DY, w: 115, h: 115 };
 const CORE_PAD = 10;                 // margen entre la caja y su ventana
 const CORE_RING = { r: WL ? 47 : 41, t: 9 };   // anillo de nivel dentro de la ventana: radio de afuera y grosor
-const CORE_RING_SHOWS: "gema" | "motor" = "gema";   // qué marca el anillo: el nivel de la gema del núcleo (cuánto dura) o la fuerza del motor (fusiones)
 /** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
 const GS = WL ? 1.5 : 1.4;   // Pat (21 dic): tablero más ancho → gemas más grandes (antes 1.25)
 
@@ -291,6 +290,12 @@ const PEDAL_HULL_HIT = 0.0045;      // casco por cada m/s de más
 const MOTOR_DPS = 0.8;              // fuerza al moler (antes la escalaba la palanca)
 const MOTOR_AUTO = 0.5;             // las fusiones automáticas dan la mitad de fuerza
 const MOTOR_CHAIN = 0.2;            // cada eslabón de la cadena suma esto a la fuerza
+// Pat (23 dic): la gema del núcleo también da fuerza (antes solo duraba más). La fuerza al moler y al chocar sale mitad de las
+// fusiones (motorLv) y mitad de la gema: cada nivel de gema son ~10 % más. CORE_FORCE_REF es lo que el núcleo suele llevarle
+// de ventaja al motor en una partida normal (medido con bots): ahí todo queda como antes; con una gema mejor pega más, con una peor, menos.
+const CORE_FORCE = 0.5;
+const CORE_FORCE_REF = 0.2;
+const CORE_FORCE_MAX = 3;           // niveles de diferencia que cuentan como mucho (hacia arriba y hacia abajo)
 /** Partidas guardadas antes de que existiera el motor: arranca al nivel de la mejor gema que tienen (sin contar Diamantes). */
 const motorFrom = (tokens: ({ color: number } | null)[]) => tokens.reduce((m, t) => t && t.color < FINAL_GEM ? Math.max(m, t.color) : m, 0);
 // Roca blindada: placas de acero. Cada fusión arranca una; moliendo también caen, pero muy despacio.
@@ -1680,7 +1685,7 @@ export default class DigTest extends Phaser.Scene {
 				if (!this.rocks.includes(rock)) this.grinding = false;
 			}
 			if (rock && this.rocks.includes(rock) && this.depthPx >= limit - 0.5) {   // si el choque no la reventó, se muele
-				rock.dps = (rock.plates ? 1 / HARD_PLATE_S : rockDps(MOTOR_DPS, this.motorLv, boostMul)) * this.forceMul() * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
+				rock.dps = (rock.plates ? 1 / HARD_PLATE_S : rockDps(MOTOR_DPS, this.forceLv(), boostMul)) * this.forceMul() * this.overheatDmgMul() * (buffed ? BROCA_MUL : 1) * this.bitMul() * this.hullMul() * this.armorOf(rock) * this.drillArmor(rock);
 				if (buffed && Math.random() < 0.35) {
 					this.starFx.setParticleTint(MOD_INFO.broca.color);
 					this.starFx.explode(1, W / 2 + Phaser.Math.Between(-40, 40), TIP_Y - 6);
@@ -2105,6 +2110,15 @@ export default class DigTest extends Phaser.Scene {
 			this.starFx.setParticleTint(col); this.starFx.explode(10, W / 2, cy);
 			this.kickCabin(25);
 		});
+	}
+
+	/** Nivel de fuerza de la broca: el motor (fusiones) más lo que suma o resta la gema del núcleo.
+	 *  La gema final cuenta como la anterior: su destino es el láser. */
+	private forceLv() {
+		const c = this.tokens[CORE];
+		if (!c) return this.motorLv;
+		const d = Math.min(c.color, FINAL_GEM - 1) - this.motorLv - CORE_FORCE_REF;
+		return Math.max(0, this.motorLv + CORE_FORCE * Phaser.Math.Clamp(d, -CORE_FORCE_MAX, CORE_FORCE_MAX));
 	}
 
 	/** Velocidad del pedal ahora mismo, en m/s. */
@@ -3127,7 +3141,7 @@ export default class DigTest extends Phaser.Scene {
 	private updateCoreRing() {
 		const t = this.tokens[CORE];
 		if (t && this.hiddenSlots.has(CORE)) return;   // la energía nueva todavía viene en camino
-		const lv = !t ? -1 : CORE_RING_SHOWS === "motor" ? Math.floor(this.motorShown) : t.color;
+		const lv = t ? t.color : -1;
 		if (lv === this.coreRingLv) return;
 		const up = this.coreRingTop >= 0 && lv > this.coreRingTop;
 		this.coreRingLv = lv;
@@ -7084,10 +7098,10 @@ export default class DigTest extends Phaser.Scene {
 	private rockImpact(r: Rock, speed: number) {
 		const mps = speed;   // velocidad real del pedal: solo cuenta para el golpe al casco
 		// la fuerza del choque la da el motor; ir rápido ayuda un poco
-		speed = 3.25 * corePower(this.motorLv) * (0.65 + 0.35 * this.pedalV) * this.overheatDmgMul() * Math.sqrt(this.forceMul());
+		speed = 3.25 * corePower(this.forceLv()) * (0.65 + 0.35 * this.pedalV) * this.overheatDmgMul() * Math.sqrt(this.forceMul());
 		r.touched = true;
 		if (r.plates) return this.hardBounce(r, mps);
-		const gem = Math.sqrt(rockPower(this.motorLv));
+		const gem = Math.sqrt(rockPower(this.forceLv()));
 		let dmg = ROCK_IMPACT * Math.pow(Math.max(0, speed), ROCK_IMPACT_EXP) * gem * (this.boostMs > 0 ? 1.3 : 1) * eraPower() * this.bitMul() * this.hullMul() * this.armorOf(r) * this.drillArmor(r);
 		const crit = speed > 1 && Math.random() < this.critChance(speed);
 		if (crit) dmg *= CRIT_MUL;
