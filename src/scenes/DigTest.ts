@@ -79,7 +79,7 @@ import { worldLevel, ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, pla
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
-import { BUG_GEM, BUG_PX, BUG_TEX, Cannons, CANNON_LAST_WORLD, popShell, type Carried } from "./Cannons";
+import { BUG_GEM, BUG_PX, BUG_TEX, Cannons, CANNON_LAST_WORLD, popShell, type BossMark, type Carried } from "./Cannons";
 import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
@@ -3281,6 +3281,7 @@ export default class DigTest extends Phaser.Scene {
 			level: () => mergeLevel(this.coreRingN).lv,
 			seat: () => ({ x: this.coreGlow.x, y: this.coreGlow.y }),
 			danger: () => Phaser.Math.Clamp((this.depthPx / T - BUG_CALM_M) / (BUG_FULL_M - BUG_CALM_M), 0, 1),
+			boss: () => this.cannonBoss(),
 			bite: n => this.damageHull(n),
 			spark: (x, y, n) => this.sparkFx.explode(n, x, y),
 			burst: (x, y) => this.emitters[bandIndexForRow(Math.floor(this.depthPx / T))].explode(10, x, y),
@@ -3295,6 +3296,21 @@ export default class DigTest extends Phaser.Scene {
 		if (!this.cannons.on || this.exiting || this.towing) return;
 		const s = this.slotRect(slot), col = lvColor(type), chain = this.chainLeft > 0 ? this.chainN + 1 : 1;
 		this.energyStreak(s.cx, s.cy, this.drill.x, this.drill.y + this.coreGlow.y, col, 0.6, 260, () => this.cannons.charge(gemStep(type), chain));
+	}
+
+	/** El jefe que el cañón alcanza: el que está por tocar la broca. Le pega al cuerpo, a los lados de la punta. */
+	private cannonBoss(): BossMark | null {
+		const r = this.blockingRock();
+		if (!r || !r.red || r.plates || this.laserDive || r.img.y > TIP_Y + BUG_WAKE) return null;
+		return {
+			x: r.x + (Math.floor(this.time.now / 700) % 2 ? 1 : -1) * r.img.displayWidth * 0.2, y: Math.min(r.img.y + r.img.displayHeight * 0.35, UI_Y - 40),
+			hit: (frac, x, y, big) => {
+				if (!this.rocks.includes(r) || r.hp <= 0 || r.plates) return;
+				r.hp -= r.maxHp * frac * this.armorOf(r);
+				this.sparkFx.explode(big ? 5 : 2, x, y);
+				this.afterRockDamage(r);
+			}
+		};
 	}
 
 	private updateCannons(time: number, dt: number, moving: boolean) {

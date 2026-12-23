@@ -5,7 +5,7 @@ import { sfx } from "./Sfx";
  * Cañón del vehículo y bichos de gema (Pat, 23 dic: "lógica Diablo": dispara solo, eliminar bichos da
  * experiencia y con el nivel el vehículo queda cada vez más armado; "para conseguir las gemas hay que eliminar a los bichos").
  *
- * · UN cañón, al centro y desde el inicio (Pat, 23 dic); crece con el nivel. Apunta y dispara solo. Cada FUSIÓN le carga tiros potentes (más con gemas altas y cadenas);
+ * · UN cañón, al centro y desde el inicio (Pat, 23 dic); mejora con cada nivel (gunAt). Apunta y dispara solo, a los bichos y, si no hay, al jefe. Cada FUSIÓN le carga tiros potentes (más con gemas altas y cadenas);
  *   si no hay bichos a la vista la carga se guarda (el rayo del medio queda encendido) para los próximos.
  * · Las gemas del túnel vienen DENTRO de bichos hechos de gema. Al acercarse el taladro saltan de la tierra y vuelan
  *   al vehículo; al destruirlos sueltan su gema, que va al tablero como siempre. Hay los mismos bichos que gemas había:
@@ -16,24 +16,34 @@ import { sfx } from "./Sfx";
  * del color de la gema, que se dibuja encima en el centro) se usan esas.
  */
 export const BUG_TEX = "gemBug";
-const SHOT_TEX = "cannonShot";
+const SHOT_TEX = "cannonShot", GOLD_TEX = "cannonShotGold";
 // Arte de Pat (arte/exportar_canon_laser.py): el cañón mirando hacia abajo y, aparte, el rayo del medio.
 const GUN_TEX = "cannonGun", RAY_TEX = "cannonRay";
 const GUN_PIVOT = 0.216, GUN_SEAT_Y = 10;           // dónde gira (fracción de su alto) y px bajo el centro del aro, según el montaje de Pat
+const GUN_BORE = 17;                               // px del centro a cada una de sus dos bocas
 const GUN_REACH = 180, GUN_SWING = 0.95;           // px del giro a la punta; cuánto gira a cada lado (rad)
 export const BUG_PX = 3, BUG_GEM = 0.56;           // escala del bicho y de la gema que lleva adentro
 const PX = BUG_PX;                                     // píxel del arte, igual que el vehículo
 
 export const CANNON_LAST_WORLD = 1;               // PRUEBA: solo en el mundo 1 (subir para llevarlo al resto)
-/** Nivel del jugador con el que el cañón crece (es siempre el mismo, uno solo y al centro). */
-export const CANNON_LEVELS = [1, 6, 12, 20];
-/** Cada etapa: tamaño, s entre tiros y fuerza del tiro. */
-const TIERS = [
-	{ size: 1, fire: 0.6, dmg: 1 },
-	{ size: 1.04, fire: 0.44, dmg: 1 },
-	{ size: 1.08, fire: 0.32, dmg: 2 },
-	{ size: 1.12, fire: 0.22, dmg: 2 },
-];
+/**
+ * El cañón mejora con CADA nivel del jugador (Pat, 23 dic): dispara más seguido y los tiros de las fusiones pegan más.
+ * Cada GUN_STEP niveles da un salto que se ve: 10 dos rayos a la vez, 20 rayos gruesos, 30 atraviesan, 40 tres rayos,
+ * 50 estallan y alcanzan a los de al lado, 60 rayos dorados.
+ */
+const GUN_STEP = 10;
+const FIRE_S = 0.6, FIRE_PER_LV = 0.045;           // s entre tiros en Lv 1; cuánto más seguido por nivel (Lv 60: ×3,6)
+const HOT_PER_LV = 0.015;                          // cuánto más pegan por nivel los tiros que cargan las fusiones
+// A los jefes, por disparo (fracción de su vida, antes de su blindaje). Los de fusión pegan mucho más: fusionar sigue mandando.
+const BOSS_SHOT = 0.0008, BOSS_HOT = 0.003;
+const gunAt = (lv: number) => {
+	const step = Math.min(6, Math.floor(lv / GUN_STEP));
+	return {
+		step, fire: FIRE_S / (1 + FIRE_PER_LV * (lv - 1)), hot: 1 + HOT_PER_LV * (lv - 1), size: 1 + 0.025 * step,
+		beams: step >= 4 ? 3 : step >= 1 ? 2 : 1, thick: step >= 2 ? 1.5 : 1, dmg: step >= 2 ? 2 : 1,
+		pierce: step >= 3, burst: step >= 5, tex: step >= 6 ? GOLD_TEX : SHOT_TEX,
+	};
+};
 
 const BUG_MAX = 6, BUG_MAX_CALM = 2;              // a la vez en pantalla (rendimiento); el 2.º, al empezar el mundo
 const BUG_SPEED: [number, number] = [190, 250];   // px/s al trepar por el costado (cerca del casco frenan)
@@ -41,6 +51,7 @@ const BUG_TOUGH = 0.25;                           // probabilidad de aguantar un
 const BITE = 0.0018;                              // casco/s por bicho pegado (× Blindaje)
 const FIRE_HOT_S = 0.1;                           // s entre tiros potentes: salen en ráfaga
 const SHOT_V = 1300;                              // px/s
+const SHOT_PASS = 260, BURST_R = 95;              // px que sigue de largo el rayo que atraviesa; radio del estallido
 const HOT_MAX = 12;                               // tiros potentes guardados como máximo
 const SHOT_COLOR = 0xff4fd8;                      // rosado del mega láser: los tiros son rayos alargados (Pat, 23 dic)
 
@@ -53,9 +64,14 @@ interface CaveBug {
 interface Cannon {
 	root: Phaser.GameObjects.Container; gun: Phaser.GameObjects.Container;
 	ray: Phaser.GameObjects.Image; aura: Phaser.GameObjects.Image; muzzle: Phaser.GameObjects.Image;
-	tier: number; wait: number; kick: number; power: number; flash: number;
+	step: number; side: number; wait: number; kick: number; power: number; flash: number;
 }
-interface Shot { img: Phaser.GameObjects.Image; to: CaveBug; dmg: number; live: boolean; }
+/** Un jefe al alcance: dónde pegarle. */
+export interface BossMark { x: number; y: number; hit: (frac: number, x: number, y: number, big: boolean) => void; }
+interface Shot {
+	img: Phaser.GameObjects.Image; to: CaveBug | null; boss: BossMark | null; dx: number; dmg: number; big: boolean; live: boolean;
+	pass: number; seen: CaveBug[];                   // px que le quedan de largo tras atravesar, y a quiénes ya les pegó
+}
 
 export interface RaidHost {
 	/** Borde de arriba del vehículo y su centro, en pantalla. */
@@ -65,6 +81,8 @@ export interface RaidHost {
 	seat: () => { x: number; y: number };
 	/** 0 al empezar el mundo … 1: cuántos bichos vuelan a la vez y cuánto muerden. */
 	danger: () => number;
+	/** El jefe que el cañón puede alcanzar ahora, si hay. */
+	boss: () => BossMark | null;
 	bite: (amount: number) => void;
 	/** Murió un bicho: su gema va al tablero, experiencia y estallido. */
 	killed: (gem: Carried, x: number, y: number) => void;
@@ -93,32 +111,34 @@ export class Cannons {
 	/** Pone el cañón en el centro del vehículo, donde estaba el ojo de buey. */
 	mount() {
 		if (this.cannon) return;
-		const s = this.scene, tier = this.tierNow();
+		const s = this.scene, { step, size } = gunAt(this.host.level());
 		const art = (key: string) => s.add.image(0, 0, key).setOrigin(0.5, GUN_PIVOT);
 		const light = (y: number) => s.add.image(0, y, "softGlow").setBlendMode(Phaser.BlendModes.ADD).setTint(SHOT_COLOR).setAlpha(0);
 		const ray = art(RAY_TEX), aura = light(GUN_REACH * 0.5), muzzle = light(GUN_REACH);
 		aura.setDisplaySize(90, 260);
 		const gun = s.add.container(0, 0, [art(GUN_TEX), ray, aura, muzzle]);
-		const root = s.add.container(0, 0, [gun]).setScale(TIERS[tier].size);
+		const root = s.add.container(0, 0, [gun]).setScale(size);
 		this.rigBox.add(root);
-		this.cannon = { root, gun, ray, aura, muzzle, tier, wait: 0.3, kick: 0, power: 0, flash: 0 };
+		this.cannon = { root, gun, ray, aura, muzzle, step, side: 1, wait: 0.3, kick: 0, power: 0, flash: 0 };
 	}
 
-	private tierNow() {
-		const lv = this.host.level();
-		return Math.max(0, CANNON_LEVELS.filter(l => lv >= l).length - 1);
-	}
-
-	/** Subió de nivel: quizás el cañón crece. */
+	/** Subió de nivel: el cañón late; en los saltos (cada GUN_STEP niveles), con todo. */
 	levelUp() {
-		const c = this.cannon, tier = this.tierNow();
-		if (!c || tier <= c.tier) return;
-		c.tier = tier;
+		const c = this.cannon;
+		if (!c) return;
+		const { step, size } = gunAt(this.host.level());
+		c.flash = 1;
+		if (step <= c.step) {
+			this.scene.tweens.killTweensOf(c.root);
+			this.scene.tweens.add({ targets: c.root, scale: { from: size * 1.12, to: size }, duration: 260, ease: "Quad.easeOut" });
+			return;
+		}
+		c.step = step;
 		const s = this.scene;
 		sfx.play("cannonGet");
 		this.host.spark(this.rigBox.x + c.root.x, this.rigBox.y + c.root.y, 14);
 		s.tweens.killTweensOf(c.root);
-		s.tweens.add({ targets: c.root, scale: { from: TIERS[tier].size * 1.35, to: TIERS[tier].size }, duration: 420, ease: "Bounce.easeOut" });
+		s.tweens.add({ targets: c.root, scale: { from: size * 1.35, to: size }, duration: 420, ease: "Bounce.easeOut" });
 		const ring = s.add.circle(c.root.x, c.root.y, 36).setStrokeStyle(6, 0xffd23f, 1).setBlendMode(Phaser.BlendModes.ADD);
 		this.rigBox.add(ring);
 		s.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 480, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
@@ -189,52 +209,85 @@ export class Cannons {
 	}
 
 	private updateCannon(dt: number, time: number, armed: boolean) {
-		const c = this.cannon!, tier = TIERS[c.tier], at = this.host.seat(), down = Math.PI / 2;
+		const c = this.cannon!, g = gunAt(this.host.level()), at = this.host.seat(), down = Math.PI / 2;
 		c.root.setPosition(at.x, at.y + GUN_SEAT_Y);
 		const x = this.rigBox.x + c.root.x, y = this.rigBox.y + c.root.y;
 		c.wait -= dt;
 		c.kick = Math.max(0, c.kick - dt * 8);
 		c.flash = Math.max(0, c.flash - dt * 2.5);
-		const b = this.target(x, y);
+		// primero los bichos (traen la gema); si no hay, el jefe
+		const b = this.target(x, y), boss = b ? null : this.host.boss(), aim = b ? b.img : boss;
 		// `rotation` 0 = hacia la broca; sin blanco vigila de lado a lado
-		const want = b ? Phaser.Math.Clamp(Phaser.Math.Angle.Wrap(Math.atan2(b.img.y - y, b.img.x - x) - down), -GUN_SWING, GUN_SWING) : Math.sin(time / 1100) * 0.12;
-		c.gun.rotation = Phaser.Math.Angle.RotateTo(c.gun.rotation, want, dt * (b ? 11 : 1.5));
-		const cos = Math.cos(c.gun.rotation + down), sin = Math.sin(c.gun.rotation + down), tip = GUN_REACH * tier.size;
+		const want = aim ? Phaser.Math.Clamp(Phaser.Math.Angle.Wrap(Math.atan2(aim.y - y, aim.x - x) - down), -GUN_SWING, GUN_SWING) : Math.sin(time / 1100) * 0.12;
+		c.gun.rotation = Phaser.Math.Angle.RotateTo(c.gun.rotation, want, dt * (aim ? 11 : 1.5));
+		const cos = Math.cos(c.gun.rotation + down), sin = Math.sin(c.gun.rotation + down), tip = GUN_REACH * g.size;
 		c.gun.setPosition(-cos * c.kick * 9, -sin * c.kick * 9);
 		// el rayo del medio muestra la carga: cada fusión lo enciende y los tiros potentes la van gastando
 		c.power += (this.hot.length / HOT_MAX - c.power) * Math.min(1, dt * 8);
 		const lit = Math.min(1, c.power * 0.9 + c.flash * 0.6);
 		c.ray.setAlpha(Math.min(1, 0.55 + 0.45 * lit + 0.05 * Math.sin(time / 70)));
 		c.aura.setAlpha(lit * (0.6 + 0.12 * Math.sin(time / 60)));
-		c.muzzle.setScale(1 + 0.6 * lit).setAlpha(Math.max(c.kick, lit * 0.5));
-		if (!b || !armed) return;
+		c.muzzle.setScale(1 + 0.6 * lit + 0.1 * g.step).setAlpha(Math.max(c.kick, lit * 0.5));
+		if (!aim || !armed) return;
 		if (this.hot.length && c.wait > FIRE_HOT_S) c.wait = FIRE_HOT_S;
 		if (c.wait > 0 || Math.abs(want - c.gun.rotation) > 0.2) return;
-		const power = this.hot.shift();
-		c.wait = power ? FIRE_HOT_S : tier.fire;
+		const power = this.hot.shift(), big = !!power, dmg = power ?? g.dmg;
+		c.wait = big ? FIRE_HOT_S : g.fire;
 		c.kick = 1;
-		this.fire(x + cos * tip, y + sin * tip, b, power ?? tier.dmg, !!power);
-	}
-
-	private fire(x: number, y: number, to: CaveBug, dmg: number, big: boolean) {
-		let s = this.shots.find(q => !q.live);
-		if (!s) { s = { img: this.scene.add.image(0, 0, SHOT_TEX).setDepth(10.8).setOrigin(0.8, 0.5), to, dmg, live: true }; this.shots.push(s); }
-		s.to = to; s.dmg = dmg; s.live = true;
-		to.aimed += dmg;
-		s.img.setPosition(x, y).setScale(big ? PX * 1.35 : PX, big ? PX * 1.6 : PX).setVisible(true).setRotation(Math.atan2(to.img.y - y, to.img.x - x));
-		this.host.spark(x, y, big ? 3 : 1);
+		// un rayo: sale de una boca y de la otra por turnos; dos: de las dos a la vez; tres: además por el medio
+		c.side = -c.side;
+		for (let k = 0; k < g.beams; k++) {
+			const off = (k === 2 ? 0 : k === 1 ? -c.side : c.side) * GUN_BORE * g.size;
+			const to = b ? (k ? this.target(x, y) ?? b : b) : null;   // con varios rayos, cada uno busca su bicho
+			this.fire(x + cos * tip - sin * off, y + sin * tip + cos * off, to, boss, off, boss ? (big ? BOSS_HOT * dmg * g.hot : BOSS_SHOT) / g.beams : dmg, big, g.thick, g.tex);
+		}
+		this.host.spark(x + cos * tip, y + sin * tip, big ? 3 : 1);
 		sfx.play(big ? "cannonBig" : "cannon");
 	}
 
+	private fire(x: number, y: number, to: CaveBug | null, boss: BossMark | null, dx: number, dmg: number, big: boolean, thick: number, tex: string) {
+		let s = this.shots.find(q => !q.live);
+		if (!s) { s = { img: this.scene.add.image(0, 0, tex).setDepth(10.8).setOrigin(0.8, 0.5), to, boss, dx, dmg, big, live: true, pass: 0, seen: [] }; this.shots.push(s); }
+		Object.assign(s, { to, boss, dx, dmg, big, live: true, pass: 0, seen: [] });
+		if (to) to.aimed += dmg;
+		const tx = to ? to.img.x : boss!.x + dx, ty = to ? to.img.y : boss!.y;
+		s.img.setTexture(tex).setPosition(x, y).setScale(big ? PX * 1.35 : PX, PX * thick * (big ? 1.6 : 1)).setVisible(true).setRotation(Math.atan2(ty - y, tx - x));
+	}
+
 	private updateShots(dt: number) {
+		if (!this.shots.some(s => s.live)) return;
+		const g = gunAt(this.host.level()), v = SHOT_V * dt;
 		for (const s of this.shots) {
 			if (!s.live) continue;
+			const img = s.img;
+			if (s.pass > 0) {   // ya atravesó a su blanco: sigue derecho y les pega a los que encuentre
+				s.pass -= v;
+				img.x += Math.cos(img.rotation) * v; img.y += Math.sin(img.rotation) * v;
+				for (const b of [...this.bugs]) if (!s.seen.includes(b) && Math.hypot(b.img.x - img.x, b.img.y - img.y) < 36) { s.seen.push(b); this.hurt(b, s.dmg); }
+				if (s.pass <= 0) this.endShot(s);
+				continue;
+			}
 			const b = s.to;
-			if (!this.bugs.includes(b)) { s.live = false; s.img.setVisible(false); continue; }
-			const dx = b.img.x - s.img.x, dy = b.img.y - s.img.y, d = Math.hypot(dx, dy), v = SHOT_V * dt;
-			if (d <= v + 14) { s.live = false; s.img.setVisible(false); b.aimed -= s.dmg; this.hurt(b, s.dmg); continue; }
-			s.img.setPosition(s.img.x + dx / d * v, s.img.y + dy / d * v).setRotation(Math.atan2(dy, dx));
+			if (b && !this.bugs.includes(b)) { if (g.pierce) { s.seen.push(b); s.pass = SHOT_PASS; } else this.endShot(s); continue; }
+			const tx = b ? b.img.x : s.boss!.x + s.dx, ty = b ? b.img.y : s.boss!.y;
+			const dx = tx - img.x, dy = ty - img.y, d = Math.hypot(dx, dy);
+			if (d > v + 14) { img.setPosition(img.x + dx / d * v, img.y + dy / d * v).setRotation(Math.atan2(dy, dx)); continue; }
+			if (!b) { this.endShot(s); s.boss!.hit(s.dmg, tx, ty, s.big); continue; }
+			b.aimed -= s.dmg;
+			if (g.burst) this.burstAt(b);
+			this.hurt(b, s.dmg);
+			if (g.pierce) { s.seen.push(b); s.pass = SHOT_PASS; } else this.endShot(s);
 		}
+	}
+
+	private endShot(s: Shot) { s.live = false; s.img.setVisible(false); }
+
+	/** El rayo estalla: también les pega a los bichos de al lado. */
+	private burstAt(b: CaveBug) {
+		const { x, y } = b.img;
+		const ring = this.scene.add.circle(x, y, BURST_R * 0.4).setStrokeStyle(5, SHOT_COLOR, 0.9).setDepth(10.8).setBlendMode(Phaser.BlendModes.ADD);
+		this.scene.tweens.add({ targets: ring, scale: 2.5, alpha: 0, duration: 220, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+		for (const o of [...this.bugs]) if (o !== b && Math.hypot(o.img.x - x, o.img.y - y) < BURST_R) this.hurt(o, 1);
 	}
 
 	private hurt(b: CaveBug, dmg: number) {
@@ -279,13 +332,15 @@ function buildTextures(scene: Phaser.Scene) {
 		tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
 	};
 	for (const f of [0, 1]) buildBug(scene, BUG_TEX + f, f);
-	make(SHOT_TEX, [
+	const ray = [
 		"......pppppppppppppppppppppppp..",
 		"..ppppPPPPPPPPPPPPPPPPPPPPPPPPp.",
 		"ppPPPPlllllllwwwwwwwwwwwwwwwwlPp",
 		"..ppppPPPPPPPPPPPPPPPPPPPPPPPPp.",
 		"......pppppppppppppppppppppppp..",
-	], { p: "rgba(255,79,216,0.45)", P: "#ff4fd8", l: "#ffc4f4", w: "#ffffff" });
+	];
+	make(SHOT_TEX, ray, { p: "rgba(255,79,216,0.45)", P: "#ff4fd8", l: "#ffc4f4", w: "#ffffff" });
+	make(GOLD_TEX, ray, { p: "rgba(255,79,216,0.6)", P: "#ffc62e", l: "#fff0a8", w: "#ffffff" });
 }
 
 /** Bicho tallado en cristal, en grises para teñirlo: alas, cuernos, ojos, patas y la panza hueca donde va la gema. */
