@@ -47,6 +47,16 @@
                 "key": "hullDamage"
             },
             {
+                "url": "assets/vehiculo/canon.png",
+                "type": "image",
+                "key": "cannonGun"
+            },
+            {
+                "url": "assets/vehiculo/canon_rayo.png",
+                "type": "image",
+                "key": "cannonRay"
+            },
+            {
                 "url": "assets/repair_gem.png",
                 "type": "image",
                 "key": "repairGemArt"

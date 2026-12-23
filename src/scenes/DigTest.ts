@@ -3278,7 +3278,6 @@ export default class DigTest extends Phaser.Scene {
 			rig: () => ({ x: this.drill.x, top: this.drill.y + this.rigBase.y }),
 			level: () => mergeLevel(this.coreRingN).lv,
 			seat: () => ({ x: this.coreGlow.x, y: this.coreGlow.y }),
-			fuel: () => { const c = this.tokens[CORE]; return c ? GEM_TYPES[c.color].color : 0x4a4f5a; },
 			danger: () => Phaser.Math.Clamp((this.depthPx / T - BUG_CALM_M) / (BUG_FULL_M - BUG_CALM_M), 0, 1),
 			bite: n => this.damageHull(n),
 			spark: (x, y, n) => this.sparkFx.explode(n, x, y),
