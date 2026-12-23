@@ -134,11 +134,13 @@ export interface SaveData {
 	/** Pat (21 dic): los colores son gratis pero se abren de a uno: true = ya abriste uno en esta visita al taller
 	 *  (se libera al volver a excavar). */
 	paintWait: boolean;
+	/** Fusiones logradas en total: dan el nivel del anillo del núcleo (DigTest.mergeLevel). */
+	merges: number;
 }
 
 const fresh = (): SaveData => ({
 	coins: 0, hull: 1, lv: { power: 0, tank: 0, heat: 0, luck: 0 },
-	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"], paintWait: false,
+	bit: "acero", paint: "amarillo", ownedBits: ["acero"], ownedPaints: ["amarillo"], paintWait: false, merges: 0,
 });
 
 let data: SaveData = load();
@@ -162,6 +164,7 @@ function load(): SaveData {
 		if (s.bit && d.ownedBits.includes(s.bit)) d.bit = s.bit;
 		if (s.paint && d.ownedPaints.includes(s.paint)) d.paint = s.paint;
 		d.paintWait = s.paintWait === true;
+		if (typeof s.merges === "number" && s.merges >= 0 && Number.isFinite(s.merges)) d.merges = Math.floor(s.merges);
 	} catch { /* guardado corrupto o sin localStorage: se empieza de cero */ }
 	return d;
 }
@@ -192,6 +195,8 @@ export const save = {
 		v = Phaser.Math.Clamp(v, 0, 1);
 		if (Math.abs(v - data.hull) > 1e-4) { data.hull = v; dirty = true; }
 	},
+	/** Una fusión más. Se escribe junto con las monedas. */
+	addMerge() { data.merges++; dirty = true; },
 	repairPrice: (world: number) => Math.round(HULL_PRICE_BASE * Math.pow(HULL_PRICE_GROW, Math.max(0, econPow(world)))),
 	/** Un toque del botón de reparar: +HULL_REPAIR_STEP por repairPrice monedas. false si está lleno o no alcanza. */
 	repairHull(world: number): boolean {

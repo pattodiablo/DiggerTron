@@ -239,6 +239,15 @@ const fmtMult = (t: number) => { const m = fuelSeconds(t) / (FUEL_BASE * fuelEar
 const CORE_BOX = WL ? { x: 70, y: 767 + DY, w: 128, h: 128 } : { x: 77, y: 780 + DY, w: 115, h: 115 };
 const CORE_PAD = 10;                 // margen entre la caja y su ventana
 const CORE_RING = { r: WL ? 47 : 41, t: 9 };   // anillo de nivel dentro de la ventana: radio de afuera y grosor
+// Nivel del jugador (Pat, 23 dic): sube con las fusiones que logra, también las de la ruleta (no las que hace el juego solo
+// cuando nadie toca). Cada fusión enciende un segmento del anillo; al completarlo sube de nivel. Los primeros son cortos.
+const MERGE_LV_FIRST = 5, MERGE_LV_STEP = 3, MERGE_LV_MAX = 20;   // fusiones para el 1.er nivel, cuántas más pide cada uno, y tope
+/** Nivel con n fusiones: número, cuántas van hacia el siguiente y cuántas pide. */
+const mergeLevel = (n: number) => {
+	let lv = 1, need = MERGE_LV_FIRST;
+	while (n >= need) { n -= need; lv++; need = Math.min(MERGE_LV_MAX, need + MERGE_LV_STEP); }
+	return { lv, done: n, need };
+};
 /** Escala de las gemas en los casilleros (WL: casilleros más grandes). */
 const GS = WL ? 1.5 : 1.4;   // Pat (21 dic): tablero más ancho → gemas más grandes (antes 1.25)
 
@@ -1032,12 +1041,10 @@ export default class DigTest extends Phaser.Scene {
 	private coreGlassShine!: Phaser.GameObjects.Graphics; // destello del vidrio (tink / al pasar una gema)
 	private coreGlassHover = false;
 	private slotSil: Phaser.GameObjects.Image[] = [];   // siluetas brillantes de las gemas iguales al arrastrar
-	private coreLabel!: Phaser.GameObjects.Text;         // "NÚCLEO vacío"
-	private coreRing!: Phaser.GameObjects.Container;     // anillo con el nivel de la gema que da la energía
+	private coreRing!: Phaser.GameObjects.Container;     // anillo con el nivel del jugador (fusiones hechas)
 	private coreRingG!: Phaser.GameObjects.Graphics;
 	private coreRingText!: Phaser.GameObjects.Text;
-	private coreRingLv = -1;                             // nivel mostrado (-1 = sin anillo)
-	private coreRingTop = -1;                            // último nivel que mostró, para festejar solo si sube
+	private coreRingN = 0;                               // fusiones que muestra (suben cuando llega la estela de cada una)
 	private coreShade!: Phaser.GameObjects.Rectangle;   // arrastrando: el núcleo se ve cerrado (más oscuro)
 	private trickleMs = 0;                               // estelas que anuncian la próxima gema del núcleo
 	private streakSide = 1;
@@ -3197,54 +3204,61 @@ export default class DigTest extends Phaser.Scene {
 		this.coreGlassShine = s;
 	}
 
-	/** Anillo de nivel del núcleo (idea de Pat, 23 dic: no se entendía el nivel de la gema que lleva dentro): un segmento
-	 *  por nivel, encendidos hasta el actual, y "Lv N" en el centro. Se ve el líquido por dentro. La gema no se
-	 *  muestra: con ella a la vista, los jugadores querían cambiarla. */
+	/** Anillo de nivel sobre el núcleo (ideas de Pat, 23 dic): un segmento por fusión hasta el siguiente nivel y "Lv N"
+	 *  en el centro. El líquido se ve por dentro. La gema del núcleo no se muestra: a la vista, querían cambiarla. */
 	private buildCoreRing() {
 		const r = this.slotRect(CORE);
-		this.coreLabel = this.add.text(r.cx, r.cy, "", {
-			fontFamily: FONT, fontStyle: "bold", fontSize: fs(16), color: "#ffffff", align: "center",
-			stroke: "#0a0e14", strokeThickness: 4
-		}).setOrigin(0.5).setDepth(32.8);
 		this.coreRingG = this.add.graphics();
 		const txt = (y: number, size: number, str: string) => this.add.text(0, y, str, {
 			fontFamily: LV_FONT, fontStyle: "bold", fontSize: size, color: "#ffffff", stroke: "#0a0e14", strokeThickness: 5
 		}).setOrigin(0.5);
 		this.coreRingText = txt(8, WL ? 34 : 30, "");
-		this.coreRing = this.add.container(r.cx, r.cy, [this.coreRingG, txt(WL ? -19 : -17, WL ? 17 : 15, "Lv"), this.coreRingText])
-			.setDepth(32.65).setVisible(false);
-		this.coreRingLv = this.coreRingTop = -1;
+		this.coreRing = this.add.container(r.cx, r.cy, [this.coreRingG, txt(WL ? -19 : -17, WL ? 17 : 15, "Lv"), this.coreRingText]).setDepth(32.65);
+		this.coreRingN = save.get().merges;
+		this.drawCoreRing();
 	}
 
-	/** Enciende en el anillo los segmentos del nivel del núcleo; si subió, salta con un destello. */
-	private updateCoreRing() {
-		const t = this.tokens[CORE];
-		if (t && this.hiddenSlots.has(CORE)) return;   // la energía nueva todavía viene en camino
-		const lv = t ? t.color : -1;
-		if (lv === this.coreRingLv) return;
-		const up = this.coreRingTop >= 0 && lv > this.coreRingTop;
-		this.coreRingLv = lv;
-		this.coreRing.setVisible(lv >= 0);
-		if (lv < 0) return;
-		this.coreRingTop = lv;
-		const g = this.coreRingG, N = GEM_TYPES.length, rm = CORE_RING.r - CORE_RING.t / 2;
+	private drawCoreRing() {
+		const { lv, done, need } = mergeLevel(this.coreRingN);
+		const g = this.coreRingG, rm = CORE_RING.r - CORE_RING.t / 2;
 		const arc = (a0: number, a1: number, w: number, c: number) => {
 			g.lineStyle(w, c, 1); g.beginPath(); g.arc(0, 0, rm, a0, a1); g.strokePath();
 		};
 		g.clear();
 		arc(0, Math.PI * 2, CORE_RING.t + 5, 0x0a0e14);
-		const step = Math.PI * 2 / N, gap = 0.055;   // empieza arriba y gira como un reloj
-		for (let k = 0; k < N; k++)
-			arc(-Math.PI / 2 + k * step + gap, -Math.PI / 2 + (k + 1) * step - gap, CORE_RING.t, k <= lv ? lvColor(k) : 0x353c46);
-		this.coreRingText.setText(String(lv + 1));
-		if (!up) return;
-		this.tweens.killTweensOf(this.coreRing);
-		this.coreRing.setScale(1);
-		this.tweens.add({ targets: this.coreRing, scale: 1.3, duration: 150, yoyo: true, ease: "Quad.easeOut", onComplete: () => this.coreRing.setScale(1) });
-		const fl = this.add.circle(this.coreRing.x, this.coreRing.y, rm).setStrokeStyle(CORE_RING.t, 0xffffff, 1).setDepth(33.7).setBlendMode(Phaser.BlendModes.ADD);
-		this.tweens.add({ targets: fl, scale: 1.5, alpha: 0, duration: 450, ease: "Cubic.easeOut", onComplete: () => fl.destroy() });
-		this.sparkles.setParticleTint(lvColor(lv));
-		this.sparkles.explode(12, this.coreRing.x, this.coreRing.y);
+		const step = Math.PI * 2 / need, gap = 0.055;   // empieza arriba y gira como un reloj
+		for (let k = 0; k < need; k++)
+			arc(-Math.PI / 2 + k * step + gap, -Math.PI / 2 + (k + 1) * step - gap, CORE_RING.t,
+				k < done ? lvColor(Math.round(k * (GEM_TYPES.length - 1) / (need - 1))) : 0x353c46);
+		this.coreRingText.setText(String(lv)).setFontSize((WL ? 34 : 30) * (lv > 99 ? 0.75 : 1));
+	}
+
+	/** Una fusión del jugador (o de la ruleta): se guarda y una estela de luz va de la gema al anillo a encender su segmento. */
+	private countMergeLevel(slot: number, type: number) {
+		save.addMerge();
+		const a = this.slotRect(slot), b = this.slotRect(CORE);
+		this.energyStreak(a.cx, a.cy, b.cx, b.cy, lvColor(type), 0.6, 380, () => {
+			const was = mergeLevel(this.coreRingN).lv;
+			this.coreRingN++;
+			const up = mergeLevel(this.coreRingN).lv > was;
+			this.drawCoreRing();
+			this.tweens.killTweensOf(this.coreRing);
+			this.coreRing.setScale(1);
+			this.tweens.add({ targets: this.coreRing, scale: up ? 1.4 : 1.08, duration: up ? 170 : 80, yoyo: true, ease: "Quad.easeOut", onComplete: () => this.coreRing.setScale(1) });
+			if (up) this.levelUpFx();
+		});
+	}
+
+	/** Subió de nivel: destello del anillo y chispas. */
+	private levelUpFx() {
+		const { x, y } = this.coreRing, rm = CORE_RING.r - CORE_RING.t / 2;
+		sfx.play("modSpawn");
+		for (const [delay, color] of [[0, 0xffffff], [110, 0xffd23f]]) {
+			const fl = this.add.circle(x, y, rm).setStrokeStyle(CORE_RING.t, color, 1).setDepth(33.7).setBlendMode(Phaser.BlendModes.ADD);
+			this.tweens.add({ targets: fl, scale: 1.7, alpha: 0, delay, duration: 500, ease: "Cubic.easeOut", onComplete: () => fl.destroy() });
+		}
+		this.sparkles.setParticleTint(0xffd23f);
+		this.sparkles.explode(18, x, y);
 	}
 
 	/** ¿El puntero está sobre el vidrio del núcleo? */
@@ -3311,8 +3325,6 @@ export default class DigTest extends Phaser.Scene {
 			this.slotFrameG.lineStyle(4, lvColor(t.color), 1);
 			this.slotFrameG.strokeRoundedRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 13);
 		}
-		this.coreLabel.setText(this.tokens[CORE] ? "" : tl("NÚCLEO\nvacío"));
-		this.updateCoreRing();
 	}
 
 	/** Brillo y destellos según el nivel de cada gema: las comunes quietas, las altas brillan. */
@@ -3565,6 +3577,7 @@ export default class DigTest extends Phaser.Scene {
 		else sfx.play("merge", gemStep(next));
 		this.mergeFx(b, next);
 		this.motorGrow(b, next);
+		if (!this.autoMerging) this.countMergeLevel(b, next);
 		this.mergeBoost(next, b);
 		this.maybeDropMod(b, next);
 		this.autoCoreWait = discovering ? 2000 : AUTO_CORE_DELAY;   // deja terminar el festejo de gema nueva
