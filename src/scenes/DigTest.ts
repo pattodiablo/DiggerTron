@@ -384,6 +384,13 @@ const TAP_MOVE = 18, TAP_MS = 600;  // un "toque" (no arrastre): se movió menos
 const LOCK_HINT_EVERY = 25000;    // con monedas para el candado más barato, la manito lo señala cada tanto (ms)
 const LOCK_HINT_FIRST = 4000;     // …la primera vez, tras este tiempo de tener el dinero
 const LOCK_HINT_NEWBIE = 12000;   // hasta que compra su primer candado, la manito vuelve más seguido
+// PRIMER CANDADO (Fit Test 23 dic: solo 13 % lo compraba): en el mundo 1, hasta que compre uno, el más barato que ya
+// puede pagar se vuelve una placa dorada con rayos que salta, y los demás se calman para que haya un solo punto que mirar
+const LOCK_SPOT_WORLD = 1;
+const LOCK_SPOT_HINT_FIRST = 700; // la manito sale casi enseguida…
+const LOCK_SPOT_HINT_EVERY = 7000; // …y vuelve seguido, aunque todavía no haya aprendido la palanca
+const LOCK_SPOT_IDLE = 700;       // sin tocar nada durante este tiempo (jugando casi nunca se paran más)
+const LOCK_SPOT_HOP = 1100;       // un salto cada tanto (ms)
 const LOCK_DEMO_HINTS = 4;        // la tarjeta del candado solo sale si ignoró la manito del candado al menos estas veces (y lleva DEMO_WAIT_MS.lock con monedas sin comprar)
 // regalo: de vez en cuando el candado más barato se agrieta y se rompe solo (cada 4–6 min de excavar de verdad)
 const FREE_LOCK_MIN = 240000;
@@ -1189,6 +1196,12 @@ export default class DigTest extends Phaser.Scene {
 	private lockTexts: Phaser.GameObjects.Text[] = [];
 	private lockCoins: Phaser.GameObjects.Image[] = [];
 	private lockGlowG!: Phaser.GameObjects.Graphics;          // marco dorado que late y barrita de monedas de cada candado
+	private lockSpot = -1;                                     // primer candado comprable, el que se destaca (-1 = ninguno)
+	private lockSpotBox!: Phaser.GameObjects.Container;        // su placa dorada con rayos, encima del candado normal
+	private lockSpotRays!: Phaser.GameObjects.Image;
+	private lockSpotText!: Phaser.GameObjects.Text;
+	private lockSpotAt = 0;                                    // cuándo empezó a destacarse (para la animación)
+	private lockSpotSeen = false;                              // ya se avisó a Poki en esta partida
 	private lockCanPrev: boolean[] = [];                       // para el destello cuando un candado pasa a ser comprable
 	private freeLockMs = 0;                                    // tiempo excavando desde el último candado regalado
 	private freeLockGoal = 0;
@@ -1300,7 +1313,7 @@ export default class DigTest extends Phaser.Scene {
 		this.tokens[CORE] = { color: 0, charge: 1 };
 		this.slotOpen = LOCK_PRICE.map(p => p === 0);
 		this.lockImgs = []; this.lockTexts = []; this.lockCoins = []; this.lockPlates = [];
-		this.lockCanPrev = Array(SLOTS).fill(false); this.bossLock = -1; this.bossLockAt = 0; this.bossLockWait = false; this.skullFlying = false; this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
+		this.lockSpot = -1; this.lockSpotSeen = false; this.lockCanPrev = Array(SLOTS).fill(false); this.bossLock = -1; this.bossLockAt = 0; this.bossLockWait = false; this.skullFlying = false; this.freeLockMs = 0; this.freeLockGoal = Phaser.Math.Between(FREE_LOCK_MIN, FREE_LOCK_MAX); this.lockBreaking = -1;   // la escena se reutiliza al reiniciar
 		this.arriving = Array(SLOTS + 1).fill(0);
 		this.slotDim = []; this.slotFill = []; this.slotText = []; this.slotMult = []; this.slotGlow = []; this.slotSil = [];
 		this.depthPx = 0; this.lastDepthPx = 0; this.speedShown = 0; this.dugRows = 0; this.drilling = false;
@@ -2502,6 +2515,7 @@ export default class DigTest extends Phaser.Scene {
 				if (i >= 0 && i !== this.lockBreaking) this.makeBossLock(i, true);
 			});
 		}
+		this.updateLockSpot(time);
 		for (let i = 0; i < SLOTS; i++) {
 			if (this.slotOpen[i]) { if (this.lockPlates[i]?.visible && !this.tweens.isTweening(this.lockPlates[i])) this.lockPlates[i].setVisible(false); continue; }
 			if (i === this.lockBreaking) continue;
@@ -2517,6 +2531,11 @@ export default class DigTest extends Phaser.Scene {
 				const pop = Phaser.Math.Easing.Back.Out(Phaser.Math.Clamp((time - this.bossLockAt) / BOSS_LOCK_POP, 0, 1));
 				this.lockImgs[i].setScale(BOSS_LOCK_SCALE * pop * (1 + (can ? 0.1 : 0.05) * Math.sin(time / (can ? 140 : 260)))).setAlpha(1);
 				this.lockImgs[i].setAngle(9 * Math.sin(time / 45) * Math.max(0, Math.sin(time / 420) - 0.7) / 0.3);
+			}
+			if (this.lockSpot >= 0 && can) {   // hay uno destacado: este no compite (o es el destacado y lo tapa su placa)
+				this.lockImgs[i].setScale(1).setAngle(0);
+				this.lockCanPrev[i] = true;
+				continue;
 			}
 			if (!g) continue;
 			const r = this.slotRect(i);
@@ -2553,6 +2572,83 @@ export default class DigTest extends Phaser.Scene {
 				if (f > 0.02) { g.fillStyle(0xf2c94c, 1); g.fillRoundedRect(bx, by, Math.max(4, bw * f), 5, 2); g.fillStyle(0xffe08a, 1); g.fillRect(bx + 2, by + 1, Math.max(0, bw * f - 4), 1); }
 			}
 			this.lockCanPrev[i] = can;
+		}
+	}
+
+	/** Mundo 1, hasta la primera compra: el candado comprable más barato (o -1). La calavera ya se destaca sola. */
+	private firstLockToBuy() {
+		if (this.world !== LOCK_SPOT_WORLD || tut.done("lock") || !tut.done("merge")) return -1;
+		if (this.mergeGate || this.introDemo || this.exiting || this.towing) return -1;
+		const i = this.cheapestAffordableLock();
+		return i === this.bossLock ? -1 : i;
+	}
+
+	/** Placa dorada del primer candado: se arma una vez y se mueve al casillero que toque. */
+	private buildLockSpot() {
+		const r = this.slotRect(0), w = r.w, h = r.h;
+		const glow = this.add.image(0, 0, "softGlow").setTint(0xffc93c).setBlendMode(Phaser.BlendModes.ADD).setDisplaySize(w * 2.3, h * 2.3);
+		this.lockSpotRays = this.add.image(0, 0, "rays").setTint(0xffe08a).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.75);
+		const g = this.add.graphics();
+		g.fillStyle(0x3a2400, 1); g.fillRoundedRect(-w / 2 - 3, -h / 2 - 3, w + 6, h + 8, 11);     // borde oscuro
+		g.fillStyle(0xfff2b8, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h, 9);                       // filo de luz
+		g.fillStyle(0xb87412, 1); g.fillRoundedRect(-w / 2 + 3, -h / 2 + 4, w - 6, h - 6, 7);       // sombra abajo
+		g.fillStyle(0xf5b426, 1); g.fillRoundedRect(-w / 2 + 3, -h / 2 + 4, w - 6, h - 12, 7);      // cara dorada
+		g.fillStyle(0xffd866, 1); g.fillRoundedRect(-w / 2 + 7, -h / 2 + 8, w - 14, h * 0.3, 5);    // brillo
+		g.fillStyle(0x3a2400, 0.85); g.fillRoundedRect(-w / 2 + 9, 15, w - 18, 26, 8);              // fondo del precio
+		const lock = this.add.image(0, -13, "lock").setScale(1.25);
+		const coin = this.add.image(-15, 28, "coin").setScale(0.85);
+		this.lockSpotText = this.add.text(-2, 28, "", {
+			fontFamily: FONT, fontStyle: "bold", fontSize: fs(18), color: "#ffffff", stroke: "#0a0e14", strokeThickness: 4
+		}).setOrigin(0, 0.5);
+		this.lockSpotBox = this.add.container(r.cx, r.cy, [glow, this.lockSpotRays, g, lock, coin, this.lockSpotText]).setDepth(33.6).setVisible(false);
+	}
+
+	/** Cada frame: elige el candado a destacar y anima su placa (rayos que giran, latido y un salto cada tanto). */
+	private updateLockSpot(time: number) {
+		const i = this.firstLockToBuy();
+		if (i !== this.lockSpot) {
+			this.lockSpot = i;
+			this.lockSpotBox.setVisible(i >= 0);
+			if (i >= 0) {
+				this.lockSpotAt = time;
+				this.lockSpotText.setText(fmtPrice(this.lockPrice(i)));
+				this.lockHintAt = 0;
+				this.lockCoinTrail(i);
+				if (!this.lockSpotSeen) { this.lockSpotSeen = true; poki.measure("lock", "first", "visible"); }
+			}
+		}
+		if (i < 0) return;
+		const r = this.slotRect(i), age = time - this.lockSpotAt;
+		const pop = Phaser.Math.Easing.Back.Out(Phaser.Math.Clamp(age / 350, 0, 1));
+		const hop = Math.max(0, Math.sin((age % LOCK_SPOT_HOP) / (LOCK_SPOT_HOP * 0.4) * Math.PI)) * (age % LOCK_SPOT_HOP < LOCK_SPOT_HOP * 0.4 ? 1 : 0);
+		this.lockSpotBox.setPosition(r.cx, r.cy - 12 * hop).setScale(pop * (1.08 + 0.06 * Math.sin(time / 160)));
+		this.lockSpotBox.setAngle(5 * hop * Math.sin(time / 40));
+		this.lockSpotRays.setAngle(time / 25);
+	}
+
+	/** Estela de luz del contador de monedas al candado: "tus monedas sirven para esto" (sin gastarlas). */
+	private lockCoinTrail(i: number) {
+		const r = this.slotRect(i), x0 = this.coinIcon.x, y0 = this.coinIcon.y;
+		this.tweens.killTweensOf(this.coinIcon);
+		this.coinIcon.setScale(1);
+		this.tweens.add({ targets: this.coinIcon, scale: 1.5, duration: 160, yoyo: true, repeat: 1 });
+		const bend = x0 < r.cx ? -90 : 90;
+		for (let k = 0; k < 9; k++) {
+			const s = this.add.image(x0, y0, "softGlow").setTint(k ? 0xffd23f : 0xffffff).setBlendMode(Phaser.BlendModes.ADD).setDepth(46).setScale(0.75 - k * 0.055).setAlpha(0);
+			this.tweens.addCounter({
+				from: 0, to: 1, duration: 620, delay: 120 + k * 32, ease: "Sine.easeInOut",
+				onUpdate: tw => {
+					const t = tw.getValue() ?? 0;
+					s.setAlpha(1 - k * 0.09).setPosition(x0 + (r.cx - x0) * t + bend * Math.sin(t * Math.PI), y0 + (r.cy - y0) * t);
+				},
+				onComplete: () => {
+					s.destroy();
+					if (k || this.lockSpot !== i) return;
+					this.starFx.setParticleTint(0xffd23f); this.starFx.explode(12, r.cx, r.cy);
+					const ring = this.add.circle(r.cx, r.cy, 34).setStrokeStyle(6, 0xffe08a, 1).setDepth(36);
+					this.tweens.add({ targets: ring, scale: 2.6, alpha: 0, duration: 480, ease: "Cubic.easeOut", onComplete: () => ring.destroy() });
+				}
+			});
 		}
 	}
 
@@ -3017,6 +3113,7 @@ export default class DigTest extends Phaser.Scene {
 		this.buildCoreRing();
 		if (this.lastLock() >= 0) this.makeBossLock(this.lastLock(), false);   // partida retomada con un solo candado
 		this.lockGlowG = this.add.graphics().setDepth(32.5);
+		this.buildLockSpot();
 		this.slotChargeG = this.add.graphics().setDepth(30.3);
 		this.sparkles = this.add.particles(0, 0, "px", {
 			speed: { min: 10, max: 40 }, lifespan: 600, scale: { start: 1, end: 0 }, alpha: { start: 1, end: 0 },
@@ -8924,6 +9021,15 @@ export default class DigTest extends Phaser.Scene {
 			this.tapHand(a.cx, a.cy); this.tutHintAt = now + 2400;   // basta con tocarla (sin apilar manitos)
 			return;
 		}
+		// primer candado: va antes que la palanca, porque casi la mitad nunca la mueve y así tampoco veía esta manito
+		if (this.lockSpot >= 0) {
+			if (this.lockHintAt === 0) this.lockHintAt = now + LOCK_SPOT_HINT_FIRST;
+			if (now >= this.lockHintAt && now - this.lastInputAt >= LOCK_SPOT_IDLE) {
+				this.pointAtLock(this.lockSpot, LOCK_SPOT_HINT_EVERY);
+				this.lockCoinTrail(this.lockSpot);
+				return;
+			}
+		}
 		// palanca: subirla
 		if (powerTodo) {
 			if (!wait("power") && !(mergePair && now - this.tutHintAt >= TUT_MERGE_GAP)) return;
@@ -8953,15 +9059,21 @@ export default class DigTest extends Phaser.Scene {
 			this.tapHand(r.cx, r.cy);
 			return;
 		}
+		if (this.lockSpot >= 0) return;   // el primer candado ya se señaló arriba, con su propio ritmo
 		// candado: si alcanza para el más barato, la manito lo señala de vez en cuando (no siempre)
 		const lock = this.cheapestAffordableLock();
 		if (lock < 0) { this.lockHintAt = 0; return; }
 		const newbie = !tut.done("lock");
 		if (this.lockHintAt === 0) { this.lockHintAt = now + (newbie ? 1500 : LOCK_HINT_FIRST); return; }
 		if (now < this.lockHintAt || now - this.lastInputAt < 1500) return;
-		this.lockHintAt = now + (newbie ? LOCK_HINT_NEWBIE : LOCK_HINT_EVERY);
-		this.tutHintAt = now + 1900;
-		const r = this.slotRect(lock);
+		this.pointAtLock(lock, newbie ? LOCK_HINT_NEWBIE : LOCK_HINT_EVERY);
+	}
+
+	/** La manito señala el candado `i`; no vuelve a hacerlo hasta dentro de `every` ms. */
+	private pointAtLock(i: number, every: number) {
+		this.lockHintAt = this.time.now + every;
+		this.tutHintAt = this.time.now + 1900;
+		const r = this.slotRect(i);
 		this.tapHand(r.cx, r.cy);
 		this.lockHintsShown++;
 	}
@@ -9121,7 +9233,7 @@ export default class DigTest extends Phaser.Scene {
 	private cheapestAffordableLock() {
 		let best = -1;
 		for (let i = 0; i < SLOTS; i++) {
-			if (this.slotOpen[i] || this.coins < this.lockPrice(i)) continue;
+			if (this.slotOpen[i] || i === this.lockBreaking || this.coins < this.lockPrice(i)) continue;
 			if (best < 0 || this.lockPrice(i) < this.lockPrice(best)) best = i;
 		}
 		return best;
