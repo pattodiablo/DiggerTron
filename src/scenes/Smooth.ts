@@ -1,7 +1,9 @@
-// Smooth — fluidez en teléfonos modestos (Pat, 23 dic: su Realme GT Master Edition "tose"; los más nuevos van perfecto).
+// Smooth — fluidez en teléfonos (Pat, 23 dic: su Realme GT Master Edition "tosía").
 //
-// · Solo teléfonos (Android / iPhone). PC, tablets anchas y los teléfonos que aguantan el ritmo no cambian en nada.
-// · No mira el modelo: mide los cuadros mientras se juega y actúa solo si el teléfono no llega, en este orden:
+// · Solo teléfonos (Android / iPhone). PC y pantallas anchas no cambian en nada.
+// · Lo que frenaba no eran los píxeles sino cómo Phaser manda los vértices a la tarjeta (freshBuffers): con eso el Realme
+//   pasó de 25 a 59 FPS. Va siempre activo en teléfonos.
+// · Red de seguridad para los que aún no lleguen. No mira el modelo: mide los cuadros mientras se juega y, en este orden:
 //     1. Pantalla de 120/144 Hz que no se llena: dibuja a 60 parejos (la mitad de trabajo y sin saltar entre 60 y 120).
 //     2. Si aún no llega a 60: dibuja a 540 de ancho en vez de 720 (56 % de los píxeles) y se estira igual a pantalla completa.
 //        Después compara: si no mejoró (lo que frena es el procesador, no los píxeles) vuelve a la nitidez de siempre.
@@ -25,7 +27,7 @@ const HOLD_60 = 52;                 // cuadros/s bajo los que un teléfono neces
 const LATE_60 = 0.15;               // …o si más de este porcentaje llega tarde (tirones)
 const GAIN = 1.08;                  // mejora mínima para quedarse con la resolución baja
 const GAP_MS = 250;                 // huecos así son pausas (otra pestaña, carga), no lentitud
-const KEY = "diggertron.smooth.v1";
+const KEY = "diggertron.smooth.v2";
 const KEEP_DAYS = 7;
 
 const query = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -135,45 +137,24 @@ class Pace {
 }
 
 /**
- * Cómo se le manda el dibujo a la tarjeta gráfica (Pat, 23 dic: el Realme va a 28 FPS y bajar a 540 no ayuda; el juego usa
- * 12 ms de los 35 de cada cuadro, así que la espera está en la tarjeta y no son los píxeles).
- * · freshBuffers: Phaser reescribe ~20 veces por cuadro el mismo búfer de vértices de 1,8 MB mientras la tarjeta aún lo lee.
- *   Muchas GPU de teléfono copian el búfer ENTERO cada vez. Así se entrega uno nuevo, solo del tamaño que se usa.
- * · together: hasta 8 imágenes distintas por orden de dibujo (de ~150 órdenes a ~45). Phaser en móvil usa 1, y si se le
- *   piden más cambia de programa según cuántas haya en cada orden, que es peor: aquí el programa es siempre el mismo.
+ * Phaser reescribe ~20 veces por cuadro el mismo búfer de vértices de 1,8 MB mientras la tarjeta aún lo está leyendo, y muchas
+ * GPU de teléfono copian el búfer ENTERO cada vez. Así se entrega uno nuevo, solo del tamaño que se usa; la imagen es idéntica.
+ * Medido en el Realme de Pat (Adreno 642L): 25 → 59 FPS. También se probó juntar 8 imágenes por orden de dibujo: no ayuda ahí.
+ * Devuelve el interruptor (para comparar en ?fps=1).
  */
-class Feed {
-	freshBuffers = false;
-	private together = false;
-	private nodes: any;
-	private units: number;
-
-	constructor(renderer: Phaser.Renderer.WebGL.WebGLRenderer) {
-		this.nodes = renderer.renderNodes;
-		this.units = this.nodes.maxParallelTextureUnits;
-		const gl = renderer.gl, feed = this;
-		const buffer: any = Phaser.Renderer.WebGL.Wrappers.WebGLBufferWrapper.prototype, update = buffer.update;
-		buffer.update = function (this: any, bytes?: number, offset?: number) {
-			this.bind();
-			if (!feed.freshBuffers || !bytes || offset) {
-				if (this.__cut) { this.__cut = false; gl.bufferData(this.bufferType, this.dataBuffer, this.bufferUsage); }   // vuelve a su tamaño
-				return update.call(this, bytes, offset);
-			}
-			this.__cut = true;
-			gl.bufferData(this.bufferType, this.viewU8.subarray(0, bytes), gl.STREAM_DRAW);
-		};
-		const quad: any = (Phaser.Renderer.WebGL.RenderNodes as any).BatchHandlerQuad.prototype, count = quad.finalizeTextureCount;
-		quad.finalizeTextureCount = function (this: any, n: number) {
-			return count.call(this, feed.together && this.renderOptions.multiTexturing ? this.maxTexturesPerBatch : n);
-		};
-	}
-
-	set(freshBuffers: boolean, together: boolean) {
-		this.freshBuffers = freshBuffers;
-		if (this.together === together) return;
-		this.together = together;
-		this.nodes.setMaxParallelTextureUnits(together ? 8 : this.units);
-	}
+function freshBuffers(renderer: Phaser.Renderer.WebGL.WebGLRenderer) {
+	const gl = renderer.gl, buffer: any = Phaser.Renderer.WebGL.Wrappers.WebGLBufferWrapper.prototype, update = buffer.update;
+	let on = true;
+	buffer.update = function (this: any, bytes?: number, offset?: number) {
+		this.bind();
+		if (!on || !bytes || offset) {
+			if (this.__cut) { this.__cut = false; gl.bufferData(this.bufferType, this.dataBuffer, this.bufferUsage); }   // vuelve a su tamaño
+			return update.call(this, bytes, offset);
+		}
+		this.__cut = true;
+		gl.bufferData(this.bufferType, this.viewU8.subarray(0, bytes), gl.STREAM_DRAW);
+	};
+	return (v: boolean) => { on = v; };
 }
 
 const isPhone = (game: Phaser.Game) => !game.device.os.desktop && !WIDE;
@@ -184,10 +165,11 @@ export function keepSmooth(game: Phaser.Game) {
 	if (!renderer?.gl) return;
 	const fixed = Number(query.get("res")), bench = query.get("fps") === "1";
 	if (!isPhone(game) && !fixed && !bench) return;
+	const setFresh = freshBuffers(renderer);
 	const res = new Resolution(game, renderer), pace = new Pace(game);
-	if (process.env.NODE_ENV === "development") (window as any).__smooth = res, (window as any).__Feed = Feed;   // pruebas desde la consola
+	if (process.env.NODE_ENV === "development") (window as any).__smooth = res;   // pruebas desde la consola
 	if (fixed) res.set(Phaser.Math.Clamp(fixed / 100, 0.5, 1));
-	if (bench) { runBench(game, renderer, res, pace); return; }
+	if (bench) { runBench(game, renderer, res, pace, setFresh); return; }
 	if (!fixed) govern(game, res, pace);
 }
 
@@ -230,14 +212,11 @@ function govern(game: Phaser.Game, res: Resolution, pace: Pace) {
 // ---------- ?fps=1: prueba en el teléfono ----------
 // Reparte el tiempo entre los modos varias veces (así ninguno se lleva la parte tranquila) y deja una tabla.
 
-function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRenderer, res: Resolution, pace: Pace) {
-	const feed = new Feed(renderer);
+function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRenderer, res: Resolution, pace: Pace, setFresh: (v: boolean) => void) {
 	const MODES = [
-		{ name: "Normal", res: 1, fresh: false, together: false },
-		{ name: "Búfer nuevo", res: 1, fresh: true, together: false },
-		{ name: "Juntas", res: 1, fresh: false, together: true },
-		{ name: "Búfer+juntas", res: 1, fresh: true, together: true },
-		{ name: "Todo + 540", res: LOW_RES, fresh: true, together: true },
+		{ name: "Antes", res: 1, fresh: false },
+		{ name: "Ahora", res: 1, fresh: true },
+		{ name: "Ahora a 540", res: LOW_RES, fresh: true },
 	];
 	const ROUNDS = 5, SLICE = 2500;
 	const blank = MODES.length;             // al final, un tramo sin dibujar: el techo que pone el resto del juego
@@ -248,7 +227,7 @@ function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRender
 	const use = (i: number) => {
 		scenes.render = i === blank ? () => { /* nada */ } : draw;
 		const m = MODES[i];
-		if (m) { res.set(m.res); feed.set(m.fresh, m.together); }
+		if (m) { res.set(m.res); setFresh(m.fresh); }
 	};
 	const gl = renderer.gl, info = gl.getExtension("WEBGL_debug_renderer_info");
 	const gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).replace(/^ANGLE \(|\)$/g, "").slice(0, 60);
@@ -264,11 +243,12 @@ function runBench(game: Phaser.Game, renderer: Phaser.Renderer.WebGL.WebGLRender
 		`pantalla ${pace.hz} Hz · ${renderer.width}×${renderer.height}`, gpu].join("\n");
 	const text = () => (k >= plan.length ? "LISTO: mándale captura a Claude.\nToca aquí para ver cada modo (›)\n" : `Midiendo ${Math.floor(100 * k / plan.length)} % — juega normal\n`) + table();
 	const finish = () => {
-		view = 1; use(0);
+		view = 2; use(1);
 		box.style.pointerEvents = "auto";
 		box.addEventListener("pointerdown", e => { e.stopPropagation(); view = view % MODES.length + 1; use(view - 1); box.textContent = text(); });
 	};
 
+	use(plan[0]);
 	game.events.on(Phaser.Core.Events.POST_RENDER, () => {
 		const now = digging(game), t = performance.now();
 		if (now !== was) { was = now; pace.restart(k ? SETTLE_MS : WARMUP_MS); }
