@@ -25,7 +25,6 @@ const GUN_REACH = 180, GUN_SWING = 0.95;           // px del giro a la punta; cu
 export const BUG_PX = 3, BUG_GEM = 0.56;           // escala del bicho y de la gema que lleva adentro
 const PX = BUG_PX;                                     // píxel del arte, igual que el vehículo
 
-export const CANNON_LAST_WORLD = 1;               // PRUEBA: solo en el mundo 1 (subir para llevarlo al resto)
 /**
  * El cañón mejora con CADA nivel del jugador (Pat, 23 dic): dispara más seguido y los tiros de las fusiones pegan más.
  * Cada GUN_STEP niveles da un salto que se ve: 10 dos rayos a la vez, 20 rayos gruesos, 30 atraviesan, 40 tres rayos,

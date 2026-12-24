@@ -79,7 +79,7 @@ import { worldLevel, ERA_LEVEL, FINAL_SLOT, coinMul, econPow, eraOf, locate, pla
 import { FONT, fs } from "./Fonts";
 import { HullSkin } from "./HullDamage";
 import { EXTRA, FULL_W, GAME_H, GAME_W, SIDE, WIDE_UI, centerView, sideNow } from "./Screen";
-import { BUG_GEM, BUG_PX, BUG_TEX, Cannons, CANNON_LAST_WORLD, popShell, type BossMark, type Carried } from "./Cannons";
+import { BUG_GEM, BUG_PX, BUG_TEX, Cannons, popShell, type BossMark, type Carried } from "./Cannons";
 import { BossDrones, DRONE_BITE, DRONE_TEX, HAIL_TEX } from "./BossDrones";
 import { daily } from "./Daily";
 import { store } from "./Store";
@@ -473,6 +473,7 @@ const FIRST_BOSS_HP_W1 = 0.5;       // …con la mitad de vida
 const LAUNCH_BOOST_MS = 7000;       // turbo al salir tras la 1.ª fusión
 const AUTO_RAISE_IDLE_MS = 2500;    // auto: si la palanca quedó por debajo de la zona segura (gema nueva), sube sola a AUTO_TARGET
 const BOSS_JITTER = 15;
+const BUG_CALM_LATER = 0.4;          // …del mundo 2 en adelante ya empiezan así de bravos (0..1)
 const BUG_CALM_M = 30, BUG_FULL_M = 150;   // m: hasta aquí los bichos de gema no muerden / desde aquí vienen con todo (Cannons.ts)
 const BUG_WAKE = 140;               // px bajo la punta: aquí los bichos de gema saltan de la tierra
 const RED_HP_MUL = 4, RED_COIN_MUL = 3, RED_SCALE = 2.1;
@@ -3280,7 +3281,7 @@ export default class DigTest extends Phaser.Scene {
 			rig: () => ({ x: this.drill.x, top: this.drill.y + this.rigBase.y }),
 			level: () => mergeLevel(this.coreRingN).lv,
 			seat: () => ({ x: this.coreGlow.x, y: this.coreGlow.y }),
-			danger: () => Phaser.Math.Clamp((this.depthPx / T - BUG_CALM_M) / (BUG_FULL_M - BUG_CALM_M), 0, 1),
+			danger: () => Phaser.Math.Clamp((this.depthPx / T - BUG_CALM_M) / (BUG_FULL_M - BUG_CALM_M), this.world > 1 ? BUG_CALM_LATER : 0, 1),
 			boss: () => this.cannonBoss(),
 			bite: n => this.damageHull(n),
 			spark: (x, y, n) => this.sparkFx.explode(n, x, y),
@@ -3288,7 +3289,7 @@ export default class DigTest extends Phaser.Scene {
 			killed: (gem, x, y) => { this.gemBugKilled(gem.type, x, y); this.collectGem(gem); },
 		});
 		// viene puesto desde el inicio, en el lugar de la gema del ojo de buey (Pat, 23 dic); la energía se ve en el núcleo
-		if (this.world <= CANNON_LAST_WORLD) this.cannons.mount();
+		this.cannons.mount();
 	}
 
 	/** La fusión carga el cañón: una estela de luz va de la gema al vehículo y salen rayos potentes. */
