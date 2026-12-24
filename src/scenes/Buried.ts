@@ -1,15 +1,16 @@
-// Buried — algo gigante enterrado que se va descubriendo (idea aprobada por Pat para probar, 23 dic).
+// Buried — algo gigante enterrado que se va descubriendo (idea aprobada por Pat, 23 dic; todos los mundos, 24 dic).
 //
-// Entre los jefes 3 y 4 del mundo 1 (donde más gente se va) el túnel pasa junto a pedazos de algo enorme: la cola,
-// luego las costillas, luego una garra. Nada lo explica: es el dragón que espera al final como guardián.
+// En cada mundo el túnel pasa junto a tres pedazos de algo enorme. Nada lo explica: es el guardián que espera al final.
+// Mundo 1: cola, costillas y garra del dragón, entre los jefes 3 y 4 (donde más gente se va). Los demás, entre los jefes 1 y 2.
 //
 // · Solo decoración: sin choque, sin toque, sin texto y sin animación (una imagen quieta por pedazo).
-// · Los metros son fijos (PARTS): no dependen de dónde quede el guardián, que cambia con cada jugador.
-//   Dejan libres los jefes (125 y 237 m) y las rocas blindadas (80 y 40 m antes del jefe 4).
+// · Los metros son fijos: no dependen de dónde quede el guardián, que cambia con cada jugador. Dejan libres los jefes y
+//   las rocas blindadas, que son deterministas: mundo 1 en 125, 157, 197 y 237 m; los demás en 60, 114, 154 y 203 m.
 // · En esos metros no salen rocas sueltas (DigTest.rollRockRow), para que haya un momento de calma para mirar.
-// · Arte PROVISIONAL con los colores del dragón de Pat (arte/generar_enterrado_provisional.py). Para poner el final,
-//   reemplazar static/assets/enterrado/{cola,costillas,garra}.png (se dibujan a ×4, centrados en el túnel; el borde
-//   de arriba va en `row`). Se cargan con el paisaje del mundo 1 (theme0 en lazy-asset-pack.json).
+// · Arte PROVISIONAL con los colores de cada guardián (arte/generar_enterrado_provisional.py el mundo 1,
+//   arte/generar_enterrado_mundos.py los demás). Para poner el final, reemplazar el PNG en static/assets/enterrado/
+//   (cola, costillas y garra; m<mundo>_a, _b y _c): se dibujan a ×4, centrados en el túnel. Cada uno se carga con el
+//   paisaje de su mundo (lazy-asset-pack.json); si todavía no llegó, no sale.
 
 import Phaser from "phaser";
 import { GAME_W } from "./Screen";
@@ -19,22 +20,33 @@ interface Part { tex: string; row: number; rows: number; }
 const T = 40;
 const PX = 4;                 // tamaño del píxel, como el terreno
 const DEPTH = 5.505;          // sobre la oscuridad (5,5) y bajo las gemas (5,6), el taladro (10) y el HUD
-const PARTS: Part[] = [
+const FIRST: Part[] = [
 	{ tex: "buried_tail", row: 135, rows: 20 },
 	{ tex: "buried_ribs", row: 165, rows: 28 },
 	{ tex: "buried_claw", row: 205, rows: 25 },
 ];
 
+// mundos 2 en adelante: altos máximos 26, 28 y 30 m (260, 280 y 300 px de arte)
+const LATER: { row: number; rows: number }[] = [{ row: 74, rows: 26 }, { row: 121, rows: 28 }, { row: 162, rows: 30 }];
+
+/** Pedazos de un mundo. slot = paisaje (Eras.worldSlot); en las vueltas siguientes el dragón usa los metros de los demás. */
+const partsOf = (world: number, slot: number): Part[] => world === 1 ? FIRST
+	: LATER.map((p, i) => ({ ...p, tex: slot === 0 ? FIRST[i].tex : `buried_${slot}_${"abc"[i]}` }));
+
 /** ¿Esta fila cae en un pedazo (con un margen para que no quede una roca pegada al borde)? */
-export const inBuried = (row: number) => PARTS.some(p => row >= p.row - 3 && row <= p.row + p.rows);
+export const inBuried = (row: number, world: number) => (world === 1 ? FIRST : LATER).some(p => row >= p.row - 3 && row <= p.row + p.rows);
 
 const AHEAD = 8;              // m por debajo del borde de la pantalla donde se arma cada pedazo: nunca aparece a la vista
 
 export class Buried {
+	private parts: Part[];
+	private started = false;
 	private live = new Map<Part, { img: Phaser.GameObjects.Image; felt: boolean }>();
 
 	/** onReach: la punta llega al pedazo (una vez por pedazo). */
-	constructor(private scene: Phaser.Scene, private tipY: number, private onReach: () => void) {}
+	constructor(private scene: Phaser.Scene, world: number, slot: number, private tipY: number, private onReach: () => void) {
+		this.parts = partsOf(world, slot);
+	}
 
 	/**
 	 * cam = px de mundo en el borde de arriba; viewH = alto de la PANTALLA entera (a los lados del tablero también se ve
@@ -42,11 +54,12 @@ export class Buried {
 	 * por arriba y el que viene por abajo.
 	 */
 	update(cam: number, viewH: number, stopRow: number) {
-		for (const p of PARTS) {
+		for (const p of this.parts) {
 			const y = p.row * T - cam, o = this.live.get(p);
 			const inside = y < viewH + AHEAD * T && y + p.rows * T > 0;
 			if (!o) {
-				if (!inside || (stopRow >= 0 && p.row + p.rows >= stopRow) || !this.scene.textures.exists(p.tex)) continue;
+				// si el arte llega tarde con el pedazo ya a la vista, no se lo hace aparecer de golpe (al retomar sí: es el primer cuadro)
+				if (!inside || (this.started && y < viewH) || (stopRow >= 0 && p.row + p.rows >= stopRow) || !this.scene.textures.exists(p.tex)) continue;
 				this.scene.textures.get(p.tex).setFilter(Phaser.Textures.FilterMode.NEAREST);
 				const img = this.scene.add.image(GAME_W / 2, y, p.tex).setOrigin(0.5, 0).setScale(PX).setDepth(DEPTH);
 				this.live.set(p, { img, felt: y < this.tipY - 4 * T });   // al retomar con el pedazo ya pasado, sin temblor
@@ -56,5 +69,6 @@ export class Buried {
 			o.img.setY(y);
 			if (!o.felt && y < this.tipY - T) { o.felt = true; this.onReach(); }
 		}
+		this.started = true;
 	}
 }

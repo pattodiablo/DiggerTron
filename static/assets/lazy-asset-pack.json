@@ -109,6 +109,21 @@
                 "url": "assets/jefes/escarabajoBrasaRoca.png",
                 "type": "image",
                 "key": "rk_escarabajoBrasaRoca"
+            },
+            {
+                "url": "assets/enterrado/m2_a.png",
+                "type": "image",
+                "key": "buried_1_a"
+            },
+            {
+                "url": "assets/enterrado/m2_b.png",
+                "type": "image",
+                "key": "buried_1_b"
+            },
+            {
+                "url": "assets/enterrado/m2_c.png",
+                "type": "image",
+                "key": "buried_1_c"
             }
         ]
     },
@@ -143,6 +158,21 @@
                 "url": "assets/jefes/cangrejoCuarzo_patas.json",
                 "type": "json",
                 "key": "rockCrabLegs"
+            },
+            {
+                "url": "assets/enterrado/m3_a.png",
+                "type": "image",
+                "key": "buried_2_a"
+            },
+            {
+                "url": "assets/enterrado/m3_b.png",
+                "type": "image",
+                "key": "buried_2_b"
+            },
+            {
+                "url": "assets/enterrado/m3_c.png",
+                "type": "image",
+                "key": "buried_2_c"
             }
         ]
     },
@@ -162,6 +192,21 @@
                 "url": "assets/jefes/arbolGuardian.png",
                 "type": "image",
                 "key": "rk_arbolGuardian"
+            },
+            {
+                "url": "assets/enterrado/m4_a.png",
+                "type": "image",
+                "key": "buried_3_a"
+            },
+            {
+                "url": "assets/enterrado/m4_b.png",
+                "type": "image",
+                "key": "buried_3_b"
+            },
+            {
+                "url": "assets/enterrado/m4_c.png",
+                "type": "image",
+                "key": "buried_3_c"
             }
         ]
     },
@@ -181,6 +226,21 @@
                 "url": "assets/jefes/naveNodriza.png",
                 "type": "image",
                 "key": "rk_naveNodriza"
+            },
+            {
+                "url": "assets/enterrado/m5_a.png",
+                "type": "image",
+                "key": "buried_4_a"
+            },
+            {
+                "url": "assets/enterrado/m5_b.png",
+                "type": "image",
+                "key": "buried_4_b"
+            },
+            {
+                "url": "assets/enterrado/m5_c.png",
+                "type": "image",
+                "key": "buried_4_c"
             }
         ]
     },
@@ -200,6 +260,21 @@
                 "url": "assets/jefes/naveDorada.png",
                 "type": "image",
                 "key": "rk_naveDorada"
+            },
+            {
+                "url": "assets/enterrado/m6_a.png",
+                "type": "image",
+                "key": "buried_5_a"
+            },
+            {
+                "url": "assets/enterrado/m6_b.png",
+                "type": "image",
+                "key": "buried_5_b"
+            },
+            {
+                "url": "assets/enterrado/m6_c.png",
+                "type": "image",
+                "key": "buried_5_c"
             }
         ]
     },
@@ -219,6 +294,21 @@
                 "url": "assets/jefes/naveTenaza.png",
                 "type": "image",
                 "key": "rk_naveTenaza"
+            },
+            {
+                "url": "assets/enterrado/m7_a.png",
+                "type": "image",
+                "key": "buried_6_a"
+            },
+            {
+                "url": "assets/enterrado/m7_b.png",
+                "type": "image",
+                "key": "buried_6_b"
+            },
+            {
+                "url": "assets/enterrado/m7_c.png",
+                "type": "image",
+                "key": "buried_6_c"
             }
         ]
     },
@@ -238,6 +328,21 @@
                 "url": "assets/jefes/esferaTentaculos.png",
                 "type": "image",
                 "key": "rk_esferaTentaculos"
+            },
+            {
+                "url": "assets/enterrado/m8_a.png",
+                "type": "image",
+                "key": "buried_7_a"
+            },
+            {
+                "url": "assets/enterrado/m8_b.png",
+                "type": "image",
+                "key": "buried_7_b"
+            },
+            {
+                "url": "assets/enterrado/m8_c.png",
+                "type": "image",
+                "key": "buried_7_c"
             }
         ]
     },
@@ -257,6 +362,21 @@
                 "url": "assets/jefes/ositoMalvavisco.png",
                 "type": "image",
                 "key": "rockBear"
+            },
+            {
+                "url": "assets/enterrado/m9_a.png",
+                "type": "image",
+                "key": "buried_8_a"
+            },
+            {
+                "url": "assets/enterrado/m9_b.png",
+                "type": "image",
+                "key": "buried_8_b"
+            },
+            {
+                "url": "assets/enterrado/m9_c.png",
+                "type": "image",
+                "key": "buried_8_c"
             }
         ]
     },
@@ -276,6 +396,21 @@
                 "url": "assets/jefes/monstruoOjo.png",
                 "type": "image",
                 "key": "rk_monstruoOjo"
+            },
+            {
+                "url": "assets/enterrado/m10_a.png",
+                "type": "image",
+                "key": "buried_9_a"
+            },
+            {
+                "url": "assets/enterrado/m10_b.png",
+                "type": "image",
+                "key": "buried_9_b"
+            },
+            {
+                "url": "assets/enterrado/m10_c.png",
+                "type": "image",
+                "key": "buried_9_c"
             }
         ]
     },
@@ -295,6 +430,21 @@
                 "url": "assets/jefes/gusanoGomitas.png",
                 "type": "image",
                 "key": "rk_gusanoGomitas"
+            },
+            {
+                "url": "assets/enterrado/m11_a.png",
+                "type": "image",
+                "key": "buried_10_a"
+            },
+            {
+                "url": "assets/enterrado/m11_b.png",
+                "type": "image",
+                "key": "buried_10_b"
+            },
+            {
+                "url": "assets/enterrado/m11_c.png",
+                "type": "image",
+                "key": "buried_10_c"
             }
         ]
     },
@@ -314,6 +464,21 @@
                 "url": "assets/jefes/galletaGuardian.png",
                 "type": "image",
                 "key": "rk_galletaGuardian"
+            },
+            {
+                "url": "assets/enterrado/m12_a.png",
+                "type": "image",
+                "key": "buried_11_a"
+            },
+            {
+                "url": "assets/enterrado/m12_b.png",
+                "type": "image",
+                "key": "buried_11_b"
+            },
+            {
+                "url": "assets/enterrado/m12_c.png",
+                "type": "image",
+                "key": "buried_11_c"
             }
         ]
     },
@@ -333,6 +498,21 @@
                 "url": "assets/jefes/corazon3.png",
                 "type": "image",
                 "key": "rockHeart3"
+            },
+            {
+                "url": "assets/enterrado/m17_a.png",
+                "type": "image",
+                "key": "buried_12_a"
+            },
+            {
+                "url": "assets/enterrado/m17_b.png",
+                "type": "image",
+                "key": "buried_12_b"
+            },
+            {
+                "url": "assets/enterrado/m17_c.png",
+                "type": "image",
+                "key": "buried_12_c"
             }
         ]
     },
@@ -352,6 +532,21 @@
                 "url": "assets/jefes/charcoChocolate.png",
                 "type": "image",
                 "key": "rk_charcoChocolate"
+            },
+            {
+                "url": "assets/enterrado/m13_a.png",
+                "type": "image",
+                "key": "buried_13_a"
+            },
+            {
+                "url": "assets/enterrado/m13_b.png",
+                "type": "image",
+                "key": "buried_13_b"
+            },
+            {
+                "url": "assets/enterrado/m13_c.png",
+                "type": "image",
+                "key": "buried_13_c"
             }
         ]
     },
@@ -371,6 +566,21 @@
                 "url": "assets/jefes/frutillaRobot.png",
                 "type": "image",
                 "key": "rk_frutillaRobot"
+            },
+            {
+                "url": "assets/enterrado/m14_a.png",
+                "type": "image",
+                "key": "buried_14_a"
+            },
+            {
+                "url": "assets/enterrado/m14_b.png",
+                "type": "image",
+                "key": "buried_14_b"
+            },
+            {
+                "url": "assets/enterrado/m14_c.png",
+                "type": "image",
+                "key": "buried_14_c"
             }
         ]
     },
@@ -390,6 +600,21 @@
                 "url": "assets/jefes/reyCacao.png",
                 "type": "image",
                 "key": "rk_reyCacao"
+            },
+            {
+                "url": "assets/enterrado/m15_a.png",
+                "type": "image",
+                "key": "buried_15_a"
+            },
+            {
+                "url": "assets/enterrado/m15_b.png",
+                "type": "image",
+                "key": "buried_15_b"
+            },
+            {
+                "url": "assets/enterrado/m15_c.png",
+                "type": "image",
+                "key": "buried_15_c"
             }
         ]
     },
@@ -409,6 +634,21 @@
                 "url": "assets/jefes/tortaArcoiris.png",
                 "type": "image",
                 "key": "rk_tortaArcoiris"
+            },
+            {
+                "url": "assets/enterrado/m16_a.png",
+                "type": "image",
+                "key": "buried_16_a"
+            },
+            {
+                "url": "assets/enterrado/m16_b.png",
+                "type": "image",
+                "key": "buried_16_b"
+            },
+            {
+                "url": "assets/enterrado/m16_c.png",
+                "type": "image",
+                "key": "buried_16_c"
             }
         ]
     },
